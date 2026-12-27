@@ -21,8 +21,6 @@ T.Page {
     background: ThemedPageBackground { suppressShotChart: true }
 
     Component.onCompleted: {
-        if (Settings.graph.advancedMode)
-            _refreshBaristaHistory()
         if (editShotId > 0) {
             // Decenza-Lab: show the home screen's copy at once (no empty graph, no
             // rating section flashing up first), then load as usual.
@@ -214,7 +212,7 @@ T.Page {
         }
     }
 
-    // Read only when the advanced-only barista field is shown: the query cost ~32 ms of this
+    // Read only when the barista field is opened: the query cost ~32 ms of this
     // page's open on a Galaxy Tab A9+ (#1976). Refreshed on a write, never per keystroke: the
     // suggestions binding reads `editBarista`, which onTextEdited rewrites per character, and the
     // getter there ran a SELECT DISTINCT each time (1.1 ms median, 35 ms worst on a real database).
@@ -771,7 +769,6 @@ T.Page {
             }
         }
     }
-
 
     // Multi-reading refractometer runs. avgTotal > 0 means a run is in flight; both
     // reset when it finishes so the button returns to its resting label.
@@ -1964,7 +1961,6 @@ T.Page {
         }
     }
 
-
     // A name with its value box beside it.
     component DetailField: RowLayout {
         id: detailField
@@ -2408,8 +2404,7 @@ T.Page {
                 }
             }
 
-            // Resizable graph, with the crosshair values under the plot so a tap never
-            // covers a curve or moves the page.
+            // Resizable graph, with the crosshair values over it.
             Rectangle {
                 id: graphCard
                 Layout.fillWidth: true
@@ -2425,6 +2420,7 @@ T.Page {
 
                 HistoryShotGraph {
                     id: reviewGraph
+                    objectName: "reviewGraph"
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
@@ -2454,84 +2450,10 @@ T.Page {
                     maxTime: postShotReviewPage.editShotData.durationSec || 60
                 }
 
-                // Decenza-Lab: the running time where the cursor meets the bottom of the plot.
-                Rectangle {
+                GraphReadout {
+                    anchors.fill: reviewGraph
                     z: 3
-                    visible: reviewGraph.inspecting && reviewGraph.timeAxisMax > 0
-                    readonly property real cursorX: reviewGraph.x + reviewGraph.plotArea.x
-                        + reviewGraph.plotArea.width * Math.min(1, Math.max(0, reviewGraph.inspectTime / reviewGraph.timeAxisMax))
-                    x: Math.max(reviewGraph.x, Math.min(cursorX - width / 2, reviewGraph.x + reviewGraph.width - width))
-                    y: reviewGraph.y + reviewGraph.plotArea.y + reviewGraph.plotArea.height - height - Theme.scaled(2)
-                    width: timeTag.implicitWidth + Theme.scaled(12)
-                    height: timeTag.implicitHeight + Theme.scaled(4)
-                    radius: Theme.scaled(3)
-                    color: "white"
-                    Accessible.ignored: true
-                    Text {
-                        id: timeTag
-                        anchors.centerIn: parent
-                        text: reviewGraph.inspectTime.toFixed(1) + " s"
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: Theme.scaled(13)
-                        font.bold: true
-                        color: "black"
-                    }
-                }
-
-                // Decenza-Lab: the values under the cursor, floating on the side away from it.
-                Rectangle {
-                    id: valueBox
-                    z: 3
-                    visible: reviewGraph.inspecting && reviewGraph.readoutCurves.length > 0
-                    // Stays on its side and hops across only when the cursor comes near it.
-                    property bool onLeft: false
-                    readonly property real leftX: reviewGraph.plotArea.x + Theme.scaled(14)
-                    readonly property real rightX: reviewGraph.plotArea.x + reviewGraph.plotArea.width - width - Theme.scaled(14)
-                    readonly property real cursorX: reviewGraph.plotArea.x
-                        + reviewGraph.inspectTime / Math.max(0.001, reviewGraph.timeAxisMax) * reviewGraph.plotArea.width
-                    onCursorXChanged: {
-                        const near = Theme.scaled(100)
-                        if (onLeft && cursorX < leftX + width + near) onLeft = false
-                        else if (!onLeft && cursorX > rightX - near) onLeft = true
-                    }
-                    x: reviewGraph.x + (onLeft ? leftX : rightX)
-                    y: reviewGraph.y + reviewGraph.plotArea.y + Theme.scaled(10)
-                    width: valueGrid.implicitWidth + Theme.scaled(24)
-                    height: valueGrid.implicitHeight + Theme.scaled(16)
-                    radius: Theme.scaled(10)
-                    color: Qt.rgba(0.08, 0.12, 0.19, 0.75)
-                    border.color: Qt.rgba(1, 1, 1, 0.18)
-                    Accessible.ignored: true
-                    Column {
-                        id: valueGrid
-                        anchors.centerIn: parent
-                        spacing: Theme.scaled(2)
-                        Repeater {
-                            model: reviewGraph.readoutCurves
-                            delegate: Row {
-                                id: valueRow
-                                required property var modelData
-                                spacing: Theme.scaled(14)
-                                Text {
-                                    width: Theme.scaled(44)
-                                    text: valueRow.modelData.shortLabel
-                                    font.family: Theme.bodyFont.family
-                                    font.pixelSize: Theme.scaled(16)
-                                    font.bold: true
-                                    color: valueRow.modelData.sColor
-                                }
-                                Text {
-                                    width: Theme.scaled(52)
-                                    horizontalAlignment: Text.AlignRight
-                                    text: reviewGraph.readoutText(0, valueRow.modelData.dataKey) || "–"
-                                    font.family: Theme.bodyFont.family
-                                    font.pixelSize: Theme.scaled(16)
-                                    font.features: ({ "tnum": 1 })
-                                    color: "white"
-                                }
-                            }
-                        }
-                    }
+                    graph: reviewGraph
                 }
 
                 // Tap or drag to inspect; from a list, a horizontal swipe steps to the
@@ -3345,6 +3267,61 @@ T.Page {
                         }
                     }
 
+                    MadeWithRow {
+                        id: baristaRow
+                        property bool editing: false
+                        label: TranslationManager.translate("postshotreview.label.barista", "Barista")
+
+                        // Every shot starts tidy.
+                        Connections {
+                            target: postShotReviewPage
+                            function onEditShotIdChanged() { baristaRow.editing = false }
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            visible: !baristaRow.editing
+                            text: postShotReviewPage.editBarista
+                                || TranslationManager.translate("postshotreview.equipmentNotSet", "Not set")
+                            font: Theme.bodyFont
+                            color: postShotReviewPage.editBarista ? Theme.textColor : Theme.textSecondaryColor
+                            elide: Text.ElideRight
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: baristaRow.label + ", " + text
+                        }
+                        SuggestionField {
+                            id: baristaField
+                            visible: baristaRow.editing
+                            Layout.fillWidth: true
+                            accessibleName: baristaRow.label
+                            text: postShotReviewPage.editBarista
+                            suggestions: {
+                                const list = postShotReviewPage._baristaHistory.slice()
+                                const name = postShotReviewPage.editBarista
+                                return name.length > 0 && !list.includes(name) ? [name].concat(list) : list
+                            }
+                            onTextEdited: function(t) { postShotReviewPage.editBarista = t }
+                            onInputBlurred: postShotReviewPage.autosave("barista", true)
+                        }
+                        AccessibleButton {
+                            subtle: true
+                            text: baristaRow.editing ? TranslationManager.translate("common.button.done", "Done")
+                                : postShotReviewPage.editBarista ? TranslationManager.translate("shotDetails.change", "Change")
+                                : TranslationManager.translate("shotDetails.add", "Add")
+                            accessibleName: text + " " + baristaRow.label
+                            onClicked: {
+                                if (baristaRow.editing) {
+                                    Keyboard.commit()
+                                    baristaRow.editing = false
+                                    postShotReviewPage.autosave("barista", true)
+                                    return
+                                }
+                                if (!postShotReviewPage._baristaHistoryLoaded) postShotReviewPage._refreshBaristaHistory()
+                                baristaRow.editing = true
+                                baristaField.textField.forceActiveFocus()
+                            }
+                        }
+                    }
+
                     ColumnLayout {
                         id: uploadsColumn
                         visible: detailsCard.onVisualizer || detailsCard.decentUploaded || detailsCard.decentRejected
@@ -3466,12 +3443,17 @@ T.Page {
             }
 
             StepsCard {
+                id: stepsCard
+                objectName: "shotSteps"
                 Layout.fillWidth: true
                 collapsible: true
                 shotSteps: postShotReviewPage.editShotData.phaseSummaries || []
+                // Every shot starts tidy.
+                Connections {
+                    target: postShotReviewPage
+                    function onEditShotIdChanged() { stepsCard.open = false }
+                }
             }
-
-
 
             // Best-effort enrichment merge after a canonical pick (same
             // contract as BeanInfoPage, but into the SHOT's snapshot).
@@ -3499,63 +3481,58 @@ T.Page {
                 }
             }
 
-            // Barista — advanced-only (most users are the sole barista).
-            SuggestionField {
-                id: baristaField
-                visible: Settings.graph.advancedMode
-                Layout.fillWidth: true
-                label: TranslationManager.translate("postshotreview.label.barista", "Barista")
-                text: postShotReviewPage.editBarista
-                suggestions: {
-                    var list = postShotReviewPage._baristaHistory.slice()
-                    if (postShotReviewPage.editBarista.length > 0 && list.indexOf(postShotReviewPage.editBarista) === -1) list = [postShotReviewPage.editBarista].concat(list)
-                    return list
-                }
-                onVisibleChanged: if (visible && !postShotReviewPage._baristaHistoryLoaded) postShotReviewPage._refreshBaristaHistory()
-                onTextEdited: function(t) { postShotReviewPage.editBarista = t }
-                onInputBlurred: postShotReviewPage.autosave("barista", true)
-            }
-
+            // Each button as wide as its words; they wrap on a narrow screen. Delete stays apart.
             RowLayout {
                 Layout.fillWidth: true
+                Layout.topMargin: Theme.spacingSmall
                 spacing: Theme.spacingMedium
 
-                AccessibleButton {
-                    visible: Settings.graph.advancedMode
-                    text: TranslationManager.translate("shotdetail.viewShotDebugLog", "View Shot Debug Log")
-                    accessibleName: TranslationManager.translate("shotDetail.viewDebugLog", "View debug log for this shot")
+                Flow {
+                    id: fileButtons
                     Layout.fillWidth: true
-                    onClicked: (debugLogLoader.ensure() as DecenzaDialog)?.open()
+                    spacing: Theme.spacingSmall
+
+                    readonly property bool canDownload: ShotReviewActions.ready && !postShotReviewPage._stepping
+                        && postShotReviewPage._leasedClientId === ShotReviewActions.clientId
+                        && !postShotReviewPage._saveFailed
+                        && Object.keys(postShotReviewPage._pendingMetadataWrites).length === 0
+                        && !postShotReviewPage._exportBusy
+
+                    AccessibleButton {
+                        subtle: true
+                        text: TranslationManager.translate("shotdetail.debugLogShort", "Debug log")
+                        accessibleName: TranslationManager.translate("shotDetail.viewDebugLog", "View debug log for this shot")
+                        onClicked: (debugLogLoader.ensure() as DecenzaDialog)?.open()
+                    }
+                    AccessibleButton {
+                        subtle: true
+                        enabled: fileButtons.canDownload
+                        text: TranslationManager.translate("shotdetail.downloadShotShort", "Download shot")
+                        accessibleName: TranslationManager.translate("shotdetail.downloadShotJsonAccessible", "Download shot data JSON to this device")
+                        onClicked: postShotReviewPage.saveShotFile("shot")
+                    }
+                    AccessibleButton {
+                        subtle: true
+                        enabled: fileButtons.canDownload && Boolean(postShotReviewPage.editShotData.profileJson)
+                        text: TranslationManager.translate("shotdetail.downloadProfileShort", "Download profile")
+                        accessibleName: TranslationManager.translate("shotdetail.downloadRecordedProfileAccessible", "Download the profile recorded with this shot as JSON")
+                        onClicked: postShotReviewPage.saveShotFile("profile")
+                    }
                 }
                 AccessibleButton {
+                    id: deleteShotButton
+                    Layout.alignment: Qt.AlignTop
                     text: TranslationManager.translate("shotdetail.deleteshot", "Delete Shot")
                     accessibleName: TranslationManager.translate("shotDetail.deleteShotPermanently", "Permanently delete this shot from history")
-                    destructive: true
-                    Layout.fillWidth: true
+                    icon.color: Theme.errorColor
+                    background: Rectangle {
+                        implicitHeight: Theme.scaled(44)
+                        color: deleteShotButton.down || deleteShotButton.isPressed ? Qt.alpha(Theme.errorColor, 0.2) : "transparent"
+                        border.width: 1
+                        border.color: Theme.errorColor
+                        radius: Theme.scaled(6)
+                    }
                     onClicked: (deleteDialogLoader.ensure() as DecenzaDialog)?.open()
-                }
-            }
-
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.spacingMedium
-                enabled: ShotReviewActions.ready && !postShotReviewPage._stepping
-                    && postShotReviewPage._leasedClientId === ShotReviewActions.clientId
-                    && !postShotReviewPage._saveFailed
-                    && Object.keys(postShotReviewPage._pendingMetadataWrites).length === 0
-                    && !postShotReviewPage._exportBusy
-                AccessibleButton {
-                    Layout.fillWidth: true
-                    text: TranslationManager.translate("shotdetail.downloadShotDataJson", "Download Shot Data (JSON)")
-                    accessibleName: TranslationManager.translate("shotdetail.downloadShotJsonAccessible", "Download shot data JSON to this device")
-                    onClicked: postShotReviewPage.saveShotFile("shot")
-                }
-                AccessibleButton {
-                    Layout.fillWidth: true
-                    text: TranslationManager.translate("shotdetail.downloadRecordedProfileJson", "Download Recorded Profile (JSON)")
-                    accessibleName: TranslationManager.translate("shotdetail.downloadRecordedProfileAccessible", "Download the profile recorded with this shot as JSON")
-                    enabled: Boolean(postShotReviewPage.editShotData.profileJson)
-                    onClicked: postShotReviewPage.saveShotFile("profile")
                 }
             }
         }
@@ -4015,6 +3992,5 @@ T.Page {
             }
         }
     }
-
 
 }

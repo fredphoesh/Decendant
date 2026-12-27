@@ -35,6 +35,7 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
 | Equipment category | `SettingsCalibrationTab.qml` | Tab id is still `calibration`. Machine on the left, his kit on the right; grind anchors are chosen here, not on Shot Review |
 | Diagnosis | `src/ai/shotanalysis.*` | One verdict shared by Shot Summary, Next Grind and the AI; judges on targets and curves, never asks about taste |
 | Graphs | `ShotGraphView.qml`, `HistoryShotGraph.qml` | Thinner lines, no axis titles, tighter margins, 10 bar axis on review |
+| Data box | `GraphReadout.qml` | One see-through box fixed at the top left of the plot, plus the time at the crosshair; the same on Shot Review and Compare. He does not want it moving from side to side |
 | Notes box | `ExpandableTextArea.qml` | Opens to read, tap to type; stays above the Android keyboard |
 | Name and identity | installer, Android manifest, icons | "Decendant", publisher SnapTo, own install identity, own logo |
 
@@ -53,11 +54,7 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 
 ## Waiting
 
-1. Compare Shots: show the time at the marker when dragging.
-2. Barista in Shot Details, always visible.
-3. Shot Review bottom buttons: normal size, one row, Delete at the far right in red outline, debug
-   log always visible.
-4. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+1. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 

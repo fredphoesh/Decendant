@@ -58,7 +58,7 @@ same bag leaves the shot's original bean values intact.
   step whatever stopped the shot (`stoppedBy`). The same option covers every graph that names steps:
   live, Compare Shots, favorites and the last-shot widget.
 - Phase summary panel — collapsible per-phase metrics table.
-- TDS / EY fields, barista, and the debug log button.
+- TDS / EY fields. Barista is a line in Shot Details, always shown. At the bottom: Debug log, Download shot, Download profile, and Delete Shot apart on the right.
 
 ### Recorded-shot downloads
 

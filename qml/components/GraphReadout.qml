@@ -4,105 +4,114 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Decenza
 
-// Crosshair values under the plot, so it never hides a curve; a row per visible shot even
-// before anything is inspected, so a tap never moves anything.
-// The graph provides readoutCurves, readoutRowCount, readoutRowVisible(row) and
-// readoutText(row, dataKey); a single-shot graph has one row and no swatches.
-Flickable {
+// Decendant: the time at the crosshair, and a see-through box of values that stays put at the
+// top left of the plot while the crosshair passes under it. Lay it over the graph.
+// The graph provides plotArea, timeAxisMax, inspecting, inspectTime, readoutCurves,
+// readoutRowCount, readoutRowVisible(row) and readoutText(row, dataKey); with more than one
+// row, each shot gets a column headed by its line pattern.
+Item {
     id: root
 
     required property var graph
 
-    readonly property real timeW: Theme.scaled(56)
+    readonly property rect plot: graph.plotArea
     readonly property bool multiShot: graph.readoutRowCount > 1
-    readonly property real swatchW: multiShot ? Theme.scaled(30) : 0
-    readonly property int curveCount: graph.readoutCurves.length
-    // Capped, so on a wide window the values stay together instead of spanning it.
-    readonly property real colW: Math.min(Theme.scaled(72), Math.max(Theme.scaled(46),
-        (width - timeW - swatchW) / Math.max(1, curveCount)))
-    readonly property real rowH: Theme.captionFont.pixelSize + Theme.scaled(6)
 
-    implicitHeight: grid.implicitHeight
-    contentWidth: grid.implicitWidth
-    contentHeight: grid.implicitHeight
-    // Scrolls sideways only on a screen too narrow for every curve that is on.
-    interactive: contentWidth > width
-    flickableDirection: Flickable.HorizontalFlick
-    boundsBehavior: Flickable.StopAtBounds
-    clip: true
-    Accessible.ignored: true  // the graph's inspectAtPosition() announces the values
+    visible: graph.inspecting && graph.timeAxisMax > 0
 
-    Column {
-        id: grid
-
-        Row {
-            height: root.rowH
-            Text {
-                width: root.timeW
-                height: root.rowH
-                verticalAlignment: Text.AlignVCenter
-                text: root.graph.inspecting
-                      ? root.graph.inspectTime.toFixed(1) + " " + TranslationManager.translate("common.unit.seconds", "s") : ""
-                font.family: Theme.captionFont.family
-                font.pixelSize: Theme.captionFont.pixelSize
-                font.bold: true
-                font.features: ({ "tnum": 1 })
-                color: Theme.textColor
-            }
-            Item { width: root.swatchW; height: 1 }
-            Repeater {
-                model: root.graph.readoutCurves
-                delegate: Text {
-                    required property var modelData
-                    width: root.colW
-                    height: root.rowH
-                    horizontalAlignment: Text.AlignRight
-                    verticalAlignment: Text.AlignVCenter
-                    text: modelData.shortLabel
-                    font: Theme.captionFont
-                    color: modelData.sColor
-                    elide: Text.ElideRight
-                }
-            }
+    Rectangle {
+        readonly property real cursorX: root.plot.x
+            + root.plot.width * Math.min(1, Math.max(0, root.graph.inspectTime / root.graph.timeAxisMax))
+        z: 1
+        x: Math.max(0, Math.min(cursorX - width / 2, root.width - width))
+        y: root.plot.y + root.plot.height - height - Theme.scaled(2)
+        width: timeTag.implicitWidth + Theme.scaled(12)
+        height: timeTag.implicitHeight + Theme.scaled(4)
+        radius: Theme.scaled(3)
+        color: "white"
+        Text {
+            id: timeTag
+            anchors.centerIn: parent
+            text: root.graph.inspectTime.toFixed(1) + " " + TranslationManager.translate("common.unit.seconds", "s")
+            font.family: Theme.bodyFont.family
+            font.pixelSize: Theme.scaled(13)
+            font.bold: true
+            color: "black"
+            Accessible.ignored: true  // the graph's inspectAtPosition() announces the values
         }
+    }
 
-        Repeater {
-            model: root.graph.readoutRowCount
-            delegate: Row {
-                id: shotRow
-                required property int index
-                visible: root.graph.readoutRowVisible(index)
-                height: root.rowH
+    Rectangle {
+        id: box
+        visible: root.graph.readoutCurves.length > 0
+        x: root.plot.x + Theme.scaled(14)
+        y: root.plot.y + Theme.scaled(10)
+        width: values.implicitWidth + Theme.scaled(24)
+        height: values.implicitHeight + Theme.scaled(16)
+        // Every advanced curve at once can be taller than a small graph.
+        scale: Math.min(1, Math.max(0.1, (root.plot.height - Theme.scaled(20)) / Math.max(1, height)))
+        transformOrigin: Item.TopLeft
+        radius: Theme.scaled(10)
+        color: Qt.rgba(0.08, 0.12, 0.19, 0.6)
+        border.color: Qt.rgba(1, 1, 1, 0.18)
 
-                Item { width: root.timeW; height: 1 }
-                Item {
-                    width: root.swatchW
-                    height: root.rowH
-                    ComparisonLineSwatch {
-                        visible: root.multiShot
-                        anchors.verticalCenter: parent.verticalCenter
-                        shotIndex: shotRow.index
-                        heavy: shotRow.index === 0
+        Column {
+            id: values
+            anchors.centerIn: parent
+            spacing: Theme.scaled(2)
+
+            Row {
+                visible: root.multiShot
+                spacing: Theme.scaled(14)
+                Item { width: Theme.scaled(44); height: 1 }
+                Repeater {
+                    model: root.graph.readoutRowCount
+                    delegate: Item {
+                        id: heading
+                        required property int index
+                        visible: root.graph.readoutRowVisible(index)
+                        width: Theme.scaled(52)
+                        height: Theme.scaled(14)
+                        ComparisonLineSwatch {
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            shotIndex: heading.index
+                            heavy: heading.index === 0
+                            lineColor: "white"
+                        }
                     }
                 }
-                Repeater {
-                    model: root.graph.readoutCurves
-                    delegate: Text {
-                        id: cell
-                        required property var modelData
-                        readonly property string value: root.graph.readoutText(shotRow.index, modelData.dataKey)
-                        width: root.colW
-                        height: root.rowH
-                        horizontalAlignment: Text.AlignRight
-                        verticalAlignment: Text.AlignVCenter
-                        // Blank until a tap; a shot that has ended keeps its row and its
-                        // cells go quiet.
-                        text: value.length > 0 ? value : root.graph.inspecting ? "–" : ""
-                        font.family: Theme.captionFont.family
-                        font.pixelSize: Theme.captionFont.pixelSize
-                        font.features: ({ "tnum": 1 })
-                        color: value.length > 0 ? Theme.textColor : Theme.textSecondaryColor
-                        opacity: value.length > 0 ? 1 : 0.5
+            }
+
+            Repeater {
+                model: root.graph.readoutCurves
+                delegate: Row {
+                    id: valueRow
+                    required property var modelData
+                    spacing: Theme.scaled(14)
+                    Text {
+                        width: Theme.scaled(44)
+                        text: valueRow.modelData.shortLabel
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: Theme.scaled(16)
+                        font.bold: true
+                        color: valueRow.modelData.sColor
+                        Accessible.ignored: true
+                    }
+                    Repeater {
+                        model: root.graph.readoutRowCount
+                        delegate: Text {
+                            required property int index
+                            visible: root.graph.readoutRowVisible(index)
+                            width: Theme.scaled(52)
+                            horizontalAlignment: Text.AlignRight
+                            text: root.graph.readoutText(index, valueRow.modelData.dataKey) || "–"
+                            font.family: Theme.bodyFont.family
+                            font.pixelSize: Theme.scaled(16)
+                            font.features: ({ "tnum": 1 })
+                            color: "white"
+                            Accessible.ignored: true
+                        }
                     }
                 }
             }

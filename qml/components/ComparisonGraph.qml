@@ -76,6 +76,7 @@ Item {
 
     // For parent pages that hit-test against the plot (tap-to-inspect).
     readonly property rect plotArea: graphsView.plotArea
+    readonly property real timeAxisMax: timeAxis.max
 
     // === Curve definitions ===
     // Axis is a string key, not an id: this initialiser runs before the ValueAxes
@@ -538,7 +539,7 @@ Item {
         opacity: 0.6
     }
 
-    // === Crosshair values, read by GraphReadout under the plot ===
+    // === Crosshair values, read by GraphReadout ===
 
     // The curves currently drawn, from the one series table the chips also read.
     readonly property var readoutCurves: {

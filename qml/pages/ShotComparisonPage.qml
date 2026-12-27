@@ -34,8 +34,7 @@ T.Page {
                                                baseShotId: ComparisonService.baseShotId,
                                                windowStart: ComparisonService.windowStart})
 
-    // Persisted plot height. The readout shares the plot's card, so inspecting never
-    // scrolls; side by side, or a graph pinned above, left the plot too small to read.
+    // Persisted plot height.
     property real graphHeight: RecipeContext.preferences.comparisonGraphHeight || Theme.scaled(320)
     property string _graphHeightRequestId: ""
     property string _graphHeightError: ""
@@ -236,7 +235,7 @@ T.Page {
                 id: graphCard
                 Layout.fillWidth: true
                 Layout.preferredHeight: Math.max(Theme.scaled(180), Math.min(Theme.scaled(600), shotComparisonPage.graphHeight))
-                    + readout.implicitHeight + resizeHandle.height + Theme.spacingSmall
+                    + resizeHandle.height + Theme.spacingSmall
                 color: Theme.cardBackgroundColor
                 radius: Theme.cardRadius
                 clip: true
@@ -248,21 +247,17 @@ T.Page {
 
                 ComparisonGraph {
                     id: comparisonGraph
+                    objectName: "comparisonGraph"
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.bottom: readout.top
+                    anchors.bottom: resizeHandle.top
                     anchors.margins: Theme.spacingSmall
                     comparisonModel: shotComparisonPage.comparisonModel
                 }
 
                 GraphReadout {
-                    id: readout
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: resizeHandle.top
-                    anchors.leftMargin: Theme.spacingMedium
-                    anchors.rightMargin: Theme.spacingMedium
+                    anchors.fill: comparisonGraph
                     graph: comparisonGraph
                 }
 
@@ -270,7 +265,7 @@ T.Page {
                 MouseArea {
                     id: graphMouseArea
                     anchors.fill: parent
-                    anchors.bottomMargin: resizeHandle.height + readout.height
+                    anchors.bottomMargin: resizeHandle.height
 
                     property bool scrubbing: false
                     property real pressX: 0

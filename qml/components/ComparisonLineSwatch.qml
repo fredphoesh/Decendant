@@ -10,6 +10,7 @@ Item {
     id: swatch
     property int shotIndex: 0
     property bool heavy: false
+    property color lineColor: Theme.textColor
     readonly property int lineHeight: heavy ? Theme.scaled(3) : Theme.scaled(2)
 
     implicitWidth: Theme.scaled(22)
@@ -19,20 +20,20 @@ Item {
     Rectangle {
         visible: swatch.shotIndex % 3 === 0
         anchors.verticalCenter: parent.verticalCenter
-        width: parent.width; height: swatch.lineHeight; color: Theme.textColor
+        width: parent.width; height: swatch.lineHeight; color: swatch.lineColor
     }
     Row {
         visible: swatch.shotIndex % 3 === 1
         anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.scaled(2)
-        Repeater { model: 4; Rectangle { width: Theme.scaled(4); height: swatch.lineHeight; color: Theme.textColor } }
+        Repeater { model: 4; Rectangle { width: Theme.scaled(4); height: swatch.lineHeight; color: swatch.lineColor } }
     }
     Row {
         visible: swatch.shotIndex % 3 === 2
         anchors.verticalCenter: parent.verticalCenter
         spacing: Theme.scaled(2)
-        Rectangle { width: Theme.scaled(7); height: swatch.lineHeight; color: Theme.textColor }
-        Rectangle { width: Theme.scaled(2); height: swatch.lineHeight; color: Theme.textColor }
-        Rectangle { width: Theme.scaled(7); height: swatch.lineHeight; color: Theme.textColor }
+        Rectangle { width: Theme.scaled(7); height: swatch.lineHeight; color: swatch.lineColor }
+        Rectangle { width: Theme.scaled(2); height: swatch.lineHeight; color: swatch.lineColor }
+        Rectangle { width: Theme.scaled(7); height: swatch.lineHeight; color: swatch.lineColor }
     }
 }

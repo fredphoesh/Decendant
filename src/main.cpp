@@ -3387,6 +3387,14 @@ int main(int argc, char *argv[])
                 return shotWindow->findChild<QObject*>(QString::fromLatin1(name));
             };
             // Shot Details, then Compare opened under it.
+            QTimer::singleShot(210000, shotWindow, [child]() {
+                if (QObject* g = child("reviewGraph")) {
+                    const QRectF plot = g->property("plotArea").toRectF();
+                    QMetaObject::invokeMethod(g, "inspectAtPosition",
+                                              Q_ARG(QVariant, plot.x() + plot.width() * 0.08), Q_ARG(QVariant, plot.y()));
+                }
+            });
+            QTimer::singleShot(211000, shotWindow, [grab]() { grab(QStringLiteral("22-review-values.png")); });
             QTimer::singleShot(212000, shotWindow, [child]() {
                 if (QObject* page = child("shotReviewScroll")) page->setProperty("contentY", 1080);
             });
@@ -3396,7 +3404,16 @@ int main(int argc, char *argv[])
             });
             QTimer::singleShot(214000, shotWindow, [child, grab]() {
                 grab(QStringLiteral("18-compare.png"));
-                if (QObject* page = child("shotReviewScroll")) page->setProperty("contentY", 0);
+                if (QObject* card = child("shotCompare")) card->setProperty("open", false);
+                if (QObject* card = child("shotSteps")) card->setProperty("open", true);
+                if (QObject* page = child("shotReviewScroll")) page->setProperty("contentY", 1500);
+            });
+            QTimer::singleShot(214700, shotWindow, [child, grab]() {
+                if (QObject* page = child("shotReviewScroll")) {
+                    page->setProperty("contentY", page->property("contentHeight").toReal() - page->property("height").toReal());
+                    grab(QStringLiteral("23-steps-buttons.png"));
+                    page->setProperty("contentY", 0);
+                }
             });
             // Shot Review notes as on a tablet: open to read, then a click to type.
             QTimer::singleShot(215000, shotWindow, [child]() {
@@ -3420,7 +3437,19 @@ int main(int argc, char *argv[])
             });
             QTimer::singleShot(220000, shotWindow, [lab]() { lab(QStringLiteral("equipmentSettings")); });
             QTimer::singleShot(223000, shotWindow, [grab]() { grab(QStringLiteral("19-equipment-settings.png")); });
-            QTimer::singleShot(225000, shotWindow, []() { QCoreApplication::exit(0); });
+            // The crosshair's data box: over the line on Shot Review, then on Compare Shots.
+            const auto inspect = [child](const char* graph, double at) {
+                if (QObject* g = child(graph)) {
+                    const QRectF plot = g->property("plotArea").toRectF();
+                    QMetaObject::invokeMethod(g, "inspectAtPosition",
+                                              Q_ARG(QVariant, plot.x() + plot.width() * at), Q_ARG(QVariant, plot.y()));
+                }
+            };
+            QTimer::singleShot(224000, shotWindow, [lab]() { lab(QStringLiteral("compareTwo")); });
+            QTimer::singleShot(228000, shotWindow, [inspect]() { inspect("comparisonGraph", 0.6); });
+            QTimer::singleShot(229000, shotWindow, [grab, inspect]() { grab(QStringLiteral("20-compare-values.png")); inspect("comparisonGraph", 0.06); });
+            QTimer::singleShot(230000, shotWindow, [grab]() { grab(QStringLiteral("21-compare-values-left.png")); });
+            QTimer::singleShot(232000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

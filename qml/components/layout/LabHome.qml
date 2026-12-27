@@ -245,6 +245,10 @@ Rectangle {
         }
         else if (step === "endBrowse") endBrowse()
         else if (step === "equipmentSettings") AppShell.settingsRequested("calibration")
+        else if (step === "compareTwo" && shotIds.length > 1) {
+            ComparisonService.setShots([Number(shotIds[1]), Number(shotIds[0])])
+            AppShell.shotComparisonRequested()
+        }
         else if (step === "logBrowse")
             WebDebugLogger.info("App", "LabTest", "browsing=" + browsing + " empty=" + browseEmpty + " shots=" + shotIds.length
                                 + " selected=" + (listItems("profiles").find(p => p.selected) || { label: "none" }).label)
