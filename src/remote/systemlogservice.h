@@ -24,7 +24,6 @@ public:
     SystemLogStateReplica* state() const { return m_state; }
     bool ready() const;
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
 
     Q_INVOKABLE void setViewActive(QObject* view, bool active);
     Q_INVOKABLE QString requestSnapshot(const QStringList& markers,
@@ -48,7 +47,6 @@ signals:
 private:
     friend struct SystemLogServiceForeign;
     explicit SystemLogService(QRemoteObjectNode* node, QObject* parent = nullptr);
-    static QRemoteObjectNode* publishedNode();
 
     QPointer<QRemoteObjectNode> m_node;
     QPointer<SystemLogStateReplica> m_state;
@@ -59,7 +57,6 @@ private:
 
     QHash<QObject*, QMetaObject::Connection> m_activeViews;
     QMetaObject::Connection m_nodeDestroyed;
-    quint64 m_nodeGeneration = 0;
     QString m_clientId;
     ServiceRequests m_pending;
     bool m_deliveringFileReply = false;

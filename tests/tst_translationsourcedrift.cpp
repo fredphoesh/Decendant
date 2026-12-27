@@ -36,12 +36,13 @@
 #include "core/settings.h"
 #include "core/settings_ai.h"   // ai() returns SettingsAI*, forward-declared in settings.h
 #include "core/translationmanager.h"
+#include "translationtestaccess.h"
 
 namespace {
 
 // Write a language file the way a community download leaves one, so the translations it
 // contains arrive through loadTranslations() and are NOT marked as user overrides. Seeding
-// via setTranslation() instead would mark every entry an override and quietly test nothing.
+// via TranslationTestAccess::setTranslation() instead would mark every entry an override and quietly test nothing.
 void writeDownloadedLanguageFile(const QString& lang, const QMap<QString, QString>& entries)
 {
     const QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)
@@ -122,12 +123,12 @@ private slots:
         manager.setCurrentLanguage(QStringLiteral("en-GB"));
         manager.registerString(QStringLiteral("fixture.pitcher"), QStringLiteral("Milk pitcher"));
         manager.registerString(QStringLiteral("fixture.local"), QStringLiteral("Local"));
-        manager.setTranslation(QStringLiteral("fixture.pitcher"), QStringLiteral("Milk jug"));
+        TranslationTestAccess::setTranslation(manager, QStringLiteral("fixture.pitcher"), QStringLiteral("Milk jug"));
         QJsonObject backup;
         TranslationManager::addLanguageToBackup(backup, manager.captureFileSnapshot());
         QVERIFY(!backup.value(QStringLiteral("languageTranslationError")).toBool());
-        manager.setTranslation(QStringLiteral("fixture.pitcher"), QStringLiteral("Old jug"));
-        manager.setTranslation(QStringLiteral("fixture.local"), QStringLiteral("Local edit"));
+        TranslationTestAccess::setTranslation(manager, QStringLiteral("fixture.pitcher"), QStringLiteral("Old jug"));
+        TranslationTestAccess::setTranslation(manager, QStringLiteral("fixture.local"), QStringLiteral("Local edit"));
         QTemporaryDir directory;
         QFile file(directory.filePath(QStringLiteral("language.json")));
         QVERIFY(file.open(QIODevice::WriteOnly));
@@ -227,7 +228,7 @@ private slots:
         QCOMPARE(entries.value(key).toObject().value(QStringLiteral("translation")).toString(), QString());
 
         const quint64 registeredRevision = tm.catalogRevision();
-        tm.setTranslation(key, QStringLiteral("Custom text"));
+        TranslationTestAccess::setTranslation(tm, key, QStringLiteral("Custom text"));
         QVERIFY(tm.catalogRevision() > registeredRevision);
         catalog = tm.exportTranslationCatalog(&error);
         QVERIFY2(error.isEmpty(), qPrintable(error));
@@ -268,7 +269,7 @@ private slots:
         const QString key = QStringLiteral("test.drift.stable");
 
         tm.registerString(key, QStringLiteral("Brew ratio"));
-        tm.setTranslation(key, QStringLiteral("Brühverhältnis"));
+        TranslationTestAccess::setTranslation(tm, key, QStringLiteral("Brühverhältnis"));
 
         tm.registerString(key, QStringLiteral("Brew ratio"));
         tm.registerString(key, QStringLiteral("  Brew ratio  "));   // whitespace only
@@ -287,16 +288,7 @@ private slots:
         tm.registerString(key, QStringLiteral("Go to Settings -> Connectors"));
         tm.registerString(key, QStringLiteral("Add this as a custom connector"));
 
-        // getAllStrings() is what the String Browser and the AI translator read, so asserting
-        // through it checks what those consumers actually receive.
-        QString stored;
-        const QVariantList all = tm.getAllStrings();
-        for (const QVariant& v : all) {
-            const QVariantMap row = v.toMap();
-            if (row.value(QStringLiteral("key")).toString() == key)
-                stored = row.value(QStringLiteral("fallback")).toString();
-        }
-        QCOMPARE(stored, QStringLiteral("Add this as a custom connector"));
+        QCOMPARE(tm.m_stringRegistry.value(key), QStringLiteral("Add this as a custom connector"));
     }
 
     // A translation is KEPT when its source text is rewritten — the registry moves, the
@@ -351,7 +343,7 @@ private slots:
         const QString key = QStringLiteral("test.drift.override");
 
         tm.registerString(key, QStringLiteral("Delete"));
-        tm.setTranslation(key, QStringLiteral("Entfernen"));   // marks a user override
+        TranslationTestAccess::setTranslation(tm, key, QStringLiteral("Entfernen"));   // marks a user override
 
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("source text changed")));
         QCOMPARE(tm.translateString(key, QStringLiteral("Archive")), QStringLiteral("Entfernen"));
@@ -366,7 +358,7 @@ private slots:
         tm.setCurrentLanguage(QStringLiteral("de"));
 
         tm.translateString(QStringLiteral("test.drift.donor"), QStringLiteral("Archive"));
-        tm.setTranslation(QStringLiteral("test.drift.donor"), QStringLiteral("Archivieren"));
+        TranslationTestAccess::setTranslation(tm, QStringLiteral("test.drift.donor"), QStringLiteral("Archivieren"));
 
         // A brand-new key whose English already matches the donor's inherits its translation.
         const QString key = QStringLiteral("test.drift.inherits");
@@ -399,10 +391,17 @@ private slots:
         tm.setCurrentLanguage(QStringLiteral("de"));
         QCOMPARE(tm.translateString(localOnly, QStringLiteral("Local only")), QStringLiteral("Nur lokal"));
 
+        // An edit made in the String Browser, which the download also carries.
+        const QString edited = QStringLiteral("test.merge.edited");
+        tm.registerString(edited, QStringLiteral("Edited text"));
+        QVERIFY(tm.setGroupTranslation(QStringLiteral("Edited text"), QStringLiteral("Meine Fassung")));
+
         // What a download carries: an update for the shared key, and nothing for the local one.
         QJsonObject incoming;
         incoming[shared] = QStringLiteral("Neu");
+        incoming[edited] = QStringLiteral("Gemeinschaft");
         QVERIFY2(tm.mergeLanguageUpdate(incoming), "a healthy merge must not refuse");
+        QCOMPARE(tm.translateString(edited, QStringLiteral("Edited text")), QStringLiteral("Meine Fassung"));
 
         QCOMPARE(tm.translateString(shared, QStringLiteral("Shared")), QStringLiteral("Neu"));
         QVERIFY2(tm.hasTranslation(localOnly),
@@ -450,7 +449,7 @@ private slots:
 
         // Scanner path: registers what unescapeQmlLiteral() produced from the file.
         tm.registerString(key, TranslationManager::unescapeQmlLiteral(QStringLiteral("Steam (\\u00B0C)")));
-        tm.setTranslation(key, QStringLiteral("Dampf (°C)"));
+        TranslationTestAccess::setTranslation(tm, key, QStringLiteral("Dampf (°C)"));
 
         // Runtime path: QML hands over the real characters.
         QCOMPARE(tm.translateString(key, QStringLiteral("Steam (°C)")), QStringLiteral("Dampf (°C)"));
@@ -677,16 +676,16 @@ private slots:
         tm.setCurrentLanguage(QStringLiteral("de"));   // this is what runs loadTranslations()
 
         // Editing a string is the likeliest response to seeing 0%.
+        tm.registerString(QStringLiteral("some.key"), QStringLiteral("Some text"));
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("Refusing to save")));
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("was NOT saved and has been rolled back")));
-        tm.setTranslation(QStringLiteral("some.key"), QStringLiteral("edited"));
+        tm.setGroupTranslation(QStringLiteral("Some text"), QStringLiteral("edited"));
 
         // The edit must be rolled back, not merely unsaved. Leaving it in the in-memory map is
         // how the user ends up looking at an edit that no longer exists after a restart — the
         // live run of this exact scenario showed the String Browser reporting the edit applied
         // while the refusal had already blocked the write. And the override must not survive
-        // either: recording a key as user-customised while its text was never written leaves
-        // the override protecting a string that does not exist.
+        // either: it would protect a string that was never written.
         QVERIFY2(!tm.hasTranslation(QStringLiteral("some.key")),
                  "a refused save must roll the edit back, not display it as applied");
         QVERIFY2(!tm.m_userOverrides.contains(QStringLiteral("some.key")),
@@ -782,6 +781,23 @@ private slots:
         QVERIFY2(!tm.parseAutoTranslateResponse(allRejected, world),
                  "a reply with nothing usable must fail the batch");
 
+        // Anthropic replies can open with a thinking block (Sonnet 5.6 cannot turn it off).
+        settings.ai()->setAiProvider(QStringLiteral("anthropic"));
+        settings.ai()->setAnthropicApiKey(QStringLiteral("sk-test"));
+        const QByteArray thinkingFirst =
+            "{\"content\":[{\"type\":\"thinking\",\"thinking\":\"\"},"
+            "{\"type\":\"text\",\"text\":\"{\\\"Hello\\\": \\\"Hallo\\\"}\"}]}";
+        QVERIFY2(tm.parseAutoTranslateResponse(thinkingFirst),
+                 "a reply whose text follows a thinking block must be read");
+        settings.ai()->setAiProvider(QStringLiteral("gemini"));
+        settings.ai()->setGeminiApiKey(QStringLiteral("sk-test"));
+        const QByteArray splitAfterThought =
+            "{\"candidates\":[{\"content\":{\"parts\":[{\"thought\":true,\"text\":\"{hmm}\"},"
+            "{\"text\":\"{\\\"Hello\\\": \"},{\"text\":\"\\\"Hallo\\\"}\"}]}}]}";
+        QVERIFY2(tm.parseAutoTranslateResponse(splitAfterThought),
+                 "a reply split across parts must be joined, without its thought parts");
+        settings.ai()->setAiProvider(QStringLiteral("openai"));
+
         tm.registerString(QStringLiteral("retranslate.hello"), QStringLiteral("Hello"));
         tm.m_translations[QStringLiteral("retranslate.hello")] = QStringLiteral("old manual");
         tm.m_userOverrides.insert(QStringLiteral("retranslate.hello"));
@@ -851,11 +867,11 @@ private slots:
         const QString fallback = QStringLiteral("Brew ratio");
         tm.registerString(QStringLiteral("edit.ratio"), fallback);
         tm.m_aiTranslations[fallback] = QStringLiteral("KI-Verhaeltnis");
-        QVERIFY(!tm.getAiTranslation(fallback).isEmpty());
+        QVERIFY(!tm.m_aiTranslations.value(fallback).isEmpty());
 
         // Healthy file: the edit saves, so the stale AI value must go.
         tm.setGroupTranslation(fallback, QStringLiteral("Brueh-Verhaeltnis"));
-        QVERIFY2(tm.getAiTranslation(fallback).isEmpty(),
+        QVERIFY2(tm.m_aiTranslations.value(fallback).isEmpty(),
                  "a saved manual edit must clear the AI translation it replaces");
 
         // Now the refusal path: the AI value must survive, because the edit did not.
@@ -864,7 +880,7 @@ private slots:
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("Refusing to save")));
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression(QStringLiteral("was NOT saved and has been rolled back")));
         tm.setGroupTranslation(fallback, QStringLiteral("Etwas anderes"));
-        QVERIFY2(!tm.getAiTranslation(fallback).isEmpty(),
+        QVERIFY2(!tm.m_aiTranslations.value(fallback).isEmpty(),
                  "a refused edit must not destroy the AI translation it failed to replace");
     }
 
@@ -1060,7 +1076,7 @@ private slots:
     {
         Settings settings;
         TranslationManager tm(&m_nam, &settings);
-        tm.setTranslation(QStringLiteral("export.key"), QStringLiteral("Saved text"));
+        TranslationTestAccess::setTranslation(tm, QStringLiteral("export.key"), QStringLiteral("Saved text"));
         QTemporaryDir directory;
         QVERIFY(directory.isValid());
         const QString path = directory.filePath(QStringLiteral("export.json"));
@@ -1114,7 +1130,7 @@ private slots:
         QCOMPARE(tm.m_aiTranslations.value(QStringLiteral("Shared %1")), QStringLiteral("Cached AI %1"));
         QCOMPARE(tm.untranslatedCount(), 0);
         const auto stale = TranslationManager::prepareTranslationImport(tm.captureFileSnapshot(), input.fileName(), QStringLiteral("de"));
-        tm.setTranslation(QStringLiteral("prepared.a"), QStringLiteral("Newer %1"));
+        TranslationTestAccess::setTranslation(tm, QStringLiteral("prepared.a"), QStringLiteral("Newer %1"));
         QFile destination(tm.languageFilePath(QStringLiteral("de")));
         QVERIFY(destination.open(QIODevice::ReadOnly));
         const QByteArray newer = destination.readAll();
@@ -1187,18 +1203,15 @@ private slots:
 
     // The payload and the language it was built for must travel together.
     //
-    // The 429 retry re-derived the language from m_currentLanguage at fire time while
-    // m_pendingUploadData still held the original payload, so uploading French, hitting the
-    // rate limit, and switching to German published the French strings AS the German community
-    // copy — then reported it as a successful German contribution. The blast radius is every
-    // user of that language, not one local file.
+    // A language switch while the upload is in flight must not relabel the payload: French
+    // strings published as the German community copy would reach every German user.
     void auploadPayloadStaysPairedWithItsLanguage()
     {
         QSKIP("Decendant: community translation upload is removed");
         Settings settings;
         TranslationManager tm(&m_nam, &settings);
         tm.setCurrentLanguage(QStringLiteral("fr"));
-        tm.setTranslation(QStringLiteral("a.key"), QStringLiteral("Bonjour"));
+        TranslationTestAccess::setTranslation(tm, QStringLiteral("a.key"), QStringLiteral("Bonjour"));
 
         tm.submitTranslation();   // builds m_pendingUploadData for fr (the network call fails, fine)
         QCOMPARE(tm.m_uploadingLangCode, QStringLiteral("fr"));

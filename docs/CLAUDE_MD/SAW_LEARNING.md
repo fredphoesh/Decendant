@@ -181,6 +181,12 @@ Median rejects single outliers but does not detect the case where the user chang
 
 A new profile starting from `sensorLag(scaleType) + 0.1 s` will be off until 3 shots populate its history (one batch). With `globalSawBootstrapLag`, it starts from "what we have learned about this user's machine on this scale across their other profiles" — a much closer prior. Flow cal uses the same idea (median of espresso per-profile multipliers) and it noticeably reduces the cold-start error.
 
+## Shots the machine ends itself
+
+A machine with its own scale (`MachineModel::integratedScale()`) stops at a weight without the app. While that scale is the active one, `MachineState::syncStopWeight()` gives the machine the target and `appStopWeight()` gives `WeightProcessor` none, so steps still advance by weight but the app sends no stop. Which of the two stops a shot is fixed when the shot starts.
+
+The machine does not say why it stopped. `ShotTimingController::recordMachineStop()` counts it as a weight stop when the cup is within `maxPlausibleDripG()` of the target and the app did not ask for the stop. The shot then settles as below and teaches nothing. The per-shot log says the machine does the stop, in place of the `Model:` line.
+
 ## Settling and final-weight capture
 
 After SAW fires the stop command, [`ShotTimingController`](../../src/controllers/shottimingcontroller.cpp) runs a settling state machine that watches the scale stabilize. The cup gains a bit more weight from post-stop drip (typically 0.5–1.5 g) before reaching its true final weight, and learning needs both `m_weightAtStop` (the trigger weight) and the settled value (`m_weight`) to compute drip and update the model.
@@ -224,7 +230,7 @@ Both paths skip learning and save `Settling::abandonedSettleWeight()` (`settling
 2. **The settle base**, if no clean avg was captured and either the reading fell below the base (drip only adds) or the event was a disturbance (the reading before it may be the disturbance starting).
 3. **The last reading** otherwise: a lift before any signal, at or above the base.
 
-**Hot water starting during settling** (started by hand before the shot settled, `endSettlingForHotWater`; a sequenced americano waits for the settle) ends it at hot water's flow-start edge, before its 200 ms tare can reach the reading. A captured clean avg completes the settle normally, so learning still runs. Without one, the shot is saved as for a lift (rule 2 or 3 above), and learning is skipped.
+**Hot water starting during settling** (started by hand before the shot settled, `endSettlingForHotWater`; a sequenced americano waits for the settle) ends it at hot water's flow-start edge, before its tare can reach the reading. A captured clean avg completes the settle normally, so learning still runs. Without one, the shot is saved as for a lift (rule 2 or 3 above), and learning is skipped.
 
 The fallback only affects the persisted `finalWeightG` (and therefore the shot review's verdict, the AI advisor's `yieldG`, the visualizer export, and `DyeSettings::dyeDrinkWeight`).
 

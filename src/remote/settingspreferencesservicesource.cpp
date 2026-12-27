@@ -17,8 +17,11 @@
 #include "network/shotreporter.h"
 #include "core/accessibilitymanager.h"
 #include "ai/aimanager.h"
+#include "machine/models/machinemodels.h"
 
 #include <QMetaType>
+
+#include <limits>
 
 
 namespace {
@@ -31,6 +34,18 @@ const QStringList kDomains{
     QStringLiteral("ai"), QStringLiteral("mcp"), QStringLiteral("aiNetwork"),
     QStringLiteral("network"), QStringLiteral("graph")
 };
+
+QVariantList simulatedModels()
+{
+    QVariantList rows;
+    for (const int number : MachineModels::numbers()) {
+        rows.append(QVariantMap{
+            {QStringLiteral("number"), number},
+            {QStringLiteral("label"), MachineModels::name(number)},
+            {QStringLiteral("milkProbe"), MachineModels::forNumber(number).milkTemperatureStop() != nullptr}});
+    }
+    return rows;
+}
 
 bool exactBool(const QVariant& value, bool* result)
 {
@@ -74,7 +89,7 @@ QVariantMap domainValues(const QVariantMap& values, const QString& domain)
 }
 } // namespace
 
-NativeSettingsPreferencesSource::NativeSettingsPreferencesSource(Settings* settings,
+NativeSettingsPreferencesSource::NativeSettingsPreferencesSource(Settings& settings,
                                                                  QObject* parent)
     : SettingsPreferencesStateSimpleSource(parent)
     , m_settings(settings)
@@ -82,135 +97,132 @@ NativeSettingsPreferencesSource::NativeSettingsPreferencesSource(Settings* setti
     for (const QString& domain : kDomains)
         m_revisions.insert(domain, QVariant::fromValue<quint64>(0));
 
-    if (m_settings) {
-        const auto changed = [this](const QString& domain) {
-            refreshDomain(domain);
-        };
-        auto* app = m_settings->app();
-        connect(app, &SettingsApp::launcherModeChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::waterLevelDisplayUnitChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::temperatureUnitChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::waterRefillPointChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::refillKitOverrideChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::screenCaptureEnabledChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::developerTranslationUploadChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::hideGhcSimulatorChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::simulatedScaleEnabledChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::simulationModeChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::refractometerAutoTestChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::autoCheckUpdatesChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::betaUpdatesEnabledChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        connect(app, &SettingsApp::firmwareEarlyAccessChanged, this,
-                [changed] { changed(QStringLiteral("app")); });
-        const auto connectionsChanged = [changed] { changed(QStringLiteral("connections")); };
-        connect(m_settings, &Settings::keepScaleOnChanged, this, connectionsChanged);
-        connect(m_settings, &Settings::useFlowScaleChanged, this, connectionsChanged);
-        connect(m_settings, &Settings::showScaleDialogsChanged, this, connectionsChanged);
-        connect(m_settings, &Settings::usbSerialEnabledChanged, this, connectionsChanged);
+    const auto changed = [this](const QString& domain) {
+        refreshDomain(domain);
+    };
+    auto* app = m_settings.app();
+    connect(app, &SettingsApp::launcherModeChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::waterLevelDisplayUnitChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::temperatureUnitChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::waterRefillPointChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::refillKitOverrideChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::screenCaptureEnabledChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::developerTranslationUploadChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::hideGhcSimulatorChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::simulatedScaleEnabledChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::simulatedModelChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::simulatedMilkProbeChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::simulationModeChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::refractometerAutoTestChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::autoCheckUpdatesChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::betaUpdatesEnabledChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    connect(app, &SettingsApp::firmwareEarlyAccessChanged, this,
+            [changed] { changed(QStringLiteral("app")); });
+    const auto connectionsChanged = [changed] { changed(QStringLiteral("connections")); };
+    connect(&m_settings, &Settings::keepScaleOnChanged, this, connectionsChanged);
+    connect(&m_settings, &Settings::useFlowScaleChanged, this, connectionsChanged);
+    connect(&m_settings, &Settings::showScaleDialogsChanged, this, connectionsChanged);
+    connect(&m_settings, &Settings::usbSerialEnabledChanged, this, connectionsChanged);
 
-        auto* graph = m_settings->graph();
-        connect(graph, &SettingsGraph::advancedModeChanged, this,
-                [changed] { changed(QStringLiteral("graph")); });
-        connect(graph, &SettingsGraph::flowMultiplierChanged, this,
-                [changed] { changed(QStringLiteral("graph")); });
+    auto* graph = m_settings.graph();
+    connect(graph, &SettingsGraph::advancedModeChanged, this,
+            [changed] { changed(QStringLiteral("graph")); });
+    connect(graph, &SettingsGraph::showStepEndingsChanged, this,
+            [changed] { changed(QStringLiteral("graph")); });
+    connect(graph, &SettingsGraph::flowMultiplierChanged, this,
+            [changed] { changed(QStringLiteral("graph")); });
 
-        auto* hardware = m_settings->hardware();
-        connect(hardware, &SettingsHardware::steamTwoTapStopChanged, this,
-                [changed] { changed(QStringLiteral("hardware")); });
+    auto* hardware = m_settings.hardware();
+    connect(hardware, &SettingsHardware::steamTwoTapStopChanged, this,
+            [changed] { changed(QStringLiteral("hardware")); });
 
-        auto* brew = m_settings->brew();
-        connect(brew, &SettingsBrew::keepWarmWhenIdleChanged, this,
-                [changed] { changed(QStringLiteral("brew")); });
-        connect(brew, &SettingsBrew::letRecipeDecideChanged, this,
-                [changed] { changed(QStringLiteral("brew")); });
-        connect(brew, &SettingsBrew::steamAutoFlushSecondsChanged, this,
-                [changed] { changed(QStringLiteral("brew")); });
+    auto* brew = m_settings.brew();
+    connect(brew, &SettingsBrew::keepWarmWhenIdleChanged, this,
+            [changed] { changed(QStringLiteral("brew")); });
+    connect(brew, &SettingsBrew::letRecipeDecideChanged, this,
+            [changed] { changed(QStringLiteral("brew")); });
+    connect(brew, &SettingsBrew::steamAutoFlushSecondsChanged, this,
+            [changed] { changed(QStringLiteral("brew")); });
 
-        auto* visualizer = m_settings->visualizer();
-        connect(visualizer, &SettingsVisualizer::visualizerShowAfterShotChanged, this,
-                [changed] { changed(QStringLiteral("visualizer")); });
-        connect(visualizer, &SettingsVisualizer::visualizerClearNotesOnStartChanged, this,
-                [changed] { changed(QStringLiteral("visualizer")); });
-        connect(visualizer, &SettingsVisualizer::communitySearchEnabledChanged, this,
-                [changed] { changed(QStringLiteral("visualizer")); });
-        connect(visualizer, &SettingsVisualizer::communityMinEnjoymentChanged, this,
-                [changed] { changed(QStringLiteral("visualizer")); });
-        connect(visualizer, &SettingsVisualizer::visualizerEnabledChanged, this,
-                [changed] { changed(QStringLiteral("upload")); });
-        connect(m_settings->decent(), &SettingsDecent::enabledChanged, this,
-                [changed] { changed(QStringLiteral("upload")); });
-        connect(m_settings->upload(), &SettingsUpload::autoUploadChanged, this,
-                [changed] { changed(QStringLiteral("upload")); });
-        connect(m_settings->upload(), &SettingsUpload::autoUpdateChanged, this,
-                [changed] { changed(QStringLiteral("upload")); });
-        connect(m_settings->upload(), &SettingsUpload::minDurationChanged, this,
-                [changed] { changed(QStringLiteral("upload")); });
+    auto* visualizer = m_settings.visualizer();
+    connect(visualizer, &SettingsVisualizer::visualizerShowAfterShotChanged, this,
+            [changed] { changed(QStringLiteral("visualizer")); });
+    connect(visualizer, &SettingsVisualizer::visualizerClearNotesOnStartChanged, this,
+            [changed] { changed(QStringLiteral("visualizer")); });
+    connect(visualizer, &SettingsVisualizer::communitySearchEnabledChanged, this,
+            [changed] { changed(QStringLiteral("visualizer")); });
+    connect(visualizer, &SettingsVisualizer::communityMinEnjoymentChanged, this,
+            [changed] { changed(QStringLiteral("visualizer")); });
+    connect(visualizer, &SettingsVisualizer::visualizerEnabledChanged, this,
+            [changed] { changed(QStringLiteral("upload")); });
+    connect(m_settings.decent(), &SettingsDecent::enabledChanged, this,
+            [changed] { changed(QStringLiteral("upload")); });
+    connect(m_settings.upload(), &SettingsUpload::autoUploadChanged, this,
+            [changed] { changed(QStringLiteral("upload")); });
+    connect(m_settings.upload(), &SettingsUpload::autoUpdateChanged, this,
+            [changed] { changed(QStringLiteral("upload")); });
+    connect(m_settings.upload(), &SettingsUpload::minDurationChanged, this,
+            [changed] { changed(QStringLiteral("upload")); });
 
-        auto* autoWake = m_settings->autoWake();
-        connect(autoWake, &SettingsAutoWake::autoWakeEnabledChanged, this,
-                [changed] { changed(QStringLiteral("screensaver")); });
-        connect(autoWake, &SettingsAutoWake::autoWakeScheduleChanged, this,
-                [changed] { changed(QStringLiteral("screensaver")); });
-        connect(autoWake, &SettingsAutoWake::autoWakeStayAwakeEnabledChanged, this,
-                [changed] { changed(QStringLiteral("screensaver")); });
-        connect(autoWake, &SettingsAutoWake::autoWakeStayAwakeMinutesChanged, this,
-                [changed] { changed(QStringLiteral("screensaver")); });
-        connect(m_settings, &Settings::valueChanged, this, [changed](const QString& key) {
-            if (key == QLatin1String("autoSleepMinutes"))
-                changed(QStringLiteral("screensaver"));
-            else if (key == QLatin1String("ui/configurePageScale"))
-                changed(QStringLiteral("app"));
-        });
+    auto* autoWake = m_settings.autoWake();
+    connect(autoWake, &SettingsAutoWake::autoWakeEnabledChanged, this,
+            [changed] { changed(QStringLiteral("screensaver")); });
+    connect(autoWake, &SettingsAutoWake::autoWakeScheduleChanged, this,
+            [changed] { changed(QStringLiteral("screensaver")); });
+    connect(autoWake, &SettingsAutoWake::autoWakeStayAwakeEnabledChanged, this,
+            [changed] { changed(QStringLiteral("screensaver")); });
+    connect(autoWake, &SettingsAutoWake::autoWakeStayAwakeMinutesChanged, this,
+            [changed] { changed(QStringLiteral("screensaver")); });
+    connect(autoWake, &SettingsAutoWake::autoSleepMinutesChanged, this,
+            [changed] { changed(QStringLiteral("screensaver")); });
+    connect(&m_settings, &Settings::valueChanged, this, [changed](const QString& key) {
+        if (key == QLatin1String("ui/configurePageScale"))
+            changed(QStringLiteral("app"));
+    });
 
-        connect(m_settings->ai(), &SettingsAI::configurationChanged, this,
-                [changed] { changed(QStringLiteral("ai")); });
-        connect(m_settings->ai(), &SettingsAI::tasteIntakeOnAskChanged, this,
-                [changed] { changed(QStringLiteral("ai")); });
-        auto* mcp = m_settings->mcp();
-        connect(mcp, &SettingsMcp::mcpEnabledChanged, this, [changed] { changed(QStringLiteral("mcp")); });
-        connect(mcp, &SettingsMcp::mcpAccessLevelChanged, this, [changed] { changed(QStringLiteral("mcp")); });
-        connect(mcp, &SettingsMcp::mcpConfirmationLevelChanged, this, [changed] { changed(QStringLiteral("mcp")); });
-        connect(mcp, &SettingsMcp::remoteMcpEnabledChanged, this, [changed] { changed(QStringLiteral("mcp")); });
-        connect(mcp, &SettingsMcp::remoteMcpModeChanged, this, [changed] { changed(QStringLiteral("mcp")); });
-        connect(mcp, &SettingsMcp::remoteMcpPortChanged, this, [changed] { changed(QStringLiteral("mcp")); });
-        connect(mcp, &SettingsMcp::remoteMcpCustomBaseUrlChanged, this, [changed] { changed(QStringLiteral("mcp")); });
-        connect(m_settings->network(), &SettingsNetwork::discussShotAppChanged, this,
-                [changed] { changed(QStringLiteral("aiNetwork")); });
-        connect(m_settings->network(), &SettingsNetwork::discussShotCustomUrlChanged, this,
-                [changed] { changed(QStringLiteral("aiNetwork")); });
-        connect(m_settings->network(), &SettingsNetwork::claudeRcSessionUrlChanged, this,
-                [changed] { changed(QStringLiteral("aiNetwork")); });
-        connect(m_settings->network(), &SettingsNetwork::shotServerEnabledChanged, this,
-                [changed] { changed(QStringLiteral("network")); });
-        connect(m_settings->network(), &SettingsNetwork::webSecurityEnabledChanged, this,
-                [changed] { changed(QStringLiteral("network")); });
-        connect(m_settings->network(), &SettingsNetwork::remoteWebEnabledChanged, this,
-                [changed] { changed(QStringLiteral("network")); });
-        connect(m_settings->network(), &SettingsNetwork::exportShotsToFileChanged, this,
-                [changed] { changed(QStringLiteral("network")); });
+    connect(m_settings.ai(), &SettingsAI::configurationChanged, this,
+            [changed] { changed(QStringLiteral("ai")); });
+    connect(m_settings.ai(), &SettingsAI::tasteIntakeOnAskChanged, this,
+            [changed] { changed(QStringLiteral("ai")); });
+    auto* mcp = m_settings.mcp();
+    connect(mcp, &SettingsMcp::mcpEnabledChanged, this, [changed] { changed(QStringLiteral("mcp")); });
+    connect(mcp, &SettingsMcp::mcpAccessLevelChanged, this, [changed] { changed(QStringLiteral("mcp")); });
+    connect(mcp, &SettingsMcp::mcpConfirmationLevelChanged, this, [changed] { changed(QStringLiteral("mcp")); });
+    connect(mcp, &SettingsMcp::remoteMcpEnabledChanged, this, [changed] { changed(QStringLiteral("mcp")); });
+    connect(mcp, &SettingsMcp::remoteMcpModeChanged, this, [changed] { changed(QStringLiteral("mcp")); });
+    connect(mcp, &SettingsMcp::remoteMcpPortChanged, this, [changed] { changed(QStringLiteral("mcp")); });
+    connect(mcp, &SettingsMcp::remoteMcpCustomBaseUrlChanged, this, [changed] { changed(QStringLiteral("mcp")); });
+    connect(m_settings.network(), &SettingsNetwork::discussShotAppChanged, this,
+            [changed] { changed(QStringLiteral("aiNetwork")); });
+    connect(m_settings.network(), &SettingsNetwork::discussShotCustomUrlChanged, this,
+            [changed] { changed(QStringLiteral("aiNetwork")); });
+    connect(m_settings.network(), &SettingsNetwork::claudeRcSessionUrlChanged, this,
+            [changed] { changed(QStringLiteral("aiNetwork")); });
+    connect(m_settings.network(), &SettingsNetwork::shotServerEnabledChanged, this,
+            [changed] { changed(QStringLiteral("network")); });
+    connect(m_settings.network(), &SettingsNetwork::webSecurityEnabledChanged, this,
+            [changed] { changed(QStringLiteral("network")); });
+    connect(m_settings.network(), &SettingsNetwork::remoteWebEnabledChanged, this,
+            [changed] { changed(QStringLiteral("network")); });
+    connect(m_settings.network(), &SettingsNetwork::exportShotsToFileChanged, this,
+            [changed] { changed(QStringLiteral("network")); });
 
-        connect(m_settings, &QObject::destroyed, this, [this] {
-            m_settings = nullptr;
-            setReady(false);
-        });
-        refresh();
-    } else {
-        setPreferences({});
-        setReady(false);
-    }
+    refresh();
 }
 
 void NativeSettingsPreferencesSource::setScreensaverManager(ScreensaverVideoManager* manager)
@@ -356,11 +368,6 @@ void NativeSettingsPreferencesSource::setAIManager(AIManager* manager)
 
 void NativeSettingsPreferencesSource::refresh()
 {
-    if (!m_settings) {
-        setReady(false);
-        return;
-    }
-
     const QVariantMap current = capturePreferences();
     for (const QString& domain : kDomains) {
         const QVariantMap oldDomain = domainValues(m_preferences, domain);
@@ -393,7 +400,7 @@ void NativeSettingsPreferencesSource::openShotMapLocationSettings()
 
 void NativeSettingsPreferencesSource::refreshDomain(const QString& domain)
 {
-    if (!m_settings || !kDomains.contains(domain))
+    if (!kDomains.contains(domain))
         return;
     const QVariantMap current = capturePreferences();
     if (domainValues(current, domain) == domainValues(m_preferences, domain))
@@ -408,27 +415,24 @@ void NativeSettingsPreferencesSource::refreshDomain(const QString& domain)
 
 QVariantMap NativeSettingsPreferencesSource::capturePreferences() const
 {
-    if (!m_settings)
-        return {};
-
-    const auto* app = m_settings->app();
-    const auto* hardware = m_settings->hardware();
-    const auto* brew = m_settings->brew();
-    const auto* visualizer = m_settings->visualizer();
+    const auto* app = m_settings.app();
+    const auto* hardware = m_settings.hardware();
+    const auto* brew = m_settings.brew();
+    const auto* visualizer = m_settings.visualizer();
     QVariantMap result{
         {QStringLiteral("app.launcherMode"), app->launcherMode()},
         {QStringLiteral("app.simulatorAvailable"), app->simulatorAvailable()},
         {QStringLiteral("app.isDebugBuild"), app->isDebugBuild()},
-        {QStringLiteral("app.configurePageScale"), m_settings->boolValue(QStringLiteral("ui/configurePageScale"), false)},
+        {QStringLiteral("app.configurePageScale"), m_settings.boolValue(QStringLiteral("ui/configurePageScale"), false)},
         {QStringLiteral("app.simulationMode"), app->simulationMode()},
         {QStringLiteral("app.refractometerAutoTest"), app->refractometerAutoTest()},
         {QStringLiteral("app.autoCheckUpdates"), app->autoCheckUpdates()},
         {QStringLiteral("app.betaUpdatesEnabled"), app->betaUpdatesEnabled()},
         {QStringLiteral("app.firmwareEarlyAccess"), app->firmwareEarlyAccess()},
-        {QStringLiteral("connections.keepScaleOn"), m_settings->keepScaleOn()},
-        {QStringLiteral("connections.useFlowScale"), m_settings->useFlowScale()},
-        {QStringLiteral("connections.showScaleDialogs"), m_settings->showScaleDialogs()},
-        {QStringLiteral("connections.usbSerialEnabled"), m_settings->usbSerialEnabled()},
+        {QStringLiteral("connections.keepScaleOn"), m_settings.keepScaleOn()},
+        {QStringLiteral("connections.useFlowScale"), m_settings.useFlowScale()},
+        {QStringLiteral("connections.showScaleDialogs"), m_settings.showScaleDialogs()},
+        {QStringLiteral("connections.usbSerialEnabled"), m_settings.usbSerialEnabled()},
         {QStringLiteral("app.waterLevelDisplayUnit"), app->waterLevelDisplayUnit()},
         {QStringLiteral("app.temperatureUnit"), app->temperatureUnit()},
         {QStringLiteral("app.waterRefillPoint"), app->waterRefillPoint()},
@@ -437,8 +441,12 @@ QVariantMap NativeSettingsPreferencesSource::capturePreferences() const
         {QStringLiteral("app.developerTranslationUpload"), app->developerTranslationUpload()},
         {QStringLiteral("app.hideGhcSimulator"), app->hideGhcSimulator()},
         {QStringLiteral("app.simulatedScaleEnabled"), app->simulatedScaleEnabled()},
-        {QStringLiteral("graph.advancedMode"), m_settings->graph()->advancedMode()},
-        {QStringLiteral("graph.flowMultiplier"), m_settings->graph()->flowMultiplier()},
+        {QStringLiteral("app.simulatedModel"), app->simulatedModel()},
+        {QStringLiteral("app.simulatedModels"), simulatedModels()},
+        {QStringLiteral("app.simulatedMilkProbe"), app->simulatedMilkProbe()},
+        {QStringLiteral("graph.advancedMode"), m_settings.graph()->advancedMode()},
+        {QStringLiteral("graph.showStepEndings"), m_settings.graph()->showStepEndings()},
+        {QStringLiteral("graph.flowMultiplier"), m_settings.graph()->flowMultiplier()},
         {QStringLiteral("hardware.steamTwoTapStop"), hardware->steamTwoTapStop()},
         {QStringLiteral("brew.keepWarmWhenIdle"), brew->keepWarmWhenIdle()},
         {QStringLiteral("brew.letRecipeDecide"), brew->letRecipeDecide()},
@@ -448,12 +456,12 @@ QVariantMap NativeSettingsPreferencesSource::capturePreferences() const
         {QStringLiteral("visualizer.communitySearchEnabled"), visualizer->communitySearchEnabled()},
         {QStringLiteral("visualizer.communityMinEnjoyment"), visualizer->communityMinEnjoyment()},
         {QStringLiteral("upload.visualizerEnabled"), visualizer->visualizerEnabled()},
-        {QStringLiteral("upload.decentEnabled"), m_settings->decent()->enabled()},
-        {QStringLiteral("upload.autoUpload"), m_settings->upload()->autoUpload()},
-        {QStringLiteral("upload.autoUpdate"), m_settings->upload()->autoUpdate()},
-        {QStringLiteral("upload.minDuration"), m_settings->upload()->minDuration()},
+        {QStringLiteral("upload.decentEnabled"), m_settings.decent()->enabled()},
+        {QStringLiteral("upload.autoUpload"), m_settings.upload()->autoUpload()},
+        {QStringLiteral("upload.autoUpdate"), m_settings.upload()->autoUpdate()},
+        {QStringLiteral("upload.minDuration"), m_settings.upload()->minDuration()},
     };
-    const auto* ai = m_settings->ai();
+    const auto* ai = m_settings.ai();
     result.insert(QStringLiteral("ai.aiProvider"), ai->aiProvider());
     result.insert(QStringLiteral("ai.hasOpenaiApiKey"), !ai->openaiApiKey().isEmpty());
     result.insert(QStringLiteral("ai.hasAnthropicApiKey"), !ai->anthropicApiKey().isEmpty());
@@ -466,7 +474,7 @@ QVariantMap NativeSettingsPreferencesSource::capturePreferences() const
     result.insert(QStringLiteral("ai.providerModels"), ai->providerModels().toVariantMap());
     result.insert(QStringLiteral("ai.tasteIntakeOnAsk"), ai->tasteIntakeOnAsk());
 
-    const auto* mcp = m_settings->mcp();
+    const auto* mcp = m_settings.mcp();
     result.insert(QStringLiteral("mcp.mcpEnabled"), mcp->mcpEnabled());
     result.insert(QStringLiteral("mcp.hasApiKey"), !mcp->mcpApiKey().isEmpty());
     result.insert(QStringLiteral("mcp.mcpAccessLevel"), mcp->mcpAccessLevel());
@@ -475,7 +483,7 @@ QVariantMap NativeSettingsPreferencesSource::capturePreferences() const
     result.insert(QStringLiteral("mcp.remoteMcpMode"), mcp->remoteMcpMode());
     result.insert(QStringLiteral("mcp.remoteMcpPort"), mcp->remoteMcpPort());
     result.insert(QStringLiteral("mcp.remoteMcpCustomBaseUrl"), mcp->remoteMcpCustomBaseUrl());
-    const auto* network = m_settings->network();
+    const auto* network = m_settings.network();
     result.insert(QStringLiteral("aiNetwork.discussShotApp"), network->discussShotApp());
     result.insert(QStringLiteral("aiNetwork.discussShotCustomUrl"), network->discussShotCustomUrl());
     result.insert(QStringLiteral("aiNetwork.hasClaudeRcSessionUrl"), !network->claudeRcSessionUrl().isEmpty());
@@ -489,9 +497,8 @@ QVariantMap NativeSettingsPreferencesSource::capturePreferences() const
         result.insert(QStringLiteral("battery.chargingMode"), m_batteryManager->chargingMode());
         result.insert(QStringLiteral("battery.usbChargerEnabled"), m_batteryManager->usbChargerEnabled());
     }
-    const auto* autoWake = m_settings->autoWake();
-    result.insert(QStringLiteral("screensaver.autoSleepMinutes"),
-                  m_settings->value(QStringLiteral("autoSleepMinutes"), 60));
+    const auto* autoWake = m_settings.autoWake();
+    result.insert(QStringLiteral("screensaver.autoSleepMinutes"), autoWake->autoSleepMinutes());
     result.insert(QStringLiteral("screensaver.autoWakeEnabled"), autoWake->autoWakeEnabled());
     result.insert(QStringLiteral("screensaver.autoWakeSchedule"), autoWake->autoWakeSchedule());
     result.insert(QStringLiteral("screensaver.autoWakeStayAwakeEnabled"), autoWake->autoWakeStayAwakeEnabled());
@@ -563,21 +570,17 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                                                        const QVariant& value,
                                                        QString* reason)
 {
-    if (!m_settings) {
-        *reason = QStringLiteral("unavailable");
-        return false;
-    }
-
     bool boolValue = false;
     int intValue = 0;
     QString stringValue;
     if (domain == QLatin1String("graph")) {
-        if (name == QLatin1String("advancedMode")) {
+        if (name == QLatin1String("advancedMode") || name == QLatin1String("showStepEndings")) {
             if (!exactBool(value, &boolValue)) {
                 *reason = QStringLiteral("invalidValue");
                 return false;
             }
-            m_settings->graph()->setAdvancedMode(boolValue);
+            if (name == QLatin1String("advancedMode")) m_settings.graph()->setAdvancedMode(boolValue);
+            else m_settings.graph()->setShowStepEndings(boolValue);
             return true;
         }
         if (name == QLatin1String("flowMultiplier")) {
@@ -586,19 +589,20 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                 *reason = QStringLiteral("invalidValue");
                 return false;
             }
-            m_settings->graph()->setFlowMultiplier(intValue);
+            m_settings.graph()->setFlowMultiplier(intValue);
             return true;
         }
         *reason = QStringLiteral("invalidPreference");
         return false;
     }
     if (domain == QLatin1String("app")) {
-        auto* app = m_settings->app();
+        auto* app = m_settings.app();
         if (name == QLatin1String("launcherMode")
             || name == QLatin1String("screenCaptureEnabled")
             || name == QLatin1String("developerTranslationUpload")
             || name == QLatin1String("hideGhcSimulator")
             || name == QLatin1String("simulatedScaleEnabled")
+            || name == QLatin1String("simulatedMilkProbe")
             || name == QLatin1String("refractometerAutoTest")
             || name == QLatin1String("autoCheckUpdates")
             || name == QLatin1String("betaUpdatesEnabled")
@@ -613,11 +617,12 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
             else if (name == QLatin1String("developerTranslationUpload")) app->setDeveloperTranslationUpload(boolValue);
             else if (name == QLatin1String("hideGhcSimulator")) app->setHideGhcSimulator(boolValue);
             else if (name == QLatin1String("simulatedScaleEnabled")) app->setSimulatedScaleEnabled(boolValue);
+            else if (name == QLatin1String("simulatedMilkProbe")) app->setSimulatedMilkProbe(boolValue);
             else if (name == QLatin1String("refractometerAutoTest")) app->setRefractometerAutoTest(boolValue);
             else if (name == QLatin1String("autoCheckUpdates")) app->setAutoCheckUpdates(boolValue);
             else if (name == QLatin1String("betaUpdatesEnabled")) app->setBetaUpdatesEnabled(boolValue);
             else if (name == QLatin1String("firmwareEarlyAccess")) app->setFirmwareEarlyAccess(boolValue);
-            else m_settings->setValue(QStringLiteral("ui/configurePageScale"), boolValue);
+            else m_settings.setValue(QStringLiteral("ui/configurePageScale"), boolValue);
             return true;
         }
         if (name == QLatin1String("simulationMode")) {
@@ -630,6 +635,15 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                 return false;
             }
             app->setSimulationMode(boolValue);
+            return true;
+        }
+        if (name == QLatin1String("simulatedModel")) {
+            if (!ServiceValue::boundedInteger(value, 0, std::numeric_limits<int>::max(), &intValue)
+                || !MachineModels::numbers().contains(intValue)) {
+                *reason = QStringLiteral("invalidValue");
+                return false;
+            }
+            app->setSimulatedModel(intValue);
             return true;
         }
         if (name == QLatin1String("waterLevelDisplayUnit")) {
@@ -708,11 +722,11 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                 *reason = QStringLiteral("invalidValue");
                 return false;
             }
-            m_settings->hardware()->setSteamTwoTapStop(boolValue);
+            m_settings.hardware()->setSteamTwoTapStop(boolValue);
             return true;
         }
     } else if (domain == QLatin1String("brew")) {
-        auto* brew = m_settings->brew();
+        auto* brew = m_settings.brew();
         if (name == QLatin1String("keepWarmWhenIdle")
             || name == QLatin1String("letRecipeDecide")) {
             if (!exactBool(value, &boolValue)) {
@@ -745,11 +759,11 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                 return false;
             }
             if (name == QLatin1String("visualizerShowAfterShot"))
-                m_settings->visualizer()->setVisualizerShowAfterShot(boolValue);
+                m_settings.visualizer()->setVisualizerShowAfterShot(boolValue);
             else if (name == QLatin1String("visualizerClearNotesOnStart"))
-                m_settings->visualizer()->setVisualizerClearNotesOnStart(boolValue);
+                m_settings.visualizer()->setVisualizerClearNotesOnStart(boolValue);
             else
-                m_settings->visualizer()->setCommunitySearchEnabled(boolValue);
+                m_settings.visualizer()->setCommunitySearchEnabled(boolValue);
             return true;
         }
         if (name == QLatin1String("communityMinEnjoyment")) {
@@ -757,7 +771,7 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                 *reason = QStringLiteral("invalidValue");
                 return false;
             }
-            m_settings->visualizer()->setCommunityMinEnjoyment(intValue);
+            m_settings.visualizer()->setCommunityMinEnjoyment(intValue);
             return true;
         }
     } else if (domain == QLatin1String("upload")) {
@@ -770,13 +784,13 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                 return false;
             }
             if (name == QLatin1String("visualizerEnabled"))
-                m_settings->visualizer()->setVisualizerEnabled(boolValue);
+                m_settings.visualizer()->setVisualizerEnabled(boolValue);
             else if (name == QLatin1String("decentEnabled"))
-                m_settings->decent()->setEnabled(boolValue);
+                m_settings.decent()->setEnabled(boolValue);
             else if (name == QLatin1String("autoUpload"))
-                m_settings->upload()->setAutoUpload(boolValue);
+                m_settings.upload()->setAutoUpload(boolValue);
             else
-                m_settings->upload()->setAutoUpdate(boolValue);
+                m_settings.upload()->setAutoUpdate(boolValue);
             return true;
         }
         if (name == QLatin1String("minDuration")) {
@@ -785,7 +799,7 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
                 *reason = QStringLiteral("invalidValue");
                 return false;
             }
-            m_settings->upload()->setMinDuration(seconds);
+            m_settings.upload()->setMinDuration(seconds);
             return true;
         }
         *reason = QStringLiteral("invalidPreference");
@@ -817,13 +831,13 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
         return false;
     } else if (domain == QLatin1String("screensaver")) {
         auto* manager = m_screensaverManager.data();
-        auto* autoWake = m_settings->autoWake();
+        auto* autoWake = m_settings.autoWake();
         if (name == QLatin1String("autoSleepMinutes")) {
             if (!ServiceValue::boundedInteger(value, 0, 240, &intValue) || intValue % 5 != 0) {
                 *reason = QStringLiteral("invalidValue");
                 return false;
             }
-            m_settings->setValue(QStringLiteral("autoSleepMinutes"), intValue);
+            autoWake->setAutoSleepMinutes(intValue);
             return true;
         }
         if (name == QLatin1String("autoWakeEnabled")) {
@@ -956,10 +970,10 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
             *reason = QStringLiteral("invalidValue");
             return false;
         }
-        if (name == QLatin1String("keepScaleOn")) m_settings->setKeepScaleOn(boolValue);
-        else if (name == QLatin1String("useFlowScale")) m_settings->setUseFlowScale(boolValue);
-        else if (name == QLatin1String("showScaleDialogs")) m_settings->setShowScaleDialogs(boolValue);
-        else m_settings->setUsbSerialEnabled(boolValue);
+        if (name == QLatin1String("keepScaleOn")) m_settings.setKeepScaleOn(boolValue);
+        else if (name == QLatin1String("useFlowScale")) m_settings.setUseFlowScale(boolValue);
+        else if (name == QLatin1String("showScaleDialogs")) m_settings.setShowScaleDialogs(boolValue);
+        else m_settings.setUsbSerialEnabled(boolValue);
         return true;
     } else if (domain == QLatin1String("shotMap")) {
         auto* reporter = m_shotReporter.data();
@@ -987,7 +1001,7 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
         *reason = QStringLiteral("invalidPreference");
         return false;
     } else if (domain == QLatin1String("ai")) {
-        auto* ai = m_settings->ai();
+        auto* ai = m_settings.ai();
         if (name == QLatin1String("aiProvider")) {
             if (!exactString(value, {QStringLiteral("openai"), QStringLiteral("anthropic"),
                                      QStringLiteral("gemini"), QStringLiteral("openrouter"),
@@ -1049,7 +1063,7 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
         }
         *reason = QStringLiteral("invalidPreference"); return false;
     } else if (domain == QLatin1String("mcp")) {
-        auto* mcp = m_settings->mcp();
+        auto* mcp = m_settings.mcp();
         if (name == QLatin1String("mcpEnabled") || name == QLatin1String("remoteMcpEnabled")) {
             if (!exactBool(value, &boolValue)) { *reason = QStringLiteral("invalidValue"); return false; }
             if (name == QLatin1String("mcpEnabled")) mcp->setMcpEnabled(boolValue);
@@ -1080,7 +1094,7 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
         }
         *reason = QStringLiteral("invalidPreference"); return false;
     } else if (domain == QLatin1String("network")) {
-        auto* network = m_settings->network();
+        auto* network = m_settings.network();
         if (name != QLatin1String("shotServerEnabled")
             && name != QLatin1String("webSecurityEnabled")
             && name != QLatin1String("remoteWebEnabled")
@@ -1098,7 +1112,7 @@ bool NativeSettingsPreferencesSource::validateAndApply(const QString& domain,
         else network->setExportShotsToFile(boolValue);
         return true;
     } else if (domain == QLatin1String("aiNetwork")) {
-        auto* network = m_settings->network();
+        auto* network = m_settings.network();
         if (name == QLatin1String("discussShotApp")) {
             if (!ServiceValue::boundedInteger(value, 0, 7, &intValue)) { *reason = QStringLiteral("invalidValue"); return false; }
             network->setDiscussShotApp(intValue); return true;
@@ -1133,10 +1147,6 @@ void NativeSettingsPreferencesSource::setPreference(QString requestId, QString d
         return;
     }
 
-    if (!m_settings || !ready()) {
-        finishPreference(requestId, domain, name, false, QStringLiteral("unavailable"));
-        return;
-    }
     if (!kDomains.contains(domain)) {
         finishPreference(requestId, domain, name, false, QStringLiteral("invalidDomain"));
         return;

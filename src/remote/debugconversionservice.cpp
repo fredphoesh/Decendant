@@ -4,16 +4,14 @@
 #include <QMetaObject>
 #include <QQmlEngine>
 #include <QRemoteObjectNode>
-#include <QUuid>
 
 namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
 constexpr qsizetype MaxPendingRequests = 8;
 }
 
 DebugConversionService* DebugConversionService::create(QQmlEngine* engine, QJSEngine*)
 {
-    auto* service = new DebugConversionService(s_publishedNode, engine);
+    auto* service = new DebugConversionService(publishedNode(), engine);
     QJSEngine::setObjectOwnership(service, QJSEngine::CppOwnership);
     return service;
 }
@@ -29,8 +27,6 @@ DebugConversionService::~DebugConversionService()
     if (m_state) disconnect(m_state, nullptr, this, nullptr);
 }
 
-void DebugConversionService::setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
-QRemoteObjectNode* DebugConversionService::publishedNode() { return s_publishedNode; }
 
 void DebugConversionService::setNode(QRemoteObjectNode* node)
 {
@@ -61,16 +57,14 @@ bool DebugConversionService::ready() const
 
 void DebugConversionService::observeConnectionState()
 {
-    const QPointer<DebugConversionService> guard(this);
     emit stateChanged();
-    if (guard && !ready()) failPending(QStringLiteral("disconnected"));
+    if (!ready()) failPending(QStringLiteral("disconnected"));
 }
 
 QString DebugConversionService::execute(const QString& operation, const QVariantMap& arguments,
                                         const QString& requestId)
 {
-    const QString id = requestId.isEmpty()
-        ? QUuid::createUuid().toString(QUuid::WithoutBraces).toLower() : requestId;
+    const QString id = requestId.isEmpty() ? newRequestId() : requestId;
     if (id.isEmpty() || id.size() > 128 || m_pending.contains(id) || m_pending.size() >= MaxPendingRequests) {
         QMetaObject::invokeMethod(this, [this, id, operation] {
             emit operationCompleted(id, operation, false, {}, QStringLiteral("invalidRequest"));

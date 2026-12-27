@@ -1,0 +1,78 @@
+# Decendant handover
+
+Read this first, before any monthly update check or any work on this repository. It records how
+Decendant differs from official Decenza, what Mark decided, and how updates are brought in.
+
+## Where we are
+
+- Official Decenza is merged up to: **v2.2.3** (`7e0933284`). Use that commit as the merge base for
+  the next update. This repository does not share git history with the official one, so
+  `git merge-base` finds nothing; pass the base explicitly:
+  `git merge-tree --write-tree --merge-base=<last official commit> main <new official tag>`.
+- Before that, Decendant was built on `99d06f9d6` (between 2.2.1 and 2.2.2).
+
+## Who and how
+
+- Mark is not a coder. British English, plain words, short answers. Answer questions first.
+- Build only when he says "build". Bug reports and ideas go on the list, not straight into code.
+- He dislikes failed builds and being the tester of unchecked work: run the checks, the Linux test
+  run and look at its pictures before any Android or Windows build.
+- Official updates get a build of their own, never mixed with his own changes.
+- Target official releases, not the daily commits. He gets a report once a month, on the 1st.
+- Tell him to back up his shot history before an update that changes the database.
+
+## What is his own (keep it when merging)
+
+| Area | Where | What it does |
+|---|---|---|
+| Home screen | `layout/LabHome.qml`, `LabPrefs.qml` | Next Shot plan, chip rows (double tap selects and browses), last shot graph, notes, AI advice |
+| Padlock | `LabHome.qml`, `EspressoPage.qml` | Keeps one chosen shot in grey behind the home and live graphs |
+| Live shot | `EspressoPage.qml` | Drawn inside the home layout; tap for full screen |
+| Shot Review | `PostShotReviewPage.qml` | One Shot Details card, closed Compare line, closed Steps line, slim bottom bar, "Use as reference" at the top |
+| Compare | `ShotCompareCard.qml`, `ShotNumbersGrid.qml` | Against the reference shot for the profile, else the previous shot |
+| Reference shot | `src/ai/referenceshot.h`, `LabPrefs` | One per profile; drives the diagnosis, the grind advice and the AI |
+| Next Grind | `GeniusGrindDialog.qml` | Suggested grind, what-if for another bean or profile, plus and minus |
+| Equipment category | `SettingsCalibrationTab.qml` | Tab id is still `calibration`. Machine on the left, his kit on the right; grind anchors are chosen here, not on Shot Review |
+| Diagnosis | `src/ai/shotanalysis.*` | One verdict shared by Shot Summary, Next Grind and the AI; judges on targets and curves, never asks about taste |
+| Graphs | `ShotGraphView.qml`, `HistoryShotGraph.qml` | Thinner lines, no axis titles, tighter margins, 10 bar axis on review |
+| Notes box | `ExpandableTextArea.qml` | Opens to read, tap to type; stays above the Android keyboard |
+| Name and identity | installer, Android manifest, icons | "Decendant", publisher SnapTo, own install identity, own logo |
+
+Removed on purpose, do not bring back: Shot Map, Pocket / remote-access relay, crash reports to
+Decenza, translation downloads (languages ship inside the app), `RecipeField.qml`,
+`BottomBarSubtitle.qml`, `ShotResultsCard.qml`.
+
+## Decisions on official changes
+
+| Official change | Decision |
+|---|---|
+| #2487 steps in words, step endings | Taken. On Shot Review it is a closed line; the old P/F/W/T letters are gone |
+| #2424 new puck prep options | Taken. Shown in Equipment and on the Shot Review equipment line |
+| #2490 earlier shot behind the live graph (after 2.2.3) | Overlaps the padlock. Keep the padlock and its grey look. Possibly borrow: show the reference or best shot when nothing is locked, and show it whole from the start. Not decided |
+| #2491 countdown to Ready while warming up (after 2.2.3) | Not looked at yet |
+
+## Waiting
+
+1. Compare Shots: show the time at the marker when dragging.
+2. Barista in Shot Details, always visible.
+3. Shot Review bottom buttons: normal size, one row, Delete at the far right in red outline, debug
+   log always visible.
+4. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+
+## How to merge an update
+
+1. Work on a branch in a separate worktree. The official team rewrites comments in bulk, so a plain
+   merge reports many false clashes; align comment-only changes first, then merge. Settings pages
+   merge best card by card, because his are in a different order.
+2. Prove nothing of his was lost: every line he added since the old base should still be there or be
+   accounted for.
+3. Look for new connections to Decenza servers, database changes, and components whose meaning
+   changed without a clash.
+4. Run every command in `.github/workflows/text-invariants.yml`,
+   `python3 tools/webclient/check_qml_inventory.py` and `python3 scripts/settings_search_index.py`.
+5. Linux tests and pictures: `gh workflow run release.yml --ref <branch> -f platforms=linux -f upload_to_release=false`.
+   Pictures land on the `labshots` branch.
+6. Release, when he says build: raise `versioncode.txt` by one, then
+   `-f platforms=android,windows -f upload_to_release=true`. Check that both files are really there
+   and that the release notes show the new build number.
+7. Update this file: the merge base, the decisions, the waiting list.

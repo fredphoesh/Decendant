@@ -1,11 +1,8 @@
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Effects
 import Decenza
 
-// A labelled checkbox card, as used by the extraction view selector and the graph options
-// menu. Existed three times verbatim in ExtractionViewSelector alone (phase indicator,
-// stats, advanced curves) before the graph options menu would have made it four.
+// A labelled checkbox card (extraction view selector, graph options menu).
 Rectangle {
     id: card
 
@@ -20,8 +17,7 @@ Rectangle {
     radius: Theme.cardRadius
     color: Theme.backgroundColor
 
-    // The AccessibleMouseArea below carries the role, name and checked state for the whole
-    // card; announcing the Rectangle as well would read every option twice.
+    // The AccessibleMouseArea below speaks for the card; announcing this too reads it twice.
     Accessible.ignored: true
 
     RowLayout {
@@ -61,19 +57,13 @@ Rectangle {
             border.color: card.checked ? Theme.primaryColor : Theme.textSecondaryColor
             border.width: Theme.scaled(2)
 
-            Image {
+            ThemedIcon {
                 anchors.centerIn: parent
                 source: "qrc:/icons/tick.svg"
-                sourceSize.width: Theme.scaled(14)
-                sourceSize.height: Theme.scaled(14)
+                iconSize: Theme.scaled(14)
+                color: Theme.primaryContentColor
                 visible: card.checked
                 Accessible.ignored: true
-
-                layer.enabled: true
-                layer.effect: MultiEffect {
-                    colorization: 1.0
-                    colorizationColor: Theme.surfaceColor
-                }
             }
         }
     }

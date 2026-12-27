@@ -36,9 +36,7 @@ public:
     QString errorMessage() const;
     QString operationError() const { return m_operation.error(); }
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void requestInventory();
     Q_INVOKABLE void requestPackage(qint64 packageId);
@@ -73,7 +71,6 @@ signals:
     // `replacePair` and `expectedPackageId` echo the request this result answers.
     void grindAnchorMarked(qint64 shotId, const QString& side, const QString& error,
                            bool replacePair, qint64 expectedPackageId);
-    void grindAnchorCleared(qint64 packageId, const QString& side, bool ok);
     void grindCalibrationChanged(qint64 packageId);
     void packageReady(qint64 packageId, const QVariantMap& package);
     void packageFailed(qint64 packageId, const QString& reason);
@@ -83,7 +80,6 @@ signals:
 private:
     friend struct EquipmentServiceForeign;
     explicit EquipmentService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void changed();
     void failPending();

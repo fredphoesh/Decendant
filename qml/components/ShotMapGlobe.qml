@@ -6,12 +6,10 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick3D
-import Decenza
 
 Item {
     id: globeRoot
 
-    // Properties passed from ShotMapScreensaver
     property var shots: []
     property string mapTexture: "dark"
     property string textureSource: ""
@@ -22,7 +20,6 @@ Item {
     property real testLongitude: 0
     property bool widgetMode: false
 
-    // Convert lat/lon to 3D sphere coordinates
     function latLonTo3D(lat, lon, radius) {
         var adjustedLat = lat - 22
         var latRad = adjustedLat * Math.PI / 180
@@ -65,7 +62,7 @@ Item {
             eulerRotation.y: 30
             brightness: 0.8
             ambientColor: Qt.rgba(0.4, 0.4, 0.4, 1.0)
-            color: Theme.primaryContrastColor
+            color: "white"
         }
 
         DirectionalLight {

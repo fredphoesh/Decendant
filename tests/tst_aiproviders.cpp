@@ -7,7 +7,7 @@
 // (which may be empty when unset, or a stale id after a catalog change) and
 // feeds it to setModel() on every settings change, so the guard branches
 // below are exercised in production on a routine basis:
-//   - empty id      → keep the current model (constructor default when unset)
+//   - empty id      → return to the catalog default
 //   - unknown id    → warn + keep the current model (never send a dead id)
 //   - valid id      → switch the wire model; shortModelName() tracks it
 //   - construction  → default to availableModels().first().id
@@ -51,11 +51,6 @@
 //
 // Provider-agnostic: every provider here speaks JSON over POST, so only the
 // canned response body differs.
-//
-// NOTE: no RAW string literals (R"(...)") in this file. Ordinary escaped
-// literals are fine and are used throughout — including brace-heavy JSON in
-// the canned bodies below, which is why the rule has to name the raw form
-// specifically rather than "string literals".
 class FakeProviderServer : public QObject {
     Q_OBJECT
 public:
@@ -99,6 +94,7 @@ public:
 
                     *responded = true;
                     m_requestBodies.append(body);
+                    m_requestHeaders.append(headers.toLower());
                     const int status = m_nextStatus;
                     m_nextStatus = 200;
                     const QByteArray resp =
@@ -135,11 +131,14 @@ public:
         return QJsonDocument::fromJson(m_requestBodies.last()).object();
     }
     qsizetype requestCount() const { return m_requestBodies.size(); }
+    // Lower-cased, as header names are case-insensitive.
+    QByteArray lastHeaders() const { return m_requestHeaders.isEmpty() ? QByteArray() : m_requestHeaders.last(); }
 
 private:
     QTcpServer m_server;
     QByteArray m_responseBody = "{\"content\":[{\"type\":\"text\",\"text\":\"ok\"}],\"stop_reason\":\"end_turn\"}";
     QList<QByteArray> m_requestBodies;
+    QList<QByteArray> m_requestHeaders;
     int m_nextStatus = 200;
 };
 
@@ -203,6 +202,12 @@ void checkProvider(QNetworkAccessManager& nam, const Catalog& expected)
 
 class tst_AIProviders : public QObject {
     Q_OBJECT
+
+    static QString anthropicThinking(const QJsonObject& body)
+    {
+        const QString effort = body["output_config"].toObject()["effort"].toString();
+        return body["thinking"].toObject()["type"].toString() + (effort.isEmpty() ? QString() : "/" + effort);
+    }
 
 private slots:
     void retryKeepsOperationIdentityAndOneSuccess()
@@ -352,7 +357,7 @@ private slots:
         QVERIFY(anthropic.costHintFor(QStringLiteral("claude-opus-9")).isEmpty());
         QVERIFY(gemini.costHintFor(QStringLiteral("gemini-2-something")).isEmpty());
         // Priced elsewhere, but not offered here: the cost table is shared.
-        QVERIFY(openai.costHintFor(QStringLiteral("claude-sonnet-5-5")).isEmpty());
+        QVERIFY(openai.costHintFor(QStringLiteral("claude-sonnet-5-6")).isEmpty());
         OpenRouterProvider openrouter(&nam, QString());
         QVERIFY(openrouter.costHintFor(QStringLiteral("gpt-6-luna")).isEmpty());
         QVERIFY(openrouter.costHintFor(QStringLiteral("openai/gpt-9-imaginary")).isEmpty());
@@ -360,22 +365,23 @@ private slots:
 
     // Every catalogued model must send a thinking setting (and, on OpenAI, a
     // temperature or none) that was verified live (tools/ai_model_eval,
-    // 2026-10-05, -06 and -30): the accepted values differ by model and a wrong one
+    // 2026-10-05, -06, -30 and 2026-12-22): the accepted values differ by model and a wrong one
     // 400s every request. The table is that record; a model added to a catalog
     // fails here until it has been probed and recorded.
     void everyCataloguedModelSendsAVerifiedThinkingSetting()
     {
         const QHash<QString, QString> verified = {
-            {"gpt-6.1-sol", "reasoning_effort=low temperature=no advisor=low"},
+            {"gpt-6.2-sol", "reasoning_effort=low temperature=no advisor=low"},
             {"gpt-6-luna", "reasoning_effort=none temperature=yes advisor=medium"},
             // Live advisor, translator and Responses web-search probe, 2026-10-30.
             {"gpt-6.1-terra", "reasoning_effort=none temperature=yes advisor=low"},
-            {"claude-sonnet-5-5", "thinking=between_tools advisor=between_tools"},
+            {"claude-sonnet-5-6", "thinking=adaptive/low advisor=adaptive/low"},
             {"claude-haiku-5-5", "thinking=disabled advisor=adaptive/low"},
             {"gemini-3.8-flash", "thinkingLevel=low"},
+            {"gemini-helium", "thinkingLevel=minimal"},
             {"openai/gpt-6-luna", R"(reasoning={"effort":"medium"})"},
-            {"openai/gpt-6.1-sol", R"(reasoning={"effort":"low"})"},
-            {"anthropic/claude-sonnet-5.5", R"(reasoning={"effort":"low"})"},
+            {"openai/gpt-6.2-sol", R"(reasoning={"effort":"low"})"},
+            {"anthropic/claude-sonnet-5.6", R"(reasoning={"effort":"low"})"},
             {"anthropic/claude-haiku-5.5", R"(reasoning={"effort":"low"})"},
             {"google/gemini-3.8-flash", R"(reasoning={"effort":"low"})"},
             {"z-ai/glm-5.3-flash", R"(reasoning={"effort":"low"})"},
@@ -384,7 +390,7 @@ private slots:
         const auto sent = [](const QString& provider, const QString& model) {
             QJsonObject body;
             if (provider == QLatin1String("openai")) {
-                AIRequestShape::disableOpenAIReasoning(body, model);
+                AIRequestShape::minimizeOpenAIReasoning(body, model);
                 AIRequestShape::setOpenAITemperature(body, model, 0.3);
                 QJsonObject advisor;
                 AIRequestShape::setOpenAIAdvisorReasoning(advisor, model);
@@ -393,13 +399,10 @@ private slots:
                      + " advisor=" + advisor["reasoning_effort"].toString();
             }
             if (provider == QLatin1String("anthropic")) {
-                AIRequestShape::disableAnthropicThinking(body, model);
+                AIRequestShape::minimizeAnthropicThinking(body, model);
                 QJsonObject advisor;
                 AIRequestShape::setAnthropicAdvisorThinking(advisor, model);
-                const QString effort = advisor["output_config"].toObject()["effort"].toString();
-                return "thinking=" + body["thinking"].toObject()["type"].toString() + " advisor="
-                     + advisor["thinking"].toObject()["type"].toString()
-                     + (effort.isEmpty() ? QString() : "/" + effort);
+                return "thinking=" + anthropicThinking(body) + " advisor=" + anthropicThinking(advisor);
             }
             if (provider == QLatin1String("openrouter")) {
                 AIRequestShape::setOpenRouterAdvisorReasoning(body, model);
@@ -497,7 +500,7 @@ private slots:
     {
         QNetworkAccessManager nam;
         checkProvider<OpenAIProvider>(nam, {
-            { "gpt-6.1-sol", "GPT-6.1 Sol" },
+            { "gpt-6.2-sol", "GPT-6.2 Sol" },
             { "gpt-6-luna", "GPT-6 Luna" },
             { "gpt-6.1-terra", "GPT-6.1 Terra" },
         });
@@ -507,7 +510,7 @@ private slots:
     {
         QNetworkAccessManager nam;
         checkProvider<AnthropicProvider>(nam, {
-            { "claude-sonnet-5-5", "Sonnet 5.5" },
+            { "claude-sonnet-5-6", "Sonnet 5.6" },
             { "claude-haiku-5-5", "Haiku 5.5" },
         });
     }
@@ -517,6 +520,7 @@ private slots:
         QNetworkAccessManager nam;
         checkProvider<GeminiProvider>(nam, {
             { "gemini-3.8-flash", "3.8 Flash" },
+            { "gemini-helium", "Helium" },
         });
     }
 
@@ -525,8 +529,8 @@ private slots:
         QNetworkAccessManager nam;
         checkProvider<OpenRouterProvider>(nam, {
             { "openai/gpt-6-luna", "GPT-6 Luna" },
-            { "openai/gpt-6.1-sol", "GPT-6.1 Sol" },
-            { "anthropic/claude-sonnet-5.5", "Sonnet 5.5" },
+            { "openai/gpt-6.2-sol", "GPT-6.2 Sol" },
+            { "anthropic/claude-sonnet-5.6", "Sonnet 5.6" },
             { "anthropic/claude-haiku-5.5", "Haiku 5.5" },
             { "google/gemini-3.8-flash", "Gemini 3.8 Flash" },
             { "z-ai/glm-5.3-flash", "GLM-5.3 Flash" },
@@ -552,12 +556,12 @@ private slots:
     //
     // Newer models run ADAPTIVE thinking when the field is omitted, and since
     // max_tokens bounds thinking + text together it could eat the whole budget,
-    // leaving no text block at all. The catalog default, Sonnet 5.5, takes
-    // "between_tools" as its off. The assertion has to be on the posted JSON.
+    // leaving no text block at all. The catalog default, Sonnet 5.6, cannot
+    // turn thinking off, so low effort is its minimum. The assertion has to be on the posted JSON.
     //
     // All four request paths, not just the reported one: deleting the call from
     // any single builder must fail this test.
-    void anthropicRequestsDisableThinkingAndUseTheRaisedCap()
+    void anthropicRequestsLimitThinkingAndUseTheRaisedCap()
     {
         QNetworkAccessManager nam;
         FakeProviderServer server;
@@ -570,8 +574,9 @@ private slots:
         QVERIFY(complete.wait(5000));
         QCOMPARE(server.requestCount(), 1);
         QJsonObject body = server.lastRequest();
-        QCOMPARE(body["thinking"].toObject()["type"].toString(), QStringLiteral("between_tools"));
+        QCOMPARE(anthropicThinking(body), QStringLiteral("adaptive/low"));
         QCOMPARE(body["max_tokens"].toInt(), 4096);
+        QVERIFY(!server.lastHeaders().contains("anthropic-beta"));
 
         // analyzeConversation() is the path the in-app advisor uses
         // (AIConversation::sendRequest).
@@ -584,15 +589,18 @@ private slots:
         QVERIFY(complete.wait(5000));
         QCOMPARE(server.requestCount(), 2);
         body = server.lastRequest();
-        QCOMPARE(body["thinking"].toObject()["type"].toString(), QStringLiteral("between_tools"));
+        QCOMPARE(anthropicThinking(body), QStringLiteral("adaptive/low"));
         QCOMPARE(body["max_tokens"].toInt(), 4096);
 
-        // analyzeUrl() — the recipe-wizard stage-2 extraction path.
+        // analyzeUrl() — the recipe-wizard stage-2 extraction path. Its web_fetch
+        // tool is rejected without the beta header, and a retry once dropped it.
+        server.failNextRequest(503);
         p.analyzeUrl(QStringLiteral("system"), QStringLiteral("https://example.com/bag"));
         QVERIFY(complete.wait(5000));
-        QCOMPARE(server.requestCount(), 3);
+        QCOMPARE(server.requestCount(), 4);
+        QVERIFY(server.lastHeaders().contains("anthropic-beta: web-fetch-2025-09-10"));
         body = server.lastRequest();
-        QCOMPARE(body["thinking"].toObject()["type"].toString(), QStringLiteral("between_tools"));
+        QCOMPARE(anthropicThinking(body), QStringLiteral("adaptive/low"));
         QCOMPARE(body["max_tokens"].toInt(), 4096);
     }
 
@@ -601,7 +609,7 @@ private slots:
     // user's key tested fine and the advisor was unusable. It also uses the
     // tightest budget in the file (10 tokens), so it is the first request to
     // break if thinking is ever re-enabled by accident.
-    void anthropicTestConnectionAlsoDisablesThinking()
+    void anthropicTestConnectionAlsoLimitsThinking()
     {
         QNetworkAccessManager nam;
         FakeProviderServer server;
@@ -613,7 +621,7 @@ private slots:
         QVERIFY(tested.wait(5000));
 
         const QJsonObject body = server.lastRequest();
-        QCOMPARE(body["thinking"].toObject()["type"].toString(), QStringLiteral("between_tools"));
+        QCOMPARE(anthropicThinking(body), QStringLiteral("adaptive/low"));
         QCOMPARE(body["max_tokens"].toInt(), 10);
     }
 
@@ -630,11 +638,7 @@ private slots:
         p.setModel(QStringLiteral("claude-haiku-5-5"));
         QSignalSpy complete(&p, &AIProvider::analysisComplete);
         QSignalSpy tested(&p, &AIProvider::testResult);
-        const auto thinking = [&server] {
-            const QJsonObject body = server.lastRequest();
-            const QString effort = body["output_config"].toObject()["effort"].toString();
-            return body["thinking"].toObject()["type"].toString() + (effort.isEmpty() ? QString() : "/" + effort);
-        };
+        const auto thinking = [&server] { return anthropicThinking(server.lastRequest()); };
 
         p.analyze(QStringLiteral("system"), QStringLiteral("user"));
         QVERIFY(complete.wait(5000));
@@ -777,6 +781,47 @@ private slots:
         QVERIFY(complete.wait(5000));
         QCOMPARE(complete.first().first().toString(), QStringLiteral("Grind finer."));
         QCOMPARE(failed.size(), 0);
+    }
+
+    // Every provider's error replies go through AIProvider's one reply handler,
+    // and the cloud providers' through one connection-test handler: the API's own
+    // words must reach the user, in both of the shapes vendors send them, and
+    // never the log.
+    void apiErrorsReachTheUser()
+    {
+        DiagnosticCapture logs;
+        QNetworkAccessManager nam;
+        FakeProviderServer server;
+        server.respondWith(R"({"error":{"message":"model is retired"}})");
+
+        OpenRouterProvider cloud(&nam, QStringLiteral("key"));
+        cloud.setBaseUrl(server.baseUrl());
+        QSignalSpy failed(&cloud, &AIProvider::analysisFailed);
+        server.failNextRequest(400);
+        cloud.analyze(QStringLiteral("system"), QStringLiteral("user"));
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.first().first().toString(), QStringLiteral("OpenRouter error: model is retired"));
+        cloud.analyze(QStringLiteral("system"), QStringLiteral("user"));  // the same error on a 200
+        QVERIFY(failed.wait(5000));
+        QCOMPARE(failed.last().first().toString(), QStringLiteral("OpenRouter error: model is retired"));
+        const QString logged = logs.lines().join('\n');
+        QVERIFY(logged.contains("API error 400"));
+        QVERIFY(!logged.contains("model is retired"));
+
+        QSignalSpy tested(&cloud, &AIProvider::testResult);
+        server.failNextRequest(401);
+        cloud.testConnection();
+        QVERIFY(tested.wait(5000));
+        QCOMPARE(tested.first().at(0).toBool(), false);
+        QCOMPARE(tested.first().at(1).toString(), QStringLiteral("Authentication failed: model is retired"));
+
+        OllamaProvider local(&nam, server.baseUrl(), QStringLiteral("llama3"));
+        QSignalSpy localFailed(&local, &AIProvider::analysisFailed);
+        server.respondWith(R"({"error":"model 'llama3' not found"})");
+        server.failNextRequest(404);
+        local.analyze(QStringLiteral("system"), QStringLiteral("user"));
+        QVERIFY(localFailed.wait(5000));
+        QCOMPARE(localFailed.first().first().toString(), QStringLiteral("Ollama error: model 'llama3' not found"));
     }
 
     // The other four providers' truncation detection, which shipped untested —

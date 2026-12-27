@@ -9,6 +9,7 @@
 #include "profile/profileframe.h"
 #include "profile/profilegenerator.h"
 #include "profile/profileparams.h"
+#include "machine/models/de1/de1model.h"
 
 // Test Profile JSON/TCL parsing, frame generation, and BLE encoding.
 // Expected values derived from de1app procs. Profile is not a QObject — no friend access needed.
@@ -1903,21 +1904,21 @@ private slots:
     void headerBytesLength() {
         QJsonObject obj = makeAdvancedProfileJson();
         Profile p = Profile::fromJson(QJsonDocument(obj));
-        QByteArray header = p.toHeaderBytes();
+        QByteArray header = De1Model().profileHeader(p);
         QCOMPARE(header.size(), 5);
     }
 
     void headerBytesVersion() {
         QJsonObject obj = makeAdvancedProfileJson();
         Profile p = Profile::fromJson(QJsonDocument(obj));
-        QByteArray header = p.toHeaderBytes();
+        QByteArray header = De1Model().profileHeader(p);
         QCOMPARE(uint8_t(header[0]), uint8_t(1));  // HeaderV = 1
     }
 
     void frameBytesCount() {
         QJsonObject obj = makeAdvancedProfileJson();
         Profile p = Profile::fromJson(QJsonDocument(obj));
-        QList<QByteArray> frames = p.toFrameBytes();
+        QList<QByteArray> frames = De1Model().profileFrames(p);
         // 1 frame + possible extension frames + 1 tail frame
         QVERIFY(frames.size() >= 2);  // At minimum: 1 frame + 1 tail
     }
@@ -1925,7 +1926,7 @@ private slots:
     void frameBytesSize() {
         QJsonObject obj = makeAdvancedProfileJson();
         Profile p = Profile::fromJson(QJsonDocument(obj));
-        QList<QByteArray> frames = p.toFrameBytes();
+        QList<QByteArray> frames = De1Model().profileFrames(p);
         // Each frame is 8 bytes
         for (const QByteArray& frame : frames) {
             QCOMPARE(frame.size(), 8);
@@ -2520,6 +2521,45 @@ private slots:
         f.maxFlowOrPressure = maxFlowOrPressure;
         f.temperature = temperature;
         return f;
+    }
+
+    void describeFrames_listsOnlyAReachableStepVolume_data() {
+        QTest::addColumn<QString>("pump");
+        QTest::addColumn<QString>("transition");
+        QTest::addColumn<double>("volume");
+        QTest::addColumn<bool>("listed");
+        QTest::addColumn<double>("limiter");
+
+        // The step before runs at 4 mL/s; this one asks for 1 mL/s or 6 bar for 20 s.
+        QTest::newRow("flow step that pours enough") << "flow" << "fast" << 20.0 << true << 0.0;
+        QTest::newRow("flow step that cannot") << "flow" << "fast" << 60.0 << false << 0.0;
+        QTest::newRow("ramp down from a faster step") << "flow" << "smooth" << 60.0 << true << 0.0;
+        QTest::newRow("pressure step") << "pressure" << "fast" << 200.0 << true << 0.0;
+        QTest::newRow("pressure step with a placeholder") << "pressure" << "fast" << 500.0 << false << 0.0;
+        QTest::newRow("pressure step whose flow limit rules it out") << "pressure" << "fast" << 100.0 << false << 4.0;
+        QTest::newRow("no limit") << "pressure" << "fast" << 0.0 << false << 0.0;
+    }
+
+    void describeFrames_listsOnlyAReachableStepVolume() {
+        QFETCH(QString, pump);
+        QFETCH(QString, transition);
+        QFETCH(double, volume);
+        QFETCH(bool, listed);
+        QFETCH(double, limiter);
+
+        ProfileFrame before = makeFrame("flow", 0.0, 0.0, 93.0);
+        before.flow = 4.0;
+        ProfileFrame step = makeFrame(pump, 6.0, limiter, 93.0);
+        step.flow = 1.0;
+        step.seconds = 20.0;
+        step.transition = transition;
+        step.volume = volume;
+        Profile profile;
+        profile.setSteps({before, step});
+
+        const QString token = QStringLiteral(" exit:v%1ml").arg(volume);
+        QCOMPARE(profile.describeFrames().contains(token), listed);
+        QCOMPARE(profile.describeFrames().contains(QStringLiteral("exit:v")), listed);
     }
 
     void inferBeverageType_titleKeywords_data() {

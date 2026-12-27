@@ -2,6 +2,7 @@
 
 #include "shothistory_types.h"
 #include "shotprojection.h"
+#include "shotuploadchange.h"
 #include "shotscope.h"
 #include "decentuploadstate.h"
 #include "upgradefloor.h"
@@ -19,6 +20,7 @@
 
 #include <QtQmlIntegration/qqmlintegration.h>
 
+namespace VisualizerSync { struct ShotLink; }
 class QSqlQuery;
 class QThread;
 class SerialDbWorker;
@@ -30,9 +32,6 @@ struct ShotMetadata;
 class ShotHistoryStorage : public QObject {
     Q_OBJECT
 
-    // Compile-time QML registration, so qmllint, qmlcachegen and the language server can
-    // follow MainController's property through to this class. A runtime qmlRegister* call is
-    // invisible to all three. Full rationale in src/controllers/maincontroller.h.
     QML_ELEMENT
     QML_UNCREATABLE("ShotHistoryStorage is created in C++ and reached via MainController")
 
@@ -46,7 +45,7 @@ public:
     // Database lifecycle
     bool initialize(const QString& dbPath = QString());
     bool isReady() const { return m_ready; }
-    // The schema version this database reached on open; a transfer manifest reports it.
+    // The version this database reached on open.
     int schemaVersion() const { return m_schemaVersion; }
     // Migration 52's one-time notice for users who relied on per-bag grind recall.
     Q_INVOKABLE bool bagGrindNoticePending() const { return m_bagGrindNoticePending; }
@@ -54,16 +53,10 @@ public:
     int totalShots() const { return m_totalShots; }
 
     // The version a database lands on after the full migration chain. BUMP THIS
-    // WITH EVERY NEW MIGRATION. It exists because the tests spelled the terminal
-    // version as a bare literal in 24 places across two files, so every migration
-    // had to find and edit all 24 — and a missed one fails as "expected 39, got
-    // 40", which reads like a migration bug rather than a stale test.
-    //
-    // runMigrations()' blocks deliberately keep their own literals: each stamps
-    // the version IT introduces, which must not move when a later migration is
-    // added. This is not their source — it is the total they must reach, and
-    // freshDbCreatesSchema() is what checks that they do.
-    static constexpr int kCurrentSchemaVersion = 56;
+    // WITH EVERY NEW MIGRATION. runMigrations()' blocks keep their own literals —
+    // each stamps the version IT introduces — and freshDbCreatesSchema() checks
+    // that they reach this total.
+    static constexpr int kCurrentSchemaVersion = 57;
 
     enum class UpgradeFloorProbe { NoDatabase, Supported, BelowFloor, Unknown };
     // Reads the schema version at `path` through its own connection and writes
@@ -71,12 +64,10 @@ public:
     // A `shots` table with no version row is BelowFloor: createTables() would
     // otherwise have seeded it at 1.
     static UpgradeFloorProbe probeUpgradeFloor(const QString& path);
-    // The path initialize() uses when given none.
     static QString defaultDatabasePath();
 
-    // Save a completed shot (async). Extracts data on main thread, runs DB work on background thread.
-    // Returns 0 if async save started, -1 if preconditions not met (shotSaved(-1) also emitted).
-    // Actual shot ID delivered via shotSaved() signal.
+    // Extracts on the main thread, writes on the DB thread. Returns 0 once queued, -1 when
+    // preconditions fail (shotSaved(-1) is emitted too); the id arrives via shotSaved().
     qint64 saveShot(ShotDataModel* shotData,
                     const Profile* profile,
                     double duration,
@@ -88,10 +79,11 @@ public:
                     double targetWeight,
                     const QString& stoppedBy = QString());  // #1161
 
-    // Async: runs update on background thread, emits visualizerInfoUpdated()
+    // Async; emits visualizerInfoUpdated()
     Q_INVOKABLE void requestUpdateVisualizerInfo(qint64 shotId,
                                                   const QString& visualizerId,
-                                                  const QString& visualizerUrl);
+                                                  const QString& visualizerUrl,
+                                                  qint64 sentSeq = -1, qint64 sentValuesId = -1);
 
     // Decent account upload state (add-decent-shot-upload). The writes emit
     // decentUploadStateUpdated, never shotMetadataUpdated, so recording an
@@ -112,23 +104,18 @@ public:
     // <destination>_failed_at and <destination>_rejected_at/_status. Column names
     // are built from ShotUploadDestination::name(), so only "decent" and
     // "visualizer" are accepted: a third destination needs the allow-list in
-    // requestRecordUploadOutcome, requestClearUploadRejections and a migration.
-    enum class UploadOutcome { Sent, Failed, Rejected };
+    // requestRecordUploadOutcome and a migration.
+    enum class UploadOutcome { Sent, Failed, Rejected, Edited };
     void requestRecordUploadOutcome(qint64 shotId, const QString& destination, UploadOutcome outcome,
                                     int httpStatus = 0);
-    // An edit may make a refused shot acceptable, so it clears every destination's rejection.
-    void requestClearUploadRejections(qint64 shotId);
     // Runs `task` on the serial DB worker, after every write already queued —
     // so a reader sees an edit the user just saved (the post-shot review page
     // saves, then uploads). The task opens its own connection with withTempDb.
     void runAfterQueuedWrites(std::function<void()> task) { runOnDbThread(std::move(task)); }
 
-    // Async: clear visualizer_id/visualizer_url on a shot row, but ONLY if the
-    // row still holds `staleVisualizerId` — a guarded clear so a link that was
-    // replaced meanwhile (e.g. the user re-uploaded the shot and the row now
-    // carries a fresh id) is never wiped. Used when a Visualizer PATCH 404s
-    // permanently (#1431). Logs the outcome (cleared /
-    // already replaced / failed); fire-and-forget, no completion signal.
+    // Async: clear visualizer_id/visualizer_url, but ONLY if the row still holds
+    // `staleVisualizerId`, so a link replaced meanwhile (a re-upload) is never
+    // wiped. Used when a Visualizer PATCH 404s permanently (#1431).
     void requestClearStaleVisualizerLink(qint64 shotId,
                                          const QString& staleVisualizerId);
 
@@ -144,20 +131,16 @@ public:
     // from the queue moments before its id lands (see the note at the query).
     Q_INVOKABLE void requestPendingBeanRepairs();
 
-    // Drop one shot's repair flag, after the server confirmed the repair (or
-    // reported it was never needed). Fire-and-forget on the DB thread; every
-    // failure path warns, because a flag that fails to clear means repairing
-    // that shot again on the next boot.
+    // Call once the server confirmed the repair (or reported it was never
+    // needed). A flag that fails to clear repairs that shot again next boot.
     Q_INVOKABLE void clearBeanRepairPending(qint64 shotId);
 
-    // Async: runs SQL on a background thread and emits shotsFilteredReady()
-    Q_INVOKABLE void requestShotsFiltered(const QVariantMap& filter, int offset = 0, int limit = 50);
-    // Correlated form for shared clients. Unlike the legacy view-wide serial,
-    // each response is returned to its caller and cannot cancel another client.
+    // Each shotsFilteredRequestReady goes to its own caller and cannot cancel
+    // another client's.
     void requestShotsFilteredForRequest(const QString& requestId, const QVariantMap& filter,
                                         int offset, int limit);
 
-    // Async: runs on background thread, emits shotReady()
+    // Async; emits shotReady()
     Q_INVOKABLE void requestShot(qint64 shotId);
 
     // Async: how the shot went and how it differs from the user's reference shot for
@@ -175,33 +158,27 @@ public:
     // Summary data, no time-series. Thread-safe: the caller provides its own
     // connection. Shared by MCP and the in-app advisor.
     // `scope` has no default on purpose: an omittable filter gets omitted.
-    // `ok`, when given, reports whether the query RAN — not whether it matched.
-    // Both are an empty list, and the advisor has to tell them apart: "no shot
-    // matches this equipment package" is a fact worth stating to the model,
-    // while "the query failed" is not, and reporting the second as the first
-    // would assert something the database never said.
+    // `ok`, when given, reports whether the query RAN, not whether it matched:
+    // both give an empty list, and the advisor may tell the model "no shot
+    // matches this equipment package" only for the second.
     static QVariantList loadRecentShotsByKbIdStatic(QSqlDatabase& db, const QString& kbId,
                                                     const AdviceScope& scope, int limit,
                                                     qint64 excludeShotId = -1,
                                                     bool* ok = nullptr);
 
-    // Static version for background-thread use — caller provides the connection.
     static QVariantMap loadRankedProfilesForBeanStatic(QSqlDatabase& db,
                                                        const QString& beanBrand,
                                                        const QString& beanType,
                                                        const QString& roastLevel,
                                                        const QString& teaType = QString());
 
-    // Async: per-profile usage for the picker (profile-usage-history). One
-    // GROUP BY profile_name query, keyed by title (what shots.profile_name
+    // Async (profile-usage-history), keyed by title (what shots.profile_name
     // stores). Emits profileUsageReady() with title -> {lastTimestamp
-    // (epoch seconds), count}; a title with no shots is simply absent.
+    // (epoch seconds), count}; a title with no shots is absent.
     Q_INVOKABLE void requestProfileUsage();
 
-    // Static version for background-thread use — caller provides the connection.
     static QVariantMap loadProfileUsageStatic(QSqlDatabase& db);
 
-    // Static version for background-thread use — caller provides the connection.
     static QVariantMap loadLatestShotForBeanProfileStatic(QSqlDatabase& db,
                                                           const QString& beanBrand,
                                                           const QString& beanType,
@@ -225,18 +202,15 @@ public:
                                          const QString& roastLevel,
                                          qint64 equipmentId = 0);
     void requestRecipeGrindDefault(const QString& requestId, const QString& beanBaseId,
-                                   const QString& beanBrand, const QString& beanType);
-    // Correlated filter choices for shared recipe/bean forms, over the canonical
-    // DISTINCT queries.
+                                   const QString& beanBrand, const QString& beanType,
+                                   qint64 equipmentId, const QString& profileName);
     void requestDistinctBeanBrandsForRequest(const QString& requestId);
     void requestDistinctBeanTypesForBrandForRequest(const QString& requestId,
                                                     const QString& beanBrand);
-    // One asynchronous snapshot for a grinder picker. Returns the same
-    // per-grinder history inputs used by the legacy grind-step getters.
+    // The same per-grinder inputs as the legacy grind-step getters, in one snapshot.
     void requestGrindContextForRequest(const QString& requestId,
                                        const QString& grinderModel);
 
-    // Static version for background-thread use — caller provides the connection.
     // Result keys: grinderSetting, rpm, profileName, matchLevel ("bean"|"similarRoast").
     // equipmentId > 0 scopes the hint to that package, then to packages sharing its
     // grinder+basket identity (ignoring puck prep); 0 = unscoped.
@@ -245,39 +219,45 @@ public:
                                                     const QString& beanType,
                                                     const QString& roastLevel,
                                                     qint64 equipmentId = 0);
-    // A shot matches by exact Bean Base id, or by brand+type when either side lacks an id
-    // (off when those names map to more than one canonical id). Newest match wins, ties by
-    // higher shot id; any profile or equipment. Scans shots: call on a DB thread.
+    // Only shots on equipmentId's package or one whose grinder model matches
+    // (grinderModelMatchSql); none without a package. Newest wins, ties by higher shot id:
+    // this bean's shot on profileName (exact Bean Base id, or brand+type when either side
+    // lacks an id and those names map to one canonical id); else any bean's on
+    // profileName, `source` "grinderProfile"; else any, `source` "grinder".
+    // Scans shots: call on a DB thread.
     static QVariantMap loadRecipeGrindDefaultStatic(QSqlDatabase& db, const QString& beanBaseId,
                                                      const QString& beanBrand, const QString& beanType,
+                                                     qint64 equipmentId, const QString& profileName,
                                                      QString* error = nullptr);
 
-    // Static version for background-thread use — caller provides their own connection.
-    // Always recomputes the four quality badges from the loaded curve data and, when
-    // any recomputed flag differs from the stored column, issues an UPDATE on the same
-    // connection so the DB converges with the current detector logic. outBadgesPersisted
-    // (when non-null) is set true when a write happened, false otherwise — used by
-    // requestShot to decide whether to emit shotBadgesUpdated.
     enum class PortalCalibration { Include, Skip };
     // Read-only: a stored shot's Shot Summary detector results, computed as
     // loadShotRecordStatic computes them, with none of its writes and only the
     // columns the analysis needs. nullopt when the shot does not exist.
     static std::optional<ShotAnalysis::DetectorResults> analyzeStoredShotStatic(QSqlDatabase& db,
                                                                                 qint64 shotId);
+    struct UploadSnapshot {
+        quint32 dirty = 0;
+        qint64 sequence = -1;
+        qint64 valuesId = -1;
+        QString remoteBag;
+    };
+    // Always recomputes the four quality badges from the loaded curves and, when any
+    // differs from the stored column, UPDATEs it on the same connection so the DB
+    // converges with current detector logic. outBadgesPersisted is set true when a
+    // write happened — requestShot uses it to decide whether to emit shotBadgesUpdated.
     static ShotRecord loadShotRecordStatic(QSqlDatabase& db, qint64 shotId,
                                             bool* outBadgesPersisted = nullptr,
                                             const char* requestedBy = "unspecified",
-                                            PortalCalibration portalCalibration = PortalCalibration::Include);
+                                            PortalCalibration portalCalibration = PortalCalibration::Include,
+                                            UploadSnapshot* upload = nullptr);
 
-    // Compute resistance, conductance, Darcy resistance, and the conductance
-    // derivative from a shot's own raw pressure/flow data. Called
-    // unconditionally by decompressSampleData() on every load — these are
-    // pure functions of pressure/flow, not values to trust from storage. A
-    // no-op below 3 samples (leaves whatever was already in `record`).
+    // Called unconditionally by decompressSampleData() on every load: conductance
+    // and the resistance curves are pure functions of pressure/flow, not values to
+    // trust from storage. A no-op below 3 samples (leaves `record` as it was).
     static void computeDerivedCurves(ShotRecord& record);
 
-    // Compute per-phase summaries (avg pressure, flow, weight gained, etc.) from raw curves
-    // and phase markers for legacy shots that lack phaseSummariesJson.
+    // At save, and again on every load: a stored summary has no endedBy.
     static void computePhaseSummaries(ShotRecord& record);
 
     // Paired or rated PORTAL measurements for this bag/bean; no logs or sample blobs.
@@ -288,22 +268,11 @@ public:
                                   const QString& beanBrand, const QString& beanType,
                                   PortalTailAnalyzer::MountingMode mountingMode);
 
-    // Query observed grinder settings for one equipment package + beverage type.
-    // Thread-safe: caller provides their own connection. Shared by MCP and in-app AI.
-    //
-    // `beanBrand` (optional, default empty): when non-empty, restrict the
-    // returned `settingsObserved` to shots whose `bean_brand` matches.
-    // Empty argument preserves the legacy cross-bean behavior. See
-    // openspec change `optimize-dialing-context-payload` task 7 —
-    // cross-bean settings invite "you've used grind 9 before"
-    // recommendations when 9 was on a different bean entirely.
-    //
-    // This function is single-shot: it returns ONE filtered list. The
-    // two-tier "bean-scoped first, fall back to cross-bean when sparse"
-    // policy is implemented by the *caller* (`buildGrinderContextBlock`,
-    // which calls this twice and surfaces a separate `allBeansSettings`
-    // field). Do not collapse that fallback into this function — a future
-    // caller may want bean-scoped only.
+    // `beanBrand`, when non-empty, restricts `settingsObserved` to shots of that
+    // brand: cross-bean settings invite "you've used grind 9 before" when 9 was
+    // on a different bean (openspec `optimize-dialing-context-payload` task 7).
+    // The bean-scoped-then-cross-bean fallback belongs to the caller
+    // (`buildGrinderContextBlock`); keep it out of here.
     //
     // `scope` bounds the observed axes only. stepSize / rpmStepSize stay
     // grinder-wide so the advisor's step equals the grind picker's (grindStepStatic).
@@ -312,42 +281,40 @@ public:
                                               const QString& beverageType,
                                               const QString& beanBrand = QString());
 
-    // Convert ShotRecord to a typed ShotProjection (shared by requestShot,
-    // ShotServer, AIManager, MCP). Returns a default-constructed ShotProjection
-    // (id == 0, isValid() == false) when the record is empty. Replaces the
-    // QVariantMap projection that lived here pre-#975 — see shotprojection.h.
+    // See shotprojection.h, #975. An empty record yields a default-constructed
+    // one (id == 0, isValid() == false).
     static ShotProjection convertShotRecord(const ShotRecord& record);
-    // A shot's time as a label, "Oct 6, 10:35 AM": the comparison headers, the shot
-    // page's previous shot and the web pages.
+    // Both destinations serialize the recorded snapshot, without portal calculations.
+    static ShotProjection loadUploadShotStatic(QSqlDatabase& db, qint64 shotId, UploadSnapshot* upload = nullptr);
+    // "Oct 6, 10:35 AM"
     static QString shortDateTime(qint64 secsSinceEpoch);
     // The shot pulled just before `shotId` on the same profile, drink and equipment
-    // package; 0 when there is none. Caller provides the connection.
+    // package; 0 when there is none.
     static qint64 previousShotIdStatic(QSqlDatabase& db, qint64 shotId);
-    // The payload requestShotOutcome delivers, for a caller with its own connection.
+    // The payload requestShotOutcome delivers.
     static QVariantMap shotOutcomeStatic(QSqlDatabase& db, qint64 shotId);
 
-    // Thread-safe shot save: opens a temporary connection, does all INSERTs + WAL checkpoint.
-    // Safe to call from any thread (does not use m_db). Returns shotId or -1 on failure.
+    // Own connection (never m_db), so safe from any thread; ends with a WAL
+    // checkpoint. -1 on failure.
     static qint64 saveShotStatic(const QString& dbPath, const ShotSaveData& data);
 
     // Delete shot(s)
     Q_INVOKABLE void deleteShots(const QVariantList& shotIds);
     void deleteShotsForRequest(const QString& requestId, const QVariantList& shotIds);
 
-    // Async: runs delete on background thread, emits shotDeleted()
+    // Async; emits shotDeleted()
     Q_INVOKABLE void requestDeleteShot(qint64 shotId);
     void requestDeleteShotForRequest(const QString& requestId, qint64 shotId);
     void requestDistinctBaristasForRequest(const QString& requestId);
 
-    // Metadata update owns a write transaction on the caller's connection.
-    // Safe to call from any thread (does not use m_db). Returns true on success.
+    // Owns a write transaction on the caller's connection.
     // `refusal`, when given, receives why the write was refused (a bag id that
     // names no bag); "" for any other failure.
     static bool updateShotMetadataStatic(QSqlDatabase& db, qint64 shotId, const QVariantMap& metadata,
-                                         QString* refusal = nullptr);
+                                         QString* refusal = nullptr, ShotUploadChange* uploadChanged = nullptr);
     // Caller owns a DbWriteTxn spanning validation and this write (MCP shots_update).
     static bool updateShotMetadataInTransaction(QSqlDatabase& db, qint64 shotId, const QVariantMap& metadata,
-                                                QString* refusal = nullptr);
+                                                QString* refusal = nullptr, ShotUploadChange* uploadChanged = nullptr);
     // Strict input guard for requestShotMetadataUpdate transports. The legacy
     // static writer remains permissive for its established native callers.
     static bool validateShotMetadataRequest(const QVariantMap& metadata,
@@ -356,7 +323,7 @@ public:
     static const QStringList& tasteBalanceValues();
     static const QStringList& tasteBodyValues();
 
-    // Async: runs update on background thread, emits shotMetadataUpdated()
+    // Async; emits shotMetadataUpdated()
     Q_INVOKABLE void requestUpdateShotMetadata(qint64 shotId, const QVariantMap& metadata);
     void requestUpdateShotWaterResult(qint64 shotId, const QString& uuid, const QVariantMap& result);
     static bool updateShotWaterResultStatic(QSqlDatabase& db, qint64 shotId, const QString& uuid,
@@ -368,7 +335,9 @@ public:
     // updateShotMetadataStatic sets a VisualizerSync::Field bit in
     // shots.visualizer_dirty for each field it changes and bumps
     // visualizer_dirty_seq; a successful send clears what it carried.
+#ifdef DECENZA_TESTING
     static bool readVisualizerDirtyStatic(QSqlDatabase& db, qint64 shotId, quint32* dirty, qint64* seq);
+#endif
     // Clears `fields` only if no edit has landed since `seq` was read: that
     // edit's bits are not in the send being acknowledged.
     static bool clearVisualizerDirtyStatic(QSqlDatabase& db, qint64 shotId, quint32 fields, qint64 seq);
@@ -387,42 +356,42 @@ public:
     // `written` gets the metadata keys written and `previous` their old values;
     // a shot deleted here is a successful no-op. False on a database failure.
     static bool applyVisualizerPullStatic(QSqlDatabase& db, qint64 shotId, const QVariantMap& remote,
-                                          QVariantMap* written, QVariantMap* previous);
-    // As above on the DB worker, then done(ok) on the main thread. A shot that
+                                          QVariantMap* written, QVariantMap* previous,
+                                          const VisualizerSync::ShotLink* link = nullptr, QString* recipeMatch = nullptr);
+    // As above on the DB worker, then done(ok, moved, recipeMatch) on the main thread. A shot that
     // changed emits historyDataChanged and shotPulledFromVisualizer — never
     // shotMetadataUpdated, whose listeners take it as the result of their own write.
-    void requestApplyVisualizerPull(qint64 shotId, const QVariantMap& remote, std::function<void(bool ok)> done);
+    void requestApplyVisualizerPull(const VisualizerSync::ShotLink& link, const QVariantMap& remote,
+                                    std::function<void(bool ok, bool moved, const QString& recipeMatch)> done);
+    void requestConfirmVisualizerBag(qint64 shotId, const QString& remoteShot, const QString& remoteBag);
+    static bool visualizerShotLinkStatic(QSqlDatabase& db, qint64 shotId, VisualizerSync::ShotLink* link);
     // The local shot linked to each of `visualizerIds`, for those linked here.
     static bool shotIdsForVisualizerIdsStatic(QSqlDatabase& db, const QStringList& visualizerIds,
-                                              QHash<QString, qint64>* out);
+                                              QHash<QString, VisualizerSync::ShotLink>* out);
 
-    // Async: fetch most recent shot ID on background thread, emits mostRecentShotIdReady()
+    // Async; emits mostRecentShotIdReady()
     Q_INVOKABLE void requestMostRecentShotId();
-    // Request-correlated form used by shared services. Unlike the legacy
-    // broadcast above, every accepted request receives one result including an
-    // explicit reason when the database cannot answer.
+    // Unlike the legacy broadcast above, every accepted request receives one
+    // result including an explicit reason when the database cannot answer.
     void requestMostRecentShotIdForRequest(const QString& requestId);
 
-    // Grinder brands from history. Runs its query against the live database and
-    // returns the answer. There is deliberately no cache; the measurements and
-    // the reasoning are on queryDistinctList() in shothistorystorage_queries.cpp
-    // — one copy, next to the code they justify.
+    // Grinder brands from history, queried live with deliberately no cache; the
+    // measurements are on queryDistinctList() in shothistorystorage_queries.cpp.
     //
     // Cheap but NOT free. Do not call it from inside a binding that depends on
     // the text the user is typing: hoist it to a property refreshed on load and on
-    // historyDataChanged(). PostShotReviewPage and ChangeBeansDialog both had to
-    // be fixed for exactly that.
+    // historyDataChanged().
     Q_INVOKABLE QStringList getDistinctGrinderBrands();
 
     // The step a grind picker uses: this grinder's history, else every
-    // grinder's pooled, else 1.0. Thread-safe on a caller-owned connection.
+    // grinder's pooled, else 1.0.
     static double grindStepStatic(QSqlDatabase& db, const QString& grinderModel);
 
-    // Async: runs query on background thread, emits autoFavoritesRequestReady()
+    // Async; emits autoFavoritesRequestReady()
     Q_INVOKABLE void requestAutoFavorites(const QString& groupBy, int maxItems,
                                           const QString& requestId);
 
-    // Async: runs query on background thread, emits autoFavoriteGroupDetailsRequestReady().
+    // Async; emits autoFavoriteGroupDetailsRequestReady().
     // doseBucket/targetWeight are only consulted when groupBy == "bean_profile_grinder_weight".
     Q_INVOKABLE void requestAutoFavoriteGroupDetails(const QString& groupBy,
                                                       const QString& beanBrand,
@@ -434,32 +403,24 @@ public:
                                                       double targetWeight,
                                                       const QString& requestId);
 
-    // Async: runs import on background thread, emits importDatabaseFinished()
+    // Async; emits importDatabaseFinished()
     Q_INVOKABLE void requestImportDatabase(const QString& filePath, bool merge);
     bool isImportInProgress() const { return m_importInProgress.load(); }
 
-    // Async: recomputes all quality badge flags for a shot and updates the DB if changed.
-    // Emits shotBadgesUpdated() only when at least one flag changed. No signal is emitted
-    // if the shot ID is not in the database or if all flags are already up to date.
-    // Import a shot record directly (for .shot file import).
     // Returns: shot ID on success, 0 if duplicate (skipped), -1 on error.
-    // If overwriteExisting is true, duplicates will be replaced instead of skipped.
     // SYNCHRONOUS DB I/O on the caller's thread — call only from the main thread
     // (the .shot batch importer does; see ShotImporter). Off-thread callers use
     // importShotRecordAsync instead.
     qint64 importShotRecord(const ShotRecord& record, bool overwriteExisting = false);
 
-    // Async variant: runs the insert on the shared serial DB worker thread (its
-    // own withTempDb connection), then delivers the result code to `onDone` on
-    // the main thread — >0 imported, 0 duplicate/skipped, -1 error. Used by the
-    // Visualizer recovery import so its per-shot inserts never block the main
-    // thread. `onDone` may capture the caller; the storage guards its own
-    // lifetime, and both objects here are MainController-owned for the app's
-    // lifetime, so the callback is safe to fire.
+    // Async variant: runs the insert on the serial DB worker, then delivers the
+    // result code to `onDone` on the main thread (>0 imported, 0 duplicate/skipped,
+    // -1 error). Used by the Visualizer recovery import. `onDone` may capture the
+    // caller: the storage guards its own lifetime, and both are MainController-owned.
     void importShotRecordAsync(const ShotRecord& record, bool overwriteExisting,
                                std::function<void(qint64 resultCode)> onDone);
 
-    // Refresh the total shots count (call after bulk import)
+    // Call after bulk import.
     Q_INVOKABLE void refreshTotalShots();
 
     // Id of the most recent shot: seeded from MAX(id) at initialize() so it
@@ -468,73 +429,44 @@ public:
     // the next save or restart).
     Q_INVOKABLE qint64 lastSavedShotId() const { return m_lastSavedShotId; }
 
-    // Get database path
     QString databasePath() const { return m_dbPath; }
 
-    // Close the database (for factory reset before file deletion)
+    // For factory reset, before file deletion.
     void close();
 
     // True when no background DB work is queued, running, or waiting to deliver
-    // its result — covering BOTH the FIFO CRUD worker and the one-shot read
-    // threads from runDetachedDbThread(). False only while something is in flight.
-    //
-    // A detached read thread counts until its QThread object is destroyed, which
-    // happens on the creating thread's event loop after the thread finishes. So
-    // this turns true only once the loop has run, and a caller must pump events
-    // while waiting on it.
-    //
-    // For callers that must not continue until the DB work has really finished (in
-    // practice, a test tearing this object down), so they can wait on the CONDITION
-    // instead of guessing a duration. Always
-    // true when no async work has ever been posted (the worker is lazily created).
+    // its result — BOTH the FIFO CRUD worker and runDetachedDbThread() threads.
+    // A detached thread counts until its QThread object is destroyed on the
+    // creating thread's event loop, so a caller must pump events while waiting.
+    // In practice the caller is a test tearing this object down.
     bool isDbWorkIdle() const;
 
-    // Just the serialized WRITE worker, without the detached read/backup threads
-    // isDbWorkIdle() also counts. For a caller that only needs "will a queued
-    // write be lost if I destroy this now?" — which is the shutdown drain, and
-    // only that.
-    //
-    // The distinction is not cosmetic. Detached threads carry reads, plus backup
-    // and import; none of them is in SerialDbWorker's outstanding count, so none
-    // can be discarded by ~SerialDbWorker and there is nothing to protect. Making
-    // the drain wait on them charged its whole timeout to a quit-during-backup —
-    // which cannot finish in that budget anyway — and then printed a warning
-    // about discarded writes that were never at risk.
-    //
-    // The other three storages need no equivalent: they have no detached threads,
-    // so their isDbWorkIdle() is already write-only.
+    // Just the serialized WRITE worker, for the shutdown drain's question "will a
+    // queued write be lost if I destroy this now?". Detached threads (reads,
+    // backup, import) are not in SerialDbWorker's outstanding count, so
+    // ~SerialDbWorker cannot discard them; waiting on them would charge a
+    // quit-during-backup the drain's whole timeout. The other three storages have
+    // no detached threads, so their isDbWorkIdle() is already write-only.
     bool isDbWriteWorkIdle() const;
 
-    // Thread-safe backup: a VACUUM INTO snapshot (WAL included) through a temporary connection.
-    // Safe to call from any thread (does not use m_db).
+    // A VACUUM INTO snapshot (WAL included) through its own connection, so safe from any thread.
     static QString createBackupStatic(const QString& dbPath, const QString& destPath);
 
     // What an import did, beyond succeeded/failed.
     //
-    // shotIdMap is the reason this struct exists. Every imported shot gets a
-    // NEW id (`shots.id` is AUTOINCREMENT and the import re-INSERTs each row),
-    // exactly as equipment packages, bags and recipes do — and those three
-    // already hand a map to the next importer so foreign keys land on
-    // destination ids. Shot ids had no map, so references living OUTSIDE
-    // shots.db (AI advisor conversation turns) kept naming the source
-    // database's ids after a restore. A stale id is not inert: ids are handed
-    // out in increasing order, so it eventually becomes a valid id belonging
-    // to an unrelated shot and a write meant for one shot lands on another.
+    // shotIdMap: an imported shot keeps its source id where that id is free and
+    // is relocated otherwise, so references OUTSIDE shots.db (AI advisor
+    // conversation turns) must be remapped. A stale id is not inert: it
+    // eventually names an unrelated shot, and a write lands on the wrong one.
     //
     // Keyed by source id. A skipped duplicate maps to the id of the
     // destination row it matched; a row that failed to insert is ABSENT, and
     // absent means "clear the reference", never "leave it alone".
-    //
-    // The counts distinguish outcomes that used to log identically: merging
-    // into an empty destination and merging into a populated one both printed
-    // "N imported, 0 skipped, 0 failed".
     struct ImportResult {
         QHash<qint64, qint64> shotIdMap;
-        // Source equipment-package ids to the ids those packages received here,
-        // same shape and same rule as shotIdMap. An AI conversation is KEYED on
-        // the package, so a restored conversation has to be re-keyed through
-        // this map; without it the thread exists in the index and no shot on
-        // this device ever opens it.
+        // Source equipment-package ids to their ids here, same rule as
+        // shotIdMap. An AI conversation is KEYED on the package, so a restored
+        // one must be re-keyed through this or no shot here ever opens it.
         QHash<qint64, qint64> equipmentIdMap;
         // Destination row count before the import. MERGE MODE ONLY — replace
         // mode never reads it, so 0 there means "not measured", not "empty".
@@ -543,10 +475,9 @@ public:
         int skipped = 0;              // already present, matched by uuid
         int failed = 0;
 
-        // Why the import refused, when it refused for an integrity reason
-        // rather than an I/O one. English, already specific about which counts
-        // disagreed; callers pair it with a translated lead-in rather than
-        // reproducing the detail. Empty on success and on plain I/O failure.
+        // Why the import refused for an integrity reason rather than an I/O one.
+        // English, specific about which counts disagreed; callers pair it with a
+        // translated lead-in. Empty on success and on plain I/O failure.
         QString integrityFailure;
 
         // True when the import STOPPED to protect the existing history, as
@@ -558,61 +489,42 @@ public:
         bool sourceTooOld = false;
 
         // The map to hand AIConversation::importConversationsStatic, or nullptr
-        // meaning "clear every stored shotId".
-        //
-        // One definition because the answer is a POLICY, and it was previously
-        // spelled three different ways at three call sites, each resting on a
-        // different local invariant. Callers must still check refused() FIRST
-        // and skip the conversation import entirely — see the note there.
+        // meaning "clear every stored shotId". Callers must still check
+        // refused() FIRST and skip the conversation import entirely.
         const QHash<qint64, qint64>* idMapOrNull() const {
             return shotIdMap.isEmpty() ? nullptr : &shotIdMap;
         }
 
-        // Same policy for the package map. Empty means no equipment crossed: a
-        // pre-equipment source, an import that failed, or a source without
-        // equipment packages.
-        //
+        // Same policy for the package map; empty means no equipment crossed.
         // The importer then refuses any conversation naming a package rather
-        // than demoting it to bucket 0. Conversations that name NO package
-        // (bucket 0, the unpackaged pool) are unaffected — 0 means the same
-        // thing on both devices and needs no map.
+        // than demoting it to bucket 0. Conversations in bucket 0 (the
+        // unpackaged pool) need no map.
         const QHash<qint64, qint64>* equipmentIdMapOrNull() const {
             return equipmentIdMap.isEmpty() ? nullptr : &equipmentIdMap;
         }
     };
 
-    // Thread-safe import: opens separate connections for source and destination.
-    // Safe to call from any thread (does not use m_db).
-    // Caller must invoke refreshTotalShots() on the main thread afterward.
+    // Own connections, so safe from any thread. Caller must invoke
+    // refreshTotalShots() on the main thread afterward.
     //
-    // Pass `outResult` to receive the shot id map; a caller that carries any
-    // reference to a shot id across this call MUST remap it through that map
-    // (see AIConversation::importConversationsStatic). Callers that import nothing referencing
-    // shots may leave it null.
+    // Pass `outResult` to receive the id maps; a caller that carries a shot id
+    // across this call MUST remap it (see AIConversation::importConversationsStatic).
     static bool importDatabaseStatic(const QString& destDbPath, const QString& srcFilePath, bool merge,
                                      ImportResult* outResult = nullptr);
 
-    // Thread-safe shot count: opens a temporary connection.
-    // Safe to call from any thread (does not use m_db).
+    // Own connection, so safe from any thread.
     static int getShotCountStatic(const QString& dbPath);
 
-    // Which of `ids` name a shot that actually exists. Used to decide whether a
-    // stored reference still resolves, so a stale id is not read back as live
-    // on a conversation loaded from storage.
+    // Which of `ids` name a shot that actually exists, so a stale id is not read
+    // back as live on a conversation loaded from storage. Bounded: the caller
+    // passes one conversation's DISTINCT ids (at most a couple of dozen) to a
+    // primary-key IN. Not for open-ended membership scans.
     //
-    // Bounded by construction: the caller passes the DISTINCT ids of one
-    // conversation's turns (at most a couple of dozen), and the query is a
-    // primary-key IN over that set. Not for open-ended membership scans.
-    //
-    // `nullopt` means COULD NOT ANSWER — the database is not ready, the query
-    // failed, or the read stopped early — and is deliberately NOT the same
-    // value as an empty set.
-    // The caller's response to "this id resolves to nothing" is to DELETE the
-    // reference, so collapsing the two would let one transient SQLITE_BUSY
-    // strip every advisor-to-shot link on the device. That is the same
-    // inference importDatabaseStatic's GUARD 1 refuses: a failed read is not
-    // evidence of an empty table. On `nullopt` the caller must leave the data
-    // alone, not clear it.
+    // `nullopt` means COULD NOT ANSWER (not ready, query failed, read stopped
+    // early), deliberately not an empty set: the caller DELETES a reference that
+    // resolves to nothing, so one transient SQLITE_BUSY would strip every
+    // advisor-to-shot link — the inference importDatabaseStatic's GUARD 1
+    // refuses. On `nullopt` the caller must leave the data alone.
     [[nodiscard]] std::optional<QSet<qint64>> existingShotIds(const QSet<qint64>& ids) const;
 
 signals:
@@ -626,18 +538,14 @@ signals:
     void shotsDeleted(const QVariantList& shotIds);
     void shotsDeleteRequestFinished(const QString& requestId, bool success,
                                     const QVariantList& shotIds, const QString& reason);
-    // Terminal outcome of ONE requestDeleteShot(), success or failure, naming the
-    // shot it refers to. `shotDeleted` fires only on success and `errorOccurred`
-    // is storage-wide with no shot id, so a caller that wants to know how its own
-    // delete ended cannot assemble that from the two: waiting on `shotDeleted`
-    // alone waits forever on failure, and resolving on `errorOccurred` resolves on
-    // some other operation's failure. Emitted exactly once per request, on both
-    // outcomes, in addition to (not instead of) the two above, which the UI uses.
+    // Terminal outcome of ONE requestDeleteShot(), naming its shot, emitted
+    // exactly once on both outcomes. `shotDeleted` fires only on success and
+    // `errorOccurred` is storage-wide with no shot id, so neither can tell a caller
+    // how its own delete ended. Emitted in addition to both, which the UI uses.
     void shotDeleteFinished(qint64 shotId, bool success, const QString& reason);
     void shotDeleteRequestFinished(const QString& requestId, qint64 shotId,
                                    bool success, const QString& reason);
     void errorOccurred(const QString& message);
-    void shotsFilteredReady(const QVariantList& results, bool isAppend, int totalCount);
     void shotsFilteredRequestReady(const QString& requestId, int offset,
                                    const QVariantList& results, int totalCount,
                                    const QString& reason);
@@ -671,9 +579,9 @@ signals:
     void importDatabaseFinished(bool success);
     // Emitted on the owning thread after an imported database commits.
     void importedDatabaseChanged();
-    void shotMetadataUpdated(qint64 shotId, bool success);
+    void shotMetadataUpdated(qint64 shotId, bool success, ShotUploadChange change = ShotUploadChange::Both,
+                             const QString& requestId = {});
     void shotWaterResultUpdated(qint64 shotId, const QVariantMap& result);
-    void shotWaterResultUpdateFinished(qint64 shotId, bool success);
     // `refused`: the bean the update named fails the bag rules, and `reason` says
     // why (CoffeeBag::writeError); sending it again cannot succeed.
     void shotMetadataUpdateRequestFinished(const QString& requestId, qint64 shotId,
@@ -683,14 +591,8 @@ signals:
 
     // A write landed that can change what the getDistinct*() getters and the
     // grind-step derivation return: a shot saved, deleted, metadata-edited, or a
-    // database imported. Emitted from exactly the sites that used to call
-    // invalidateDistinctCache().
-    //
-    // This is NOT the distinct-value cache returning. Nothing is stored; this
-    // only tells a QML binding that already reads live that its answer may have
-    // moved. The cache's problem was that it fired on every async single-key
-    // fill as well, re-running every consumer for an answer that had not
-    // changed — this fires on writes only.
+    // database imported. Nothing is cached; this only tells a QML binding that
+    // reads live that its answer may have moved. Fires on writes only.
     void historyDataChanged();
     void autoFavoritesRequestReady(const QString& requestId, const QVariantList& results, const QString& reason);
     void autoFavoriteGroupDetailsRequestReady(const QString& requestId, const QVariantMap& details, const QString& reason);
@@ -699,70 +601,44 @@ signals:
     void uploadOutcomeUpdated(qint64 shotId, bool success);
     void decentUploadStateReady(qint64 shotId, const QVariantMap& state);
     // Result of requestPendingBeanRepairs. `ok` false means the read did not
-    // run — the DB would not open, or the query failed — and must NOT be read
-    // as an empty queue. `repairs` is empty when the queue genuinely is, which
-    // is the normal case.
+    // run (the DB would not open, or the query failed) and must NOT be read as
+    // an empty queue.
     void pendingBeanRepairsReady(bool ok, const QVector<BeanRepair>& repairs);
     void mostRecentShotIdReady(qint64 shotId);
     void shotBadgesUpdated(qint64 shotId, bool channelingDetected, bool grindIssueDetected, bool skipFirstFrameDetected, bool pourTruncatedDetected);
 
 private:
     // Post shot-CRUD background work onto a single FIFO worker thread, so two
-    // writes to the same shot row dispatched close together apply in submission
-    // order (a fresh-thread-per-request scheme lets the OS scheduler reorder
-    // them — see SerialDbWorker). `task` opens its own withTempDb connection and
-    // marshals results back to the main thread itself. Heavy one-shot ops
-    // (backup/import) deliberately stay on their own threads.
+    // writes to the same shot row apply in submission order (fresh threads let
+    // the OS scheduler reorder them — see SerialDbWorker). `task` opens its own
+    // withTempDb connection and marshals results back to the main thread itself.
     void runOnDbThread(std::function<void()> task);
     void requestMostRecentShotIdImpl(const QString& requestId);
-    void requestShotsFilteredImpl(const QString& requestId, const QVariantMap& filter,
-                                  int offset, int limit);
     void deleteShotsImpl(const QString& requestId, const QVariantList& shotIds);
     void requestShotOutcomeImpl(const QString& requestId, qint64 shotId);
     void requestDecentUploadStateImpl(const QString& requestId, qint64 shotId);
     void requestDeleteShotImpl(const QString& requestId, qint64 shotId);
-    // One UPDATE of a shot's upload state on the DB thread. `ifLost` is the
-    // consequence of a failed write, logged with it; `report` runs back on the
-    // storage's own thread with the result.
+    // `ifLost` is the consequence of a failed write, logged with it; `report`
+    // runs back on the storage's own thread with the result.
     void runUploadStateWrite(qint64 shotId, const QString& what, const char* ifLost,
                              std::function<bool(QSqlQuery&)> bindAndExec, std::function<void(bool)> report);
     void runDecentStateWrite(qint64 shotId, const char* what, const char* ifLost,
                              std::function<bool(QSqlQuery&)> bindAndExec);
 
     // Run `body` on a one-shot background thread for a read query that does NOT
-    // need the FIFO ordering runOnDbThread() provides (and for the two heavy
-    // one-shot ops, backup and import). The thread deletes itself when it
-    // finishes and is counted, so isDbWorkIdle() covers it.
-    //
-    // ALWAYS spawn through this, never a bare QThread::create — that boilerplate
-    // was hand-copied at eleven sites, none of which was counted, and one of which
-    // had already drifted to calling start() before the deleteLater connect.
+    // need runOnDbThread()'s FIFO ordering, and for backup and import. The thread
+    // deletes itself and is counted by isDbWorkIdle(). ALWAYS spawn through this,
+    // never a bare QThread::create.
     void runDetachedDbThread(std::function<void()> body);
 
-    // One-shot startup census of which grinder each shot is attributed to, and
-    // how much numeric dial history that grinder actually has. Log only — it
-    // reads nothing back and changes no state.
+    // Log only. It separates the two causes of "grind step for X = 0, derived from 0",
+    // which both report TooThin: the shots are not LINKED to a package with that
+    // model, or they are linked and no setting parses as numeric (#1726).
     //
-    // It exists because "grind step for X = 0, derived from 0" has two causes a
-    // log cannot currently separate, and they are different bugs: the shots are
-    // not LINKED to a package with that model, or they are linked and none of
-    // the settings parse as numeric. Both report the same TooThin outcome, so
-    // the outcome enum cannot help. Diagnosing #1726 needed exactly this fact
-    // and the log did not carry it; the answer had to be inferred from a single
-    // incidental "Loaded shot metadata" line that happened to name a grinder.
-    //
-    // Runs on the shared DB worker rather than a detached thread: it is a full
-    // scan of `shots` with a join, so it must not sit on the main thread at
-    // startup, and the FIFO worker keeps it behind work that matters. The
-    // reason to prefer it is that the worker is JOINED in the destructor, so
-    // the census cannot outlive this object — NOT that only it is covered by
-    // isDbWorkIdle(), which counts detached threads too and has since the
-    // tst_mcptools_write failure that a detached pre-warm from initialize()
-    // caused. An earlier draft of this comment gave that wrong reason.
-    //
-    // Not called at all in test builds — see the call site for why posting it
-    // there would arm a "writes are being discarded" warning about a task that
-    // writes nothing.
+    // A full scan of `shots` with a join, so it runs on the shared DB worker:
+    // off the main thread, behind work that matters, and JOINED in the
+    // destructor so the census cannot outlive this object. Not called in test
+    // builds — see the call site.
     void logGrinderCensus();
     // Decendant 2.2.2 stored a grind badge on every ramp-down shot it analysed, which hid
     // them from the grind calibration. Re-judges the badged shots once, on the DB worker.
@@ -770,7 +646,8 @@ private:
 
     bool createTables();
     bool runMigrations();
-    QByteArray compressSampleData(ShotDataModel* shotData, const QString& phaseSummariesJson = QString());
+    QByteArray compressSampleData(ShotDataModel* shotData, const QString& phaseSummariesJson = QString(),
+                                  double targetWeightAtStop = 0.0);
     // outCorrectedBlob (when non-null): set to a recompressed blob when the
     // recomputed derived curves differ from what was stored, left empty
     // (cleared) otherwise. Callers on a DB connection use this to self-heal
@@ -789,33 +666,27 @@ private:
 public:
     static QString grinderModelMatchSql(const QString& placeholder);
 private:
+    QHash<QPair<qint64, QString>, int> m_pendingRejections;
 
     static bool refreshPortalEligibilityInTransaction(QSqlDatabase& db, qint64 shotId);
 
-    // Run a SELECT DISTINCT against m_db and return the non-empty values.
-    // THE single place these getters touch the database.
+    // Non-empty values only. THE single place these getters touch the database.
     QStringList queryDistinctList(const QString& sql, const QVariantList& binds = {});
-    // Helper to apply smart sorting for grinder settings
     void sortGrinderSettings(QStringList& settings);
-    // Connection-parameterised core of importShotRecord, so the import logic can
-    // run on either the main-thread m_db (importShotRecord) or a background
-    // withTempDb connection (importShotRecordAsync) from one implementation.
-    // deleteShotStatic is the internal row delete used by the overwrite path.
+    // Connection-parameterised core of importShotRecord, for the main-thread m_db
+    // (importShotRecord) or a withTempDb connection (importShotRecordAsync).
     //
-    // beginAttempts is passed through to DbWriteTxn::begin. It defaults to the
-    // guard's own default for the background path; importShotRecord passes 1
-    // because it runs on the GUI thread, where each extra attempt can spend the
-    // full busy_timeout blocking the UI (see the COST note on DbWriteTxn).
+    // beginAttempts goes to DbWriteTxn::begin; importShotRecord passes 1 because
+    // on the GUI thread each extra attempt can block the UI for the full
+    // busy_timeout (see the COST note on DbWriteTxn).
     static qint64 importShotRecordStatic(QSqlDatabase& db, const ShotRecord& record,
                                          bool overwriteExisting, int beginAttempts = 2);
-    // [[nodiscard]]: dropping this return let a failed delete fall through to the
-    // INSERT, which then either duplicated the shot the import meant to replace
-    // or failed on the uuid constraint and blamed the wrong thing. With
-    // -Werror=unused-result, ignoring it is now a build error rather than a
-    // review finding.
+    // [[nodiscard]]: a failed delete that falls through to the INSERT either
+    // duplicates the shot being replaced or fails on the uuid constraint and
+    // blames the wrong thing.
     [[nodiscard]] static bool deleteShotStatic(QSqlDatabase& db, qint64 shotId);
 
-    // Helper for converting QVector<QPointF> to JSON object with t/v arrays
+    // A JSON object with t/v arrays.
     static QJsonObject pointsToJsonObject(const QVector<QPointF>& points);
 
     QSqlDatabase m_db;
@@ -828,9 +699,6 @@ private:
     std::atomic<bool> m_importInProgress{false};   // Prevent concurrent import/restore operations (thread-safe)
 
 
-    // Async filter support
-    int m_filterSerial = 0;
-
     // Shared flag for destructor safety in background thread lambdas.
     // Atomic because the flag is written on the main thread (destructor) and
     // read on background threads (before QMetaObject::invokeMethod).
@@ -841,9 +709,6 @@ private:
     // and still has to decrement. Read by isDbWorkIdle().
     std::shared_ptr<std::atomic<int>> m_detachedDbThreads = std::make_shared<std::atomic<int>>(0);
 
-    // Serializes shot-CRUD background work onto one FIFO worker thread so
-    // successive writes to the same shot row apply in submission order
-    // (see runOnDbThread / SerialDbWorker).
     std::unique_ptr<SerialDbWorker> m_dbWorker;
 
     static const QString DB_CONNECTION_NAME;

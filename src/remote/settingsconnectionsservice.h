@@ -8,7 +8,6 @@
 #include <QPointer>
 #include <QVariantMap>
 
-
 class QRemoteObjectNode;
 class QQmlEngine;
 class QJSEngine;
@@ -35,9 +34,7 @@ public:
     QString errorMessage() const;
 
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QString execute(const QString& operation,
                                 const QVariantMap& arguments = {});
@@ -59,7 +56,6 @@ signals:
 private:
     friend struct SettingsConnectionsServiceForeign;
     explicit SettingsConnectionsService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void changed();
     void failPending(const QString& reason);

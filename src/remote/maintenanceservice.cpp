@@ -4,10 +4,8 @@
 #include <QQmlEngine>
 #include <QMetaObject>
 #include <QRemoteObjectNode>
-#include <QUuid>
 #include <utility>
 
-namespace { QPointer<QRemoteObjectNode> s_publishedNode; }
 
 MaintenanceService::MaintenanceService(QRemoteObjectNode* node, QObject* parent)
     : RemoteService(parent)
@@ -20,8 +18,6 @@ MaintenanceService::~MaintenanceService()
     if (m_state) disconnect(m_state, nullptr, this, nullptr);
 }
 
-void MaintenanceService::setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
-QRemoteObjectNode* MaintenanceService::publishedNode() { return s_publishedNode; }
 MaintenanceService* MaintenanceService::create(QQmlEngine* engine)
 {
     return new MaintenanceService(publishedNode(), engine);
@@ -29,7 +25,7 @@ MaintenanceService* MaintenanceService::create(QQmlEngine* engine)
 
 bool MaintenanceService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 bool MaintenanceService::ready() const { return connected() && m_ready; }
 qint64 MaintenanceService::revision() const { return connected() ? m_revision : -1; }
@@ -57,20 +53,13 @@ QString MaintenanceService::errorMessage() const
 {
     return connected() ? m_error : tr("Maintenance service is disconnected");
 }
-QString MaintenanceService::newRequestId() const
-{
-    return QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
-}
-
 void MaintenanceService::setNode(QRemoteObjectNode* node)
 {
     if (!RemoteServiceReplica::replace(this, node, m_node, m_state, m_nodeDestroyed,
             [this] { failPending(QStringLiteral("disconnected")); }))
         return;
     connect(m_state, &QRemoteObjectReplica::stateChanged, this, [this] {
-        const QPointer<MaintenanceService> guard(this);
         if (!connected()) failPending(QStringLiteral("disconnected"));
-        if (!guard) return;
         updateFromReplica();
     });
     connect(m_state, &QRemoteObjectReplica::notified, this, &MaintenanceService::updateFromReplica);
@@ -83,16 +72,12 @@ void MaintenanceService::setNode(QRemoteObjectNode* node)
                    const QVariantMap& result, const QString& reason, qint64 revision) {
         if (!origin || m_state != origin || !m_pending.contains(id)
             || m_pending.value(id) != operation) return;
-        const QPointer<MaintenanceService> guard(this);
         m_pending.remove(id);
         if (revision >= m_revision) m_revision = revision;
         updateFromReplica();
-        if (!guard || m_state != origin) return;
         m_error = success ? QString() : reason;
         emit busyChanged();
-        if (!guard || m_state != origin) return;
         emit stateChanged();
-        if (!guard || m_state != origin) return;
         const qint64 currentRevision = m_revision;
         emit operationCompleted(id, operation, success, result, reason, currentRevision);
     }, Qt::QueuedConnection);
@@ -119,10 +104,8 @@ void MaintenanceService::updateFromReplica()
 void MaintenanceService::failPending(const QString& reason)
 {
     if (m_pending.isEmpty()) return;
-    const QPointer<MaintenanceService> guard(this);
     const auto pending = std::exchange(m_pending, {});
     emit busyChanged();
-    if (!guard) return;
     for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
         const QString id = it.key();
         const QString operation = it.value();
@@ -160,24 +143,17 @@ QString MaintenanceService::execute(const QString& operation, const QVariantMap&
         }, Qt::QueuedConnection);
         return id;
     }
-    const QPointer<MaintenanceService> guard(this);
     const qint64 expectedRevision = m_revision;
     const QPointer<MaintenanceStateReplica> requestedState = m_state;
     m_pending.insert(id, operation);
     emit busyChanged();
-    if (!guard)
-        return id;
-    if (guard->m_pending.value(id) != operation || !requestedState
-        || requestedState != guard->m_state || !guard->connected())
-        return id;
-    QMetaObject::invokeMethod(guard.data(), [guard, requestedState, id, operation, arguments, expectedRevision] {
-        if (!guard || guard->m_pending.value(id) != operation) return;
-        if (!requestedState || requestedState != guard->m_state || !guard->connected()) {
-            guard->m_pending.remove(id);
-            emit guard->busyChanged();
-            if (!guard) return;
-            const qint64 currentRevision = guard->revision();
-            emit guard->operationCompleted(id, operation, false, {}, QStringLiteral("disconnected"), currentRevision);
+    QMetaObject::invokeMethod(this, [this, requestedState, id, operation, arguments, expectedRevision] {
+        if (m_pending.value(id) != operation) return;
+        if (!requestedState || requestedState != m_state || !connected()) {
+            m_pending.remove(id);
+            emit busyChanged();
+            const qint64 currentRevision = revision();
+            emit operationCompleted(id, operation, false, {}, QStringLiteral("disconnected"), currentRevision);
             return;
         }
         requestedState->execute(id, operation, arguments, expectedRevision);

@@ -19,7 +19,6 @@
 #include <utility>
 
 namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
 
 bool readNumber(const QVariant& value, double* output)
 {
@@ -72,6 +71,15 @@ bool isMachineOperation(const QString& operation)
     return operation.startsWith(QStringLiteral("steam-"))
         || operation == QStringLiteral("tare");
 }
+
+// Sent even while another request is in flight. Stop must always get through, and a step
+// carries no value read here, so an earlier request cannot make it wrong.
+bool mayOverlap(const QString& operation)
+{
+    return operation == QStringLiteral("steam-stop")
+        || operation == QStringLiteral("steam-adjust-time")
+        || operation == QStringLiteral("step-milk-target");
+}
 } // namespace
 
 SteamService::SteamService(QRemoteObjectNode* node, QObject* parent)
@@ -87,15 +95,7 @@ SteamService::~SteamService()
         disconnect(m_state, nullptr, this, nullptr);
 }
 
-void SteamService::setPublishedNode(QRemoteObjectNode* node)
-{
-    s_publishedNode = node;
-}
 
-QRemoteObjectNode* SteamService::publishedNode()
-{
-    return s_publishedNode;
-}
 
 void SteamService::setNode(QRemoteObjectNode* node)
 {
@@ -105,22 +105,15 @@ void SteamService::setNode(QRemoteObjectNode* node)
                 failPending(QStringLiteral("Steam session disconnected; the operation was not retried."));
             }))
         return;
-    const QPointer<SteamService> bindingGuard(this);
-    const QPointer<SteamStateReplica> bindingState = m_state;
-    const quint64 bindingGeneration = m_generation;
     resetGraphSync();
     m_graph->clear();
-    if (!bindingGuard || bindingState != m_state || bindingGeneration != m_generation) return;
     if (m_state) {
         connect(m_state, &QRemoteObjectReplica::stateChanged,
                 this, &SteamService::onReplicaStateChanged);
         connect(m_state, &QRemoteObjectReplica::notified,
                 this, [this] {
-                    const QPointer<SteamService> guard(this);
-                    const QPointer<SteamStateReplica> requestedState = m_state;
-                    const quint64 generation = m_generation;
                     emit stateChanged();
-                    if (guard && requestedState == m_state && generation == m_generation && ready())
+                    if (ready())
                         applyGraphSnapshot();
                 });
         connect(m_state, &SteamStateReplica::editorRevisionChanged,
@@ -140,10 +133,8 @@ void SteamService::setNode(QRemoteObjectNode* node)
         });
     }
     emit stateChanged();
-    if (!bindingGuard || bindingState != m_state || bindingGeneration != m_generation) return;
     emit readyChanged();
-    if (bindingGuard && bindingState == m_state && bindingGeneration == m_generation)
-        onReplicaStateChanged();
+    onReplicaStateChanged();
 }
 
 SteamStateReplica* SteamService::state() const
@@ -153,7 +144,7 @@ SteamStateReplica* SteamService::state() const
 
 bool SteamService::ready() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 QString SteamService::editorRevision() const
@@ -189,7 +180,7 @@ QString SteamService::request(const QString& operation, const QVariantMap& field
                               const QString& expectedRevision)
 {
     const QString requestId = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    if (m_busy) {
+    if (busy() && !mayOverlap(operation)) {
         QMetaObject::invokeMethod(this, [this, requestId, operation] {
             emit completed(requestId, operation, false,
                            QStringLiteral("Another Steam request is still pending."), {}, {});
@@ -216,31 +207,18 @@ QString SteamService::request(const QString& operation, const QVariantMap& field
         else if (isMachineOperation(operation))
             revision = m_state->controlContextId();
     } else if ((operation == QStringLiteral("steam-prepare")
-                || operation == QStringLiteral("steam-select-pitcher"))
-               && ready()) {
+                || operation == QStringLiteral("steam-select-pitcher"))) {
         // Page controls capture the machine token at click time. Bind the
         // accompanying pitcher selection revision at dispatch time as well.
         revision += QLatin1Char(':') + m_state->editorRevision();
     }
 
-    const QPointer<SteamStateReplica> requested = m_state;
-    const QPointer<SteamService> guard(this);
-    const quint64 generation = m_generation;
-    m_pendingRequestId = requestId;
-    m_pendingOperation = operation;
-    m_requestGeneration = m_generation;
-    setBusy(true);
-    if (!guard || requested != m_state || generation != m_generation || m_pendingRequestId != requestId)
-        return requestId;
+    m_pending.insert(requestId, operation);
+    if (m_pending.size() == 1)
+        emit busyChanged();
     setErrorMessage({});
-    if (!guard || requested != m_state || generation != m_generation || m_pendingRequestId != requestId)
-        return requestId;
-    if (!ready()) {
-        failPending(QStringLiteral("Steam session was lost; the operation was not retried."));
-        return requestId;
-    }
     auto* watcher = new QRemoteObjectPendingCallWatcher(
-        requested->execute(operation, fields, revision), this);
+        m_state->execute(operation, fields, revision), this);
     connect(watcher, &QRemoteObjectPendingCallWatcher::finished, this,
             [this, watcher, requestId, operation] {
                 finishRequest(watcher, requestId, operation);
@@ -261,45 +239,33 @@ void SteamService::finishRequest(QRemoteObjectPendingCallWatcher* watcher,
     const QString message = response.value(QStringLiteral("message")).toString();
     const QVariantMap result = response.value(QStringLiteral("result")).toMap();
     const QString newRevision = response.value(QStringLiteral("newRevision")).toString();
-    const quint64 generation = m_requestGeneration;
     QMetaObject::invokeMethod(this, [this, requestId, operation, success, message,
-                                     result, newRevision, generation] {
-        if (generation != m_generation || requestId != m_pendingRequestId)
+                                     result, newRevision] {
+        // Absent once a lost session has failed it (failPending).
+        if (!m_pending.remove(requestId))
             return;
-        m_pendingRequestId.clear();
-        m_pendingOperation.clear();
-        const QPointer<SteamService> guard(this);
-        setBusy(false);
-        if (!guard) return;
-        if (generation == m_generation && m_pendingRequestId.isEmpty())
-            setErrorMessage(success ? QString() : message);
-        if (!guard) return;
+        if (m_pending.isEmpty())
+            emit busyChanged();
+        setErrorMessage(success ? QString() : message);
         emit completed(requestId, operation, success, message, result, newRevision);
     }, Qt::QueuedConnection);
 }
 
 void SteamService::onReplicaStateChanged()
 {
-    const QPointer<SteamService> guard(this);
-    const QPointer<SteamStateReplica> requestedState = m_state;
     const bool nowReady = ready();
-    if (!nowReady) ++m_generation;
-    const quint64 generation = m_generation;
     if (!nowReady) {
+        ++m_generation;
         failPending(QStringLiteral("Steam session was lost; the operation was not retried."));
-        if (!guard || requestedState != m_state || generation != m_generation) return;
         resetGraphSync();
         m_graph->clear();
     } else {
         applyGraphSnapshot();
-        if (!guard || requestedState != m_state || generation != m_generation) return;
         reconcileWarningSnapshot();
-        if (!guard || requestedState != m_state || generation != m_generation) return;
         setErrorMessage({});
     }
-    if (!guard || requestedState != m_state || generation != m_generation) return;
     emit stateChanged();
-    if (guard && requestedState == m_state && generation == m_generation) emit readyChanged();
+    emit readyChanged();
 }
 
 void SteamService::reconcileWarningSnapshot()
@@ -323,14 +289,9 @@ void SteamService::reconcileWarningSnapshot()
         return;
     }
 
-    const QPointer<SteamService> guard(this);
-    const QPointer<SteamStateReplica> requestedState = m_state;
-    const quint64 generation = m_generation;
     if (!snapshot.events.isEmpty() && m_warningCursor < snapshot.events.first().id - 1) {
         const qint64 missed = snapshot.events.first().id - m_warningCursor - 1;
         emit warningEventsMissed(static_cast<int>(qMin<qint64>(missed, INT_MAX)));
-        if (!guard || requestedState != m_state || generation != m_generation
-            || hostId != m_state->hostId()) return;
         m_warningCursor = snapshot.events.first().id - 1;
     }
     for (const SteamHealthSnapshot::Warning& event : snapshot.events) {
@@ -353,8 +314,6 @@ void SteamService::reconcileWarningSnapshot()
             emit scaleBuildupWarning(event.message);
             break;
         }
-        if (!guard || requestedState != m_state || generation != m_generation
-            || hostId != m_state->hostId()) return;
         m_warningCursor = event.id;
     }
     emit warningSnapshotChanged();
@@ -398,7 +357,6 @@ bool SteamService::applyGraphUpdate(const QVariantMap& update, bool append)
         return false;
     work.items = pressure.size() + flow.size() + temperature.size() + goals.size();
     work.changes = !append;
-    // Set before notifying: graph listeners may synchronously replace this binding.
     m_graphInitialized = true;
     return append ? m_graph->appendSnapshot(base, revision, rawTime, pressure, flow, temperature,
                                             hasGoals ? &goals : nullptr)
@@ -407,13 +365,9 @@ bool SteamService::applyGraphUpdate(const QVariantMap& update, bool append)
 
 void SteamService::rejectGraphUpdate()
 {
-    const QPointer<SteamService> guard(this);
-    const auto state = m_state;
-    const auto generation = m_generation;
     resetGraphSync();
     m_graph->clear();
-    if (guard && state == m_state && generation == m_generation)
-        setErrorMessage(QStringLiteral("The Steam graph snapshot was invalid."));
+    setErrorMessage(QStringLiteral("The Steam graph snapshot was invalid."));
 }
 
 void SteamService::consumeGraphUpdate(const QVariantMap& update)
@@ -451,11 +405,8 @@ void SteamService::consumeGraphUpdate(const QVariantMap& update)
         m_graphUpdates.clear();
         m_bufferedGraphPoints = 0;
     }
-    const QPointer<SteamService> guard(this);
-    const auto state = m_state;
-    const auto generation = m_generation;
     const bool valid = applyGraphUpdate(update, append);
-    if (guard && state == m_state && generation == m_generation && !valid) rejectGraphUpdate();
+    if (!valid) rejectGraphUpdate();
 }
 
 void SteamService::requestGraphSnapshot()
@@ -463,56 +414,39 @@ void SteamService::requestGraphSnapshot()
     if (!ready() || !m_state || !m_graphRequestId.isEmpty()) return;
     const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
     m_graphRequestId = id;
-    const auto state = m_state;
-    const auto generation = m_generation;
-    const QString hostId = state->hostId();
-    auto* watcher = new QRemoteObjectPendingCallWatcher(state->currentGraphSnapshot(), this);
+    const QPointer<SteamStateReplica> state = m_state;
+    const quint64 generation = m_generation;
+    const QString hostId = m_state->hostId();
+    auto* watcher = new QRemoteObjectPendingCallWatcher(m_state->currentGraphSnapshot(), this);
     connect(watcher, &QRemoteObjectPendingCallWatcher::finished, this,
             [this, watcher, id, state, generation, hostId] {
         const QVariantMap snapshot = watcher->returnValue().toMap();
         watcher->deleteLater();
-        if (id != m_graphRequestId || generation != m_generation || state != m_state
-            || !ready() || hostId != m_state->hostId()) return;
+        if (id != m_graphRequestId || state != m_state || generation != m_generation
+            || !ready() || hostId != m_state->hostId())
+            return;
         m_graphRequestId.clear();
         const auto updates = std::exchange(m_graphUpdates, {});
         m_bufferedGraphPoints = 0;
-        const QPointer<SteamService> guard(this);
         const bool valid = applyGraphUpdate(snapshot, false);
-        if (!guard || generation != m_generation || state != m_state
-            || hostId != m_state->hostId()) return;
         if (!valid) { rejectGraphUpdate(); return; }
-        for (const auto& update : updates) {
+        for (const auto& update : updates)
             consumeGraphUpdate(update);
-            if (!guard || generation != m_generation || state != m_state
-                || hostId != m_state->hostId()) return;
-        }
     });
 }
 
 void SteamService::failPending(const QString& message)
 {
-    if (m_pendingRequestId.isEmpty())
+    if (m_pending.isEmpty())
         return;
-    const QString requestId = std::exchange(m_pendingRequestId, {});
-    const QString operation = std::exchange(m_pendingOperation, {});
-    const QPointer<SteamService> guard(this);
-    const quint64 generation = m_generation;
-    setBusy(false);
-    if (!guard) return;
-    if (generation == m_generation && m_pendingRequestId.isEmpty())
-        setErrorMessage(message);
-    if (!guard) return;
-    QMetaObject::invokeMethod(this, [this, requestId, operation, message] {
-        emit completed(requestId, operation, false, message, {}, {});
-    }, Qt::QueuedConnection);
-}
-
-void SteamService::setBusy(bool busy)
-{
-    if (m_busy == busy)
-        return;
-    m_busy = busy;
+    const auto pending = std::exchange(m_pending, {});
     emit busyChanged();
+    setErrorMessage(message);
+    for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
+        QMetaObject::invokeMethod(this, [this, requestId = it.key(), operation = it.value(), message] {
+            emit completed(requestId, operation, false, message, {}, {});
+        }, Qt::QueuedConnection);
+    }
 }
 
 void SteamService::setErrorMessage(const QString& message)

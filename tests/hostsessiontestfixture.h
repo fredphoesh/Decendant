@@ -9,12 +9,18 @@
 #include "core/packageidentity.h"
 #include "core/graphpreferences.h"
 #include "network/sessionappearance.h"
-#include "network/steamuistate.h"
 #include "remote/hostsessionservice.h"
 #include "rep_hostsessionservice_source.h"
 #include "webclient/remotesessionbackend.h"
 
 namespace HostSessionTest {
+// The host's extraction-announcement settings, as the session snapshot carries them.
+struct Announcements {
+    bool extractionAnnouncementsEnabled = true;
+    int extractionAnnouncementInterval = 5;
+    QString extractionAnnouncementMode = QStringLiteral("both");
+};
+
 class Source final : public HostSessionStateSimpleSource
 {
 public:
@@ -28,6 +34,13 @@ public:
 };
 
 inline QString hostId() { return QStringLiteral("7a54d42f-93de-48a7-ae78-38925bd0c3e1"); }
+
+// RemoteSessionBackend reads the identity it expects from these at construction.
+inline void exportIdentity()
+{
+    qputenv("DECENZA_SESSION_PACKAGE", decenzaPackageId());
+    qputenv("DECENZA_SESSION_HOST", hostId().toLatin1());
+}
 
 inline QVariantMap appearance(const QString& preset, bool fahrenheit, int flashPhase)
 {
@@ -67,7 +80,7 @@ inline QVariantMap appearance(const QString& preset, bool fahrenheit, int flashP
 
 inline QVariantMap snapshot(const QVariantMap& appearanceValues, qint64 sequence,
                             const MachineUiSnapshot& machineUi = {},
-                            const SteamUiState& accessibility = {})
+                            const Announcements& accessibility = {})
 {
     return {
         {QStringLiteral("packageId"), QString::fromLatin1(decenzaPackageId())},
@@ -102,7 +115,6 @@ public:
         auto* service = HostSessionService::create(engine, engine);
         backend->setService(service);
         backend->setApiOrigin(QStringLiteral("http://127.0.0.1:8080"));
-        backend->setBootstrapIdentity(QString::fromLatin1(decenzaPackageId()), hostId());
         connect(backend, &RemoteSessionBackend::connectionRequested, backend, [this, backend, service] {
             if (!backend->connectionWanted()) { service->setNode(nullptr); return; }
             backend->transportOpened();
@@ -117,7 +129,7 @@ public:
         source.setSnapshot(values);
     }
     void setMachineUi(const MachineUiSnapshot& value) { machineUi = value; }
-    void setSteamUi(const SteamUiState& value) { accessibility = value; }
+    void setAnnouncements(const Announcements& value) { accessibility = value; }
     void send(const QVariantMap& value, qint64 sequence)
     { source.setSnapshot(snapshot(value, sequence, machineUi, accessibility)); }
 
@@ -125,6 +137,6 @@ public:
     QRemoteObjectHost host;
     QRemoteObjectNode client;
     MachineUiSnapshot machineUi;
-    SteamUiState accessibility;
+    Announcements accessibility;
 };
 }

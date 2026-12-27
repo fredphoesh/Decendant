@@ -22,7 +22,6 @@ class RecipeContextService final : public RemoteService
 
 public:
     static RecipeContextService* create(QQmlEngine* engine, QJSEngine* jsEngine);
-    static void setPublishedNode(QRemoteObjectNode* node);
 
     QVariantMap preferences() const;
     quint64 revision() const;
@@ -30,7 +29,6 @@ public:
     bool historyReady() const;
     void setNode(QRemoteObjectNode* node) override;
 
-    Q_INVOKABLE QString newRequestId() const;
     // Preset names match by SteamCalculations' rule, the one the host's duplicate check uses.
     Q_INVOKABLE int presetIndex(const QVariantList& presets, const QString& name) const;
     Q_INVOKABLE bool presetNamed(const QVariantMap& preset, const QString& name) const;
@@ -74,8 +72,6 @@ private:
     void failPending(const QString& reason);
     void failPreferencePending(const QString& reason);
     void failPresetEditPending(const QString& reason);
-    void finishHistory(const QString& requestId, const QString& operation,
-                       bool success, const QVariantMap& result, const QString& reason);
 
     QPointer<QRemoteObjectNode> m_node;
     QPointer<RecipeContextStateReplica> m_state;

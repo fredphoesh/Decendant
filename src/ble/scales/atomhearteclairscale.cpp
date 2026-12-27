@@ -1,7 +1,6 @@
 #include "atomhearteclairscale.h"
 #include "../protocol/de1characteristics.h"
 #include "scalelogging.h"
-#include <QTimer>
 
 #define ECLAIR_LOG(msg)  SCALE_LOG("AtomheartEclairScale", msg)
 #define ECLAIR_INFO(msg) SCALE_INFO("AtomheartEclairScale", msg)
@@ -28,24 +27,15 @@ AtomheartEclairScale::AtomheartEclairScale(ScaleBleTransport* transport, QObject
                 this, &AtomheartEclairScale::onCharacteristicsDiscoveryFinished);
         connect(m_transport, &ScaleBleTransport::characteristicChanged,
                 this, &AtomheartEclairScale::onCharacteristicChanged);
-        // Forward transport logs to scale log
-        connect(m_transport, &ScaleBleTransport::logMessage,
-                this, &ScaleDevice::logMessage);
+        connect(m_transport, &ScaleBleTransport::notificationsIssued, this,
+                [this](const QBluetoothUuid& uuid) {
+                    if (uuid == Scale::AtomheartEclair::STATUS) m_watchdog.enableIssued();
+                });
     }
-
-    // Watchdog fires if no weight updates arrive after enabling notifications
-    m_watchdogTimer = new QTimer(this);
-    m_watchdogTimer->setSingleShot(true);
-    connect(m_watchdogTimer, &QTimer::timeout, this, &AtomheartEclairScale::onWatchdogTimeout);
-
-    // Tickle timer fires if weight updates stop arriving once streaming
-    m_tickleTimer = new QTimer(this);
-    m_tickleTimer->setSingleShot(true);
-    connect(m_tickleTimer, &QTimer::timeout, this, &AtomheartEclairScale::onTickleTimeout);
 }
 
 AtomheartEclairScale::~AtomheartEclairScale() {
-    stopWatchdog();
+    m_watchdog.stop();
     if (m_transport) {
         m_transport->disconnectFromDevice();
     }
@@ -75,13 +65,13 @@ void AtomheartEclairScale::onTransportConnected() {
 
 void AtomheartEclairScale::onTransportDisconnected() {
     ECLAIR_LOG(DECENZA_BLE_MSG_TRANSPORT_DISCONNECTED);  // ScaleDevice reports the drop
-    stopWatchdog();
+    m_watchdog.stop();
     setConnected(false);
 }
 
 void AtomheartEclairScale::onTransportError(const QString& message) {
     ECLAIR_WARN(QString("Transport error: %1").arg(message));
-    stopWatchdog();
+    m_watchdog.stop();
     setConnected(false);
 }
 
@@ -112,20 +102,8 @@ void AtomheartEclairScale::onCharacteristicsDiscoveryFinished(const QBluetoothUu
     ECLAIR_LOG("Characteristics discovered");
     m_characteristicsReady = true;
 
-    // Enable notifications after a 200ms settle (de1app timing), then start the
-    // watchdog. We deliberately do NOT call setConnected(true) here — connected
-    // state is deferred until the first weight frame actually arrives (see
-    // tickleWatchdog), so a scale that never streams weight is reported as not
-    // connected rather than appearing connected-but-stuck-at-0g.
-    ECLAIR_LOG(DECENZA_BLE_MSG_NOTIFY_SCHEDULED(200));
-    QTimer::singleShot(200, this, [this]() {
-        if (!m_transport || !m_characteristicsReady) {
-            ECLAIR_WARN("Transport gone before notification enable");
-            return;
-        }
-        enableNotifications();
-        startWatchdog();
-    });
+    m_watchdog.armOnIssue();  // reports connected on the first weight frame
+    enableNotifications();
 }
 
 bool AtomheartEclairScale::validateXor(const QByteArray& data) {
@@ -133,7 +111,6 @@ bool AtomheartEclairScale::validateXor(const QByteArray& data) {
 
     const uint8_t* d = reinterpret_cast<const uint8_t*>(data.constData());
 
-    // XOR all bytes except header and last (XOR) byte
     uint8_t xorResult = 0;
     for (int i = 1; i < data.size() - 1; i++) {
         xorResult ^= d[i];
@@ -149,21 +126,17 @@ void AtomheartEclairScale::onCharacteristicChanged(const QBluetoothUuid& charact
         if (value.size() >= 9) {
             const uint8_t* d = reinterpret_cast<const uint8_t*>(value.constData());
 
-            // Check header is 'W' (0x57)
             if (d[0] != 0x57) return;
 
-            // Validate XOR checksum
             if (!validateXor(value)) {
                 ECLAIR_WARN("XOR checksum failed");
                 return;
             }
 
-            // Valid weight frame — feed the watchdog (also flips connected on first frame)
-            tickleWatchdog();
+            m_watchdog.feed();
 
-            // Weight is 4-byte signed int32 in milligrams (little-endian)
             int32_t weightMg = d[1] | (d[2] << 8) | (d[3] << 16) | (d[4] << 24);
-            double weight = weightMg / 1000.0;  // Convert to grams
+            double weight = weightMg / 1000.0;
 
             setWeight(weight);
         }
@@ -184,65 +157,9 @@ void AtomheartEclairScale::enableNotifications() {
     m_transport->enableNotifications(Scale::AtomheartEclair::SERVICE, Scale::AtomheartEclair::STATUS);
 }
 
-void AtomheartEclairScale::startWatchdog() {
-    m_watchdogRetries = 0;
-    m_updatesReceived = false;
-    m_watchdogTimer->start(WATCHDOG_TIMEOUT_MS);
-    ECLAIR_LOG(QString("Started watchdog, waiting for first weight update (timeout: %1ms)").arg(WATCHDOG_TIMEOUT_MS));
-}
-
-void AtomheartEclairScale::tickleWatchdog() {
-    // First valid weight frame — the scale is proven functional, so report connected now.
-    if (!m_updatesReceived) {
-        m_updatesReceived = true;
-        m_watchdogTimer->stop();
-        ECLAIR_INFO(DECENZA_BLE_MSG_CONNECTED("first weight frame"));
-        if (!isConnected()) {
-            setConnected(true);
-        }
-    }
-
-    // Restart the no-update timeout; if weight stops streaming we re-enable notifications.
-    m_tickleTimer->start(TICKLE_TIMEOUT_MS);
-}
-
-void AtomheartEclairScale::stopWatchdog() {
-    if (m_watchdogTimer) m_watchdogTimer->stop();
-    if (m_tickleTimer) m_tickleTimer->stop();
-    m_updatesReceived = false;
-    m_watchdogRetries = 0;
-}
-
-void AtomheartEclairScale::onWatchdogTimeout() {
-    if (m_updatesReceived) return;  // Data started arriving, nothing to do
-
-    m_watchdogRetries++;
-    if (m_watchdogRetries >= MAX_WATCHDOG_RETRIES) {
-        ECLAIR_WARN(QString("No weight updates after %1 retries, reporting disconnected").arg(MAX_WATCHDOG_RETRIES));
-        setConnected(false);
-        return;
-    }
-
-    ECLAIR_WARN(QString("No weight updates, re-enabling notifications (retry %1 of %2)")
-                    .arg(m_watchdogRetries).arg(MAX_WATCHDOG_RETRIES));
-    enableNotifications();
-    m_watchdogTimer->start(WATCHDOG_TIMEOUT_MS);
-}
-
-void AtomheartEclairScale::onTickleTimeout() {
-    // Weight was streaming and then stopped — try re-enabling notifications once more.
-    ECLAIR_WARN(QString("No weight updates for %1ms, re-enabling notifications").arg(TICKLE_TIMEOUT_MS));
-    m_updatesReceived = false;
-    m_watchdogRetries = 0;
-    enableNotifications();
-    m_watchdogTimer->start(WATCHDOG_TIMEOUT_MS);
-}
-
 void AtomheartEclairScale::sendKeepAlive() {
-    // No keep-alive needed — notifications stay active without periodic CCCD re-writes.
-    // Re-writing the CCCD risks AuthorizationError disconnects, so the watchdog only
-    // re-enables on missing data (onWatchdogTimeout/onTickleTimeout), never on a timer
-    // while weight is streaming normally.
+    // Rewriting the CCCD risks AuthorizationError disconnects, so only the watchdog
+    // re-enables, and only when weight frames are missing.
 }
 
 void AtomheartEclairScale::tare() {
@@ -258,6 +175,6 @@ void AtomheartEclairScale::stopTimer() {
 }
 
 void AtomheartEclairScale::resetTimer() {
-    // de1app PR #349 gives the Eclair a dedicated timer-reset opcode, distinct from tare
+    // de1app PR #349
     sendCommand(QByteArray::fromHex("520101"));
 }

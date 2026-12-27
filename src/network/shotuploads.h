@@ -1,6 +1,7 @@
 #pragma once
 
 #include "shotuploaddestination.h"
+#include "history/shotuploadchange.h"
 
 #include <QElapsedTimer>
 #include <QHash>
@@ -48,22 +49,20 @@ public:
     ShotUploads(SettingsUpload* settings, ShotHistoryStorage* storage,
                 QList<ShotUploadDestination*> destinations, QObject* parent = nullptr);
 
-    // Uploads, or updates, the shot on every active destination now.
     Q_INVOKABLE void uploadNow(qint64 shotId);
-    // A shot just finished and saved.
     void shotSaved(qint64 shotId);
 
     // Names of the destinations switched on and connected.
     QStringList activeDestinations() const;
     // Names of the destinations already holding the shot. Reads only `db`, so it
     // runs on a worker thread.
-    QStringList destinationsHolding(QSqlDatabase& db, qint64 shotId) const;
+    QStringList destinationsHolding(QSqlDatabase& db, qint64 shotId, ShotUploadChange change = ShotUploadChange::Both) const;
     // Of `holding`, those an edit is sent to now: none while automatic update is off.
     QStringList autoUpdateDestinations(const QStringList& holding) const;
 
     Q_INVOKABLE void holdUpdates(qint64 shotId);
     // The holding page is about to save the shot; that save waits for release.
-    Q_INVOKABLE void expectHeldEdit(qint64 shotId);
+    void expectHeldEdit(qint64 shotId, const QString& requestId);
     Q_INVOKABLE void releaseUpdates(qint64 shotId);
 
     // What a destination is missing (D14): edits it has not received, then shots
@@ -76,12 +75,7 @@ public:
         int failed = 0;          // of the missing shots, those whose upload failed
         bool readable = false;   // false: the history could not be read, which is not "nothing missing"
     };
-    // Reads only `db`, so it runs on a worker thread. A shot that failed at or
-    // after `skipFailedSince` (seconds since the epoch; 0 = none) is left out.
-    static Missing findMissing(QSqlDatabase& db, const ShotUploadDestination& destination, double minDurationSec,
-                               qint64 skipFailedSince = 0);
-
-    // Upload missing shots (D14): sends what findMissing lists for the
+    // Upload missing shots (D14): sends what findMissingFor lists for the
     // destination through its queue, kBatchSize at a time, batches at least the
     // batch spacing apart, each send paced with the destination's other background
     // requests (paceBackground), starting none while the machine is operating. A
@@ -103,12 +97,7 @@ public:
     Q_INVOKABLE void refreshMissing();
 
     static constexpr int kBatchSize = 5;
-    // Decaid's cadence: a rate limit, so the timer is not a guard.
-    void setBatchSpacingMs(int ms) { m_batchSpacingMs = ms; }
-
     static constexpr int kAttempts = 3;
-    // The first retry waits this long, the second twice as long (Decaid: 2 s, 4 s).
-    void setRetryDelayMs(int ms) { m_retryDelayMs = ms; }
 
 signals:
     void missingChanged();
@@ -129,11 +118,13 @@ private:
         int attempt = 0;
         Attempt last;   // the attempt a retry waits after
         bool background = false;
+        bool superseded = false;
+        bool cancelled = false;
     };
 
-    void onShotEdited(qint64 shotId, bool success);
+    void onShotEdited(qint64 shotId, bool success, ShotUploadChange change, const QString& requestId);
     void onShotPulled(qint64 shotId, const QVariantMap& previous, const QVariantMap& written);
-    void noteEdited(qint64 shotId);
+    void dispatchEdit(qint64 shotId, ShotUploadChange change, bool defer);
     void enqueue(qint64 shotId, Send how);
     void enqueueTo(ShotUploadDestination* destination, qint64 shotId, Send how, bool background);
     void pump(ShotUploadDestination* destination);
@@ -152,7 +143,9 @@ private:
     void followRateLimit(ShotUploadDestination* destination);
     // Drops what is queued for a destination, and its run; logs how many and why.
     void dropQueue(ShotUploadDestination* destination, const QString& why);
-    // findMissing over a destination's name and conditions, which a worker can hold by value.
+    // Takes a destination's name and conditions by value so a worker can hold them.
+    // Reads only `db`. A shot that failed at or after `skipFailedSince` (seconds
+    // since the epoch; 0 = none) is left out.
     static Missing findMissingFor(QSqlDatabase& db, const QString& name, const QString& held, const QString& unsent,
                                   double minDurationSec, qint64 skipFailedSince, bool collectStarts = false);
     bool waitingUntilReady(ShotUploadDestination* destination) const;
@@ -163,8 +156,11 @@ private:
     ShotHistoryStorage* m_storage;
     QList<ShotUploadDestination*> m_destinations;
     QHash<ShotUploadDestination*, QList<Job>> m_queues;
+    void checkAccount(ShotUploadDestination* destination);
+    QHash<ShotUploadDestination*, QString> m_owners;
     QHash<ShotUploadDestination*, Current> m_current;
     QHash<ShotUploadDestination*, Job> m_pacing;   // a background send waiting for its pacer turn
+    // The first retry waits this long, the second twice as long (Decaid: 2 s, 4 s).
     int m_retryDelayMs = 2000;
     // A destination's queue is held while it has an entry here; the timer ends the hold.
     QHash<ShotUploadDestination*, QTimer*> m_rateLimitWaits;
@@ -191,11 +187,18 @@ private:
     bool m_counting = false;
     bool m_countAgain = false;
     bool m_machineOperating = false;
+    // Decaid's cadence: a rate limit, so the timer is not a guard.
     int m_batchSpacingMs = 30000;
     struct Held {
-        bool edited = false;   // a page save to send on release
-        int pending = 0;       // page saves whose shotMetadataUpdated is still to come
-        int uploaded = 0;      // of those, how many an uploadNow already took
+        QHash<ShotUploadDestination*, QString> owners;
+        QSet<ShotUploadDestination*> edited;
+        bool released = false;
+        // Keyed by accepted review request. True if uploadNow already took it.
+        QHash<QString, bool> pending;
     };
     QHash<qint64, Held> m_held;
+
+#ifdef DECENZA_TESTING
+    friend class tst_DecentShotUpload;
+#endif
 };

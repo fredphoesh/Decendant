@@ -1,52 +1,35 @@
 #pragma once
 
+#include "profile/profileframe.h"
+
+#include <QList>
+#include <QPointF>
 #include <QString>
+#include <QVariantMap>
+#include <QVector>
+
+#include <optional>
 
 /**
- * Why the frame that just ended exited.
+ * Why the frame that just ended exited. ShotAnalysis::detectSkipFirstFrame and
+ * analyzeFlowVsGoal's limiter-tail trim read it as ground truth; vocabulary and
+ * precedence are specified by openspec/specs/frame-transition-reason.
  *
- * Extracted from MainController::onShotSample so the inference is unit-testable
- * — it feeds ShotAnalysis::detectSkipFirstFrame and analyzeFlowVsGoal's
- * limiter-tail trim, and both read it as ground truth. The vocabulary and the
- * precedence (weight -> sensor -> time -> unconfirmed) are specified by
- * openspec/specs/frame-transition-reason.
+ * The DE1 evaluates its exit an order of magnitude faster than the ~10 Hz BLE
+ * stream, so a fast frame crosses its threshold BETWEEN samples. #1813:
+ * `pressure_over 2.10`, transition sample 2.048 bar, previous 1.869 bar, 210 ms
+ * apart; the crossing came ~60 ms later, and a correct shot was badged "First
+ * step skipped". So the tolerance is the MEASURED per-sample change, never a
+ * constant; a genuinely skipped frame has no rise and stays unconfirmed.
  *
- * The one non-obvious rule is the extrapolation tolerance. The DE1 evaluates
- * its own exit condition on an internal cadence roughly an order of magnitude
- * faster than the ~10 Hz BLE sample stream, so a fast-moving frame routinely
- * crosses its threshold BETWEEN two samples the app can see. Comparing the
- * transition sample against the threshold with no tolerance therefore fails to
- * confirm exactly the frames that exit fastest — a fill frame that hits its
- * pressure target in under two seconds is the normal case, not an anomaly.
- * Issue #1813: frame 0 configured `pressure_over 2.10`, transition sample
- * 2.048 bar, preceding sample 1.869 bar, 210 ms apart. The crossing happened
- * ~60 ms after the last sample the app saw; the machine did exactly what the
- * profile asked, and the app recorded `pressure_unconfirmed`, which made the
- * skip-first-frame detector badge a correct shot "First step skipped".
- *
- * The tolerance is the MEASURED per-sample change, never a constant: a reading
- * that is flat or moving away from the threshold gets none, and a transition
- * with no preceding sample in the same shot gets none either. That keeps the
- * unconfirmed branch meaningful — a genuinely skipped frame has no rise to
- * extrapolate from, so it still lands there, which is what the skip detector
- * exists to catch.
- *
- * The tolerance takes the two readings as one sample apart and does not measure
- * the gap between them, so a stalled BLE notification widens it. That direction
- * is deliberate: a stall means MORE unobserved time, so the threshold is more
- * likely to have been crossed out of sight, not less. Refusing to extrapolate
- * across a gap would fall back to `*_unconfirmed` exactly when the evidence for
- * a real crossing is strongest, and put the #1813 badge back on a shot whose
- * only fault was a dropped packet. Both readings are printed by the
- * confirmed-by-extrapolation log line in MainController, so if a stall ever
- * does produce a wrong verdict, a submitted log settles it with numbers rather
- * than a guess -- which is the point at which normalising by the real sample
- * interval would be worth its machinery.
+ * The gap between the two readings is not measured, so a stalled notification
+ * widens the tolerance — deliberately, since more unobserved time makes a
+ * crossing more likely. MainController's extrapolation log line prints both.
  */
 namespace FrameExit {
 
 struct Inputs {
-    // Exit configuration of the frame that just ENDED.
+    // Of the frame that just ENDED.
     bool exitIf = false;
     QString exitType;               // "pressure_over" / "pressure_under" / "flow_over" / "flow_under"
     double exitPressureOver = 0.0;
@@ -55,7 +38,7 @@ struct Inputs {
     double exitFlowUnder = 0.0;
     double configuredSeconds = 0.0;
 
-    // Sensor readings at the transition sample, and at the sample before it.
+    // At the transition sample, and (prev*) the sample before it.
     double pressure = 0.0;
     double flow = 0.0;
     double prevPressure = 0.0;
@@ -68,21 +51,18 @@ struct Inputs {
 
 struct Result {
     QString reason;
-    // True when `reason` is a confirmed sensor exit that the transition sample
-    // alone did not satisfy — the threshold was reached only by extrapolating
-    // one sample forward. Logged so a submitted log distinguishes the two.
+    // A sensor exit confirmed only by extrapolating one sample forward.
     bool extrapolated = false;
 };
 
-// A rising signal reaches `threshold` within one more sample's worth of the
-// change observed between the previous sample and this one.
+// True if `threshold` is reached now or within one more sample's worth of the last change.
 inline bool reachedOver(double now, double prev, bool prevValid, double threshold,
                         bool* extrapolated)
 {
     if (now >= threshold) return true;
     if (!prevValid) return false;
     const double rise = now - prev;
-    if (rise <= 0.0) return false;   // flat or falling: nothing to extrapolate
+    if (rise <= 0.0) return false;
     if (now + rise < threshold) return false;
     if (extrapolated) *extrapolated = true;
     return true;
@@ -110,7 +90,6 @@ inline Result inferReason(const Inputs& in)
     }
 
     if (!in.exitIf) {
-        // No exit condition configured — the frame ran to its length.
         r.reason = QStringLiteral("time");
         return r;
     }
@@ -142,30 +121,23 @@ inline Result inferReason(const Inputs& in)
         return r;
     }
 
-    r.extrapolated = false;  // no arm confirmed; nothing was extrapolated
+    r.extrapolated = false;
 
     if (in.frameElapsedSec >= in.configuredSeconds * 0.9) {
-        // Exit condition configured but time ran out first.
         r.reason = QStringLiteral("time");
         return r;
     }
 
-    // Configured exit, threshold not reached even with the extrapolation, and
-    // time did not expire — usually a real sensor exit whose crossing fell
-    // further than one sample from what we saw, but a genuinely skipped frame
-    // lands here too. Record it as an UNCONFIRMED sensor exit (hint from
-    // exitType): displays render it like the sensor exit it probably was, the
-    // grind detector's limiter-tail trim treats pressure_unconfirmed as
-    // limiter engagement, and the skip-first-frame guard still refuses to
-    // trust it.
+    // Usually a real sensor exit whose crossing fell more than a sample away, but a
+    // genuinely skipped frame lands here too. Displays and the limiter-tail trim treat it
+    // as the sensor exit; the skip-first-frame guard does not trust it.
     r.reason = in.exitType.contains(QStringLiteral("pressure"))
         ? QStringLiteral("pressure_unconfirmed")
         : QStringLiteral("flow_unconfirmed");
     return r;
 }
 
-// The marker suffix every shot graph (live, history, web) prints after a phase label.
-// An unconfirmed sensor exit displays like the sensor exit it probably was.
+// Printed after a step label by the graphs that do not show step endings.
 inline QString markerSuffix(const QString& reason)
 {
     if (reason == QLatin1String("weight")) return QStringLiteral(" [W]");
@@ -173,6 +145,109 @@ inline QString markerSuffix(const QString& reason)
     if (reason == QLatin1String("flow") || reason == QLatin1String("flow_unconfirmed")) return QStringLiteral(" [F]");
     if (reason == QLatin1String("time")) return QStringLiteral(" [T]");
     return QString();
+}
+
+// How far past a step's end limitReached looks for the crossing: the machine evaluates its exits
+// faster than it reports, so it can first show in the samples just after.
+inline constexpr int kSamplesAfterStep = 3;
+
+// The limit that ended a recorded step, keyed with its unit ({"pressureOverBar": 3}), or empty
+// when the readings do not show which one it was. inferReason has no volume verdict: a step that
+// poured its volume limit is recorded as "time" or as an unconfirmed sensor exit.
+inline QVariantMap limitReached(const ProfileFrame& step, const QString& reason,
+                                double startSec, double endSec,
+                                const QVector<QPointF>& pressure, const QVector<QPointF>& flow)
+{
+    if (reason == QLatin1String("weight"))
+        return step.exitWeight > 0 ? QVariantMap{{QStringLiteral("weightG"), step.exitWeight}}
+                                   : QVariantMap{};
+
+    const bool over = step.exitType.endsWith(QLatin1String("_over"));
+    const bool onPressure = step.exitType.startsWith(QLatin1String("pressure"));
+    const double threshold = step.getTriggerVal();
+    QVariantMap sensorLimit;
+    if (step.exitIf && onPressure)
+        sensorLimit.insert(over ? QStringLiteral("pressureOverBar") : QStringLiteral("pressureUnderBar"), threshold);
+    else if (step.exitIf && step.exitType.startsWith(QLatin1String("flow")))
+        sensorLimit.insert(over ? QStringLiteral("flowOverMlPerSec") : QStringLiteral("flowUnderMlPerSec"), threshold);
+
+    if (reason == QLatin1String("pressure") || reason == QLatin1String("flow")) return sensorLimit;
+
+    // Step times are read off samples up to ~0.25 s apart, so a step can look that much short of its time.
+    if (reason == QLatin1String("time") && endSec - startSec >= step.seconds * 0.95 - 0.25)
+        return {{QStringLiteral("durationSec"), step.seconds}};
+
+    if (step.volume > 0) {
+        double pouredMl = 0.0;
+        for (qsizetype i = 0; i + 1 < flow.size() && flow[i].x() < endSec; ++i)
+            if (flow[i].x() >= startSec) pouredMl += flow[i].y() * (flow[i + 1].x() - flow[i].x());
+        // Steps that ended on volume integrate to 94-99% of the limit from the recorded flow.
+        if (pouredMl >= step.volume * 0.9) return {{QStringLiteral("volumeMl"), step.volume}};
+    }
+
+    if (reason.endsWith(QLatin1String("_unconfirmed"))) {
+        int after = 0;
+        for (const QPointF& sample : onPressure ? pressure : flow) {
+            if (sample.x() < endSec) continue;
+            if (over ? sample.y() >= threshold : sample.y() <= threshold) return sensorLimit;
+            if (++after == kSamplesAfterStep) break;
+        }
+    }
+    return {};
+}
+
+// How a shot ended, for its last step.
+struct ShotStop {
+    QString stoppedBy;  // as ShotRecord::stoppedBy
+    double targetWeightG = 0.0;  // when it stopped: a tap during the shot can move the target
+    double targetVolumeMl = 0.0;
+    double endSec = 0.0;
+};
+
+// What ended the last step: whatever stopped the shot, or else the step's own limit.
+inline QVariantMap lastStepEnd(const ProfileFrame& step, bool finalStep, double startSec, const ShotStop& stop,
+                               const QVector<QPointF>& pressure, const QVector<QPointF>& flow)
+{
+    if (stop.stoppedBy == QLatin1String("weight") && stop.targetWeightG > 0)
+        return {{QStringLiteral("weightG"), stop.targetWeightG}};
+    if (stop.stoppedBy == QLatin1String("volume") && stop.targetVolumeMl > 0)
+        return {{QStringLiteral("volumeMl"), stop.targetVolumeMl}};
+
+    const QVariantMap stopped{{QStringLiteral("stopped"), true}};
+    if (stop.stoppedBy == QLatin1String("manual")) return stopped;
+
+    const QVariantMap limit = limitReached(step, QStringLiteral("time"), startSec, stop.endSec, pressure, flow);
+    // "profileEnd" also covers a stop at the machine. Unknown when the profile's final step has an
+    // exit of its own, which may have ended it.
+    const bool ownExit = finalStep && (step.exitIf || step.exitWeight > 0);
+    if (limit.isEmpty() && !ownExit && stop.stoppedBy == QLatin1String("profileEnd"))
+        return stopped;
+    return limit;
+}
+
+// Sets every marker's endedBy, for a saved shot's markers and the live graph's alike. Without a
+// `stop` the shot is still running, so its last step has not ended. Returns whether any changed.
+template <typename Marker>
+bool markStepEndings(QList<Marker>& markers, const QList<ProfileFrame>& steps, const std::optional<ShotStop>& stop,
+                     const QVector<QPointF>& pressure, const QVector<QPointF>& flow)
+{
+    bool changed = false;
+    for (qsizetype i = 0; i < markers.size(); ++i) {
+        Marker& marker = markers[i];
+        if (marker.frameNumber < 0 || marker.frameNumber >= steps.size()) continue;
+        const ProfileFrame& step = steps[marker.frameNumber];
+        // The "End" marker some shots carry has no frame.
+        const bool last = i + 1 == markers.size() || markers[i + 1].frameNumber < 0;
+        QVariantMap endedBy;
+        if (!last)
+            endedBy = limitReached(step, markers[i + 1].transitionReason, marker.time, markers[i + 1].time,
+                                   pressure, flow);
+        else if (stop)
+            endedBy = lastStepEnd(step, marker.frameNumber + 1 == steps.size(), marker.time, *stop, pressure, flow);
+        changed |= endedBy != marker.endedBy;
+        marker.endedBy = endedBy;
+    }
+    return changed;
 }
 
 }  // namespace FrameExit

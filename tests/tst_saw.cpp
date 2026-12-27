@@ -173,12 +173,19 @@ private slots:
 
     // ===== Per-frame weight exit fires =====
 
+    void perFrameWeightExit_data() {
+        QTest::addColumn<double>("targetG");
+        QTest::newRow("the app stops the shot") << 36.0;
+        QTest::newRow("the machine stops the shot") << 0.0;
+    }
+
     void perFrameWeightExit() {
+        QFETCH(double, targetG);
         WeightProcessor wp;
         installFakeClock(wp);
         QVector<double> frameExits = {0.0, 0.2, 0.0};  // Frame 1 exits at 0.2g
         QVector<double> learningDrips, learningFlows;
-        wp.configure(36.0, 2, frameExits, {}, learningDrips, learningFlows, false, 0.38);
+        wp.configure(targetG, 2, frameExits, {}, learningDrips, learningFlows, false, 0.38);
         TareWait::armExtraction(wp, m_fakeClock);
         wp.setCurrentFrame(1);  // In frame 1 which has 0.2g exit
 
@@ -342,7 +349,7 @@ private slots:
         QSignalSpy cupSpy(&wp, &WeightProcessor::untaredCupDetected);
 
         // Some scales alternate a loaded reading with a near-zero one (documented
-        // at weightprocessor.cpp:103-109, "e.g. 200, 0, 200, 0"). Each real zero
+        // at weightprocessor.cpp:125-126, "200, 0, 200, 0"). Each real zero
         // is a big-enough step to get spike-rejected (so m_lastRawWeight is never
         // updated to it), and the next stale-cached high reading is then accepted
         // normally — so a naive streak counter that only resets on a qualifying

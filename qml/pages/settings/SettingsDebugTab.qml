@@ -1,7 +1,6 @@
-// The window-resolution ComboBox delegate reads this file's `resolutionCombo` id; Bound
-// makes it statically resolvable. It declares both injected roles it uses, `modelData`
-// and `index`, required in the same edit -- without that, Bound stops role injection
-// and every resolution row renders blank at RUNTIME, silently.
+// Bound lets the resolution ComboBox delegate resolve `resolutionCombo`. The delegate
+// must declare `modelData` and `index` required, or Bound stops role injection and
+// every row renders blank at runtime, silently.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -237,6 +236,16 @@ Item {
         onFailed: function(message) { debugActionError.show(message) }
     }
     PreferenceWrite {
+        id: simulatedModelWrite
+        domain: "app"
+        onFailed: function(message) { debugActionError.show(message) }
+    }
+    PreferenceWrite {
+        id: simulatedMilkProbeWrite
+        domain: "app"
+        onFailed: function(message) { debugActionError.show(message) }
+    }
+    PreferenceWrite {
         id: developerTranslationUploadWrite
         domain: "app"
         onFailed: function(message) { debugActionError.show(message) }
@@ -326,7 +335,7 @@ Item {
         height: Math.max(implicitHeight, debugScroll.height)
         spacing: Theme.scaled(15)
 
-        // Left column: Window Resolution
+        // Left column
         ColumnLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -470,7 +479,6 @@ Item {
 
             }
 
-            // Window Resolution section (Windows/desktop only)
             SettingsCard {
                 id: resolutionSection
                 searchId: "debugWindowResolution"
@@ -478,7 +486,7 @@ Item {
                 availability: "debugWindows"
                 spacing: Theme.scaled(12)
                 Layout.preferredHeight: Theme.scaled(120)
-                // Resolution presets (Decent tablet first as default, landscape only)
+                // Decent tablet first as the default; landscape only
                 property var resolutions: [
                     { name: "Decent Tablet", width: 1200, height: 800 },
                     { name: "Tablet 7\"", width: 1024, height: 600 },
@@ -555,7 +563,6 @@ Item {
                 }
             }
 
-            // Simulation toggles
             SettingsCard {
                 searchId: "debugSimulationToggles"
                 availability: "debug"
@@ -625,9 +632,67 @@ Item {
                         onToggled: debugTab.writeDebugPreference(simulatedScaleWrite, "simulatedScaleEnabled", checked)
                     }
                 }
+
+                RowLayout {
+                    id: simulatedModelRow
+                    readonly property var models: debugTab.debugPreferences["app.simulatedModels"] || []
+                    readonly property int selectedIndex: {
+                        const number = simulatedModelWrite.displayedValue("simulatedModel",
+                            debugTab.debugPreferences["app.simulatedModel"])
+                        return models.findIndex(row => row.number === number)
+                    }
+
+                    Layout.fillWidth: true
+                    spacing: Theme.scaled(20)
+                    visible: debugTab.debugPreferences["app.simulationMode"] === true
+
+                    Tr {
+                        key: "debug.simulatedModel"
+                        fallback: "Simulated Machine"
+                        color: Theme.textColor
+                        font.pixelSize: Theme.scaled(14)
+                        Accessible.ignored: true
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    StyledComboBox {
+                        Layout.preferredWidth: Theme.scaled(200)
+                        accessibleLabel: TranslationManager.translate("debug.simulatedModel", "Simulated Machine")
+                        model: simulatedModelRow.models.map(row => row.label)
+                        currentIndex: simulatedModelRow.selectedIndex
+                        onActivated: function(index) {
+                            debugTab.writeDebugPreference(simulatedModelWrite, "simulatedModel",
+                                                          simulatedModelRow.models[index].number)
+                        }
+                    }
+                }
+
+                RowLayout {
+                    Layout.fillWidth: true
+                    spacing: Theme.scaled(20)
+                    visible: simulatedModelRow.visible
+                             && simulatedModelRow.models[simulatedModelRow.selectedIndex]?.milkProbe === true
+
+                    Tr {
+                        key: "debug.simulatedMilkProbe"
+                        fallback: "Simulated Milk Probe"
+                        color: Theme.textColor
+                        font.pixelSize: Theme.scaled(14)
+                        Accessible.ignored: true
+                    }
+
+                    Item { Layout.fillWidth: true }
+
+                    StyledSwitch {
+                        checked: simulatedMilkProbeWrite.displayedValue("simulatedMilkProbe",
+                            debugTab.debugPreferences["app.simulatedMilkProbe"] === true)
+                        accessibleName: TranslationManager.translate("debug.simulatedMilkProbe", "Simulated Milk Probe")
+                        onToggled: debugTab.writeDebugPreference(simulatedMilkProbeWrite, "simulatedMilkProbe", checked)
+                    }
+                }
             }
 
-            // Profile Converter section
             SettingsCard {
                 id: profileConverterCard
                 searchId: "debugProfileConverter"
@@ -653,7 +718,7 @@ Item {
                               ? TranslationManager.translate("settings.debug.uploadingProfiles", "Preparing selected profiles…")
                               : (debugTab.profileProgress.statusMessage || TranslationManager.translate(
                                   "settings.debug.convertingProfiles", "Converting selected profiles…"))
-                        color: Theme.primaryColor
+                        color: Theme.primaryTextColor
                         font.pixelSize: Theme.scaled(12)
                     }
 
@@ -810,17 +875,15 @@ Item {
                 }
             }
 
-            // Profile conversion result dialog
             DecenzaDialog {
                 id: profileConvertResultDialog
                 modal: true
                 dim: true
                 closePolicy: Dialog.CloseOnEscape
                 // qmllint disable Quick.layout-positioning
-                // False positive, verified: qmllint's ForbiddenChildrenPropertyValidatorPass checks only
-                // whether an object is DECLARED lexically inside a Layout, never whether a Layout actually
-                // manages it. This object is not layout-managed — Dialog/Popup derive from QObject rather
-                // than Item, and anything with `parent: Overlay.overlay` is reparented out at runtime.
+                // False positive: ForbiddenChildrenPropertyValidatorPass checks only lexical nesting in a
+                // Layout. A Dialog is a QObject, not layout-managed, and `parent: Overlay.overlay` reparents
+                // it out at runtime.
                 anchors.centerIn: Overlay.overlay
                 // qmllint enable Quick.layout-positioning
                 padding: Theme.scaled(24)
@@ -881,14 +944,13 @@ Item {
             Item { Layout.fillHeight: true }
         }
 
-        // Right column: Shot Database and Translation
+        // Right column
         ColumnLayout {
             visible: SettingsSearchRegistry.isAvailable("debug")
             Layout.fillWidth: true
             Layout.fillHeight: true
             spacing: Theme.scaled(15)
 
-            // Database Import section
             SettingsCard {
                 searchId: "debugShotDatabase"
                 availability: "debug"
@@ -972,17 +1034,13 @@ Item {
                 }
             }
 
-            // Import result feedback dialog
             DecenzaDialog {
                 id: importResultDialog
                 modal: true
                 dim: true
                 closePolicy: Dialog.CloseOnEscape
                 // qmllint disable Quick.layout-positioning
-                // False positive, verified: qmllint's ForbiddenChildrenPropertyValidatorPass checks only
-                // whether an object is DECLARED lexically inside a Layout, never whether a Layout actually
-                // manages it. This object is not layout-managed — Dialog/Popup derive from QObject rather
-                // than Item, and anything with `parent: Overlay.overlay` is reparented out at runtime.
+                // Same false positive as above.
                 anchors.centerIn: Overlay.overlay
                 // qmllint enable Quick.layout-positioning
                 padding: Theme.scaled(24)
@@ -1025,9 +1083,6 @@ Item {
                 }
             }
 
-            // The transfer service owns the database path and returns a correlated result.
-
-            // Translation Developer Tools section
             SettingsCard {
                 searchId: "debugTranslationTools"
                 availability: "debug"
@@ -1081,7 +1136,7 @@ Item {
                         color: debugTab.languageSnapshot.autoTranslating === true
                                || debugTab.languageSnapshot.uploading === true
                                || debugTab.languageSnapshot.batchTranslateUploadActive === true
-                               ? Theme.primaryColor : Theme.textColor
+                               ? Theme.primaryTextColor : Theme.textColor
                         font.pixelSize: Theme.scaled(14)
                     }
 

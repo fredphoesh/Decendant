@@ -2,9 +2,8 @@ pragma ComponentBehavior: Bound
 
 import QtQml
 import Decenza
-// Local editor state for the Hot Water and Flush pages. Slider changes stay in
-// this draft until release; the host validates and applies the complete row in
-// one revision-checked operation.
+// Hot Water and Flush editor state. Slider changes stay here until release; the host
+// applies the whole row in one revision-checked operation.
 QtObject {
     id: root
 
@@ -21,6 +20,10 @@ QtObject {
     property double draftRevision: 0
     property string expectedName: ""
     property var values: ({})
+    // Edits, and a commit, made while a save is in flight. They follow it once it succeeds;
+    // after a failure the draft keeps the edits and the user decides.
+    property var laterValues: ({})
+    property bool commitAgain: false
     property bool dirty: false
     property bool pending: false
     property bool stale: false
@@ -48,6 +51,8 @@ QtObject {
 
             root.savedPresetResult = success ? (preferences.presetEditResult || ({})) : ({})
             const completedOperation = root.pendingOperation
+            const commitAgain = success && root.commitAgain
+            root.commitAgain = false
             root.pending = false
             root.pendingRequestId = ""
             root.pendingOperation = ""
@@ -58,8 +63,11 @@ QtObject {
                 root.recordFailure(reason)
             }
             if (success)
-                root.begin(root.selectedIndex)
+                root.begin(root.selectedIndex,
+                           root.selectedIndex === root.draftIndex ? root.laterValues : ({}))
             root.completed(completedOperation, success, reason)
+            if (commitAgain && root.dirty)
+                root.commit()
         }
     }
 
@@ -75,13 +83,14 @@ QtObject {
         return root.waterVessel && RecipeContext.presetNameTaken(root.presets, name, ignoreIndex)
     }
 
-    function begin(index) {
+    function begin(index, edits) {
         const preset = root.presetAt(index)
         root.draftIndex = index >= 0 && index < root.presets.length ? index : -1
         root.draftRevision = Number(RecipeContext.revision)
         root.expectedName = String(preset.name || "")
-        root.values = Object.assign({}, preset)
-        root.dirty = false
+        root.values = Object.assign({}, preset, edits)
+        root.laterValues = ({})
+        root.dirty = edits !== undefined && Object.keys(edits).length > 0
         root.stale = false
         root.errorMessage = ""
     }
@@ -91,8 +100,7 @@ QtObject {
         root.stale = root.errorMessage === "stalePreferences"
     }
 
-    // Discard the local draft only after the user explicitly chooses to reload
-    // the host's latest preset snapshot.
+    // Only on an explicit user reload.
     function reload() {
         if (root.pending || !RecipeContext.ready)
             return false
@@ -104,6 +112,11 @@ QtObject {
         const next = Object.assign({}, root.values)
         next[key] = value
         root.values = next
+        if (root.pending) {
+            const later = Object.assign({}, root.laterValues)
+            later[key] = value
+            root.laterValues = later
+        }
         root.dirty = true
         root.errorMessage = ""
     }
@@ -119,6 +132,7 @@ QtObject {
         const requestId = RecipeContext.newRequestId()
         root.pendingRequestId = requestId
         root.pendingOperation = operation
+        root.laterValues = ({})
         root.pending = true
         root.errorMessage = ""
         RecipeContext.executePresetEdit(requestId, root.domain, operation, fields,
@@ -130,6 +144,10 @@ QtObject {
     function commit() {
         if (root.draftIndex < 0 || root.draftIndex !== root.selectedIndex)
             return false
+        if (root.pending) {
+            root.commitAgain = true
+            return false
+        }
 
         let fields
         if (root.waterVessel) {

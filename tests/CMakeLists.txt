@@ -108,6 +108,15 @@ endfunction()
 # Source file sets for reuse across tests
 set(MACHINE_SOURCES
     ${CMAKE_SOURCE_DIR}/src/machine/machinestate.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/machinemodels.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/profilewire.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/de1/de1model.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/bengle/benglemodel.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/bengle/benglecupwarmer.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/bengle/benglelights.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/bengle/benglewakeschedule.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/bengle/benglescalecalibration.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/models/bengle/benglepistonpurge.cpp
 )
 
 set(BLE_SOURCES
@@ -233,7 +242,6 @@ set(CODEC_SOURCES
 # ---------------------------------------------------------------------------
 add_library(decenza_testlib STATIC
     ${CMAKE_SOURCE_DIR}/src/network/steamhealthsnapshot.cpp
-    ${CMAKE_SOURCE_DIR}/src/network/steamuistate.cpp
     ${MACHINE_SOURCES}
     ${BLE_SOURCES}
     ${PROFILE_SOURCES}
@@ -620,6 +628,8 @@ add_library(decenza_preparationtestlib STATIC
     ${CMAKE_SOURCE_DIR}/src/controllers/steamautoflushcontroller.h
     ${CMAKE_SOURCE_DIR}/src/controllers/steamautoflushcontroller.cpp
     ${CMAKE_SOURCE_DIR}/src/ble/scaledeviceproxy.cpp
+    ${CMAKE_SOURCE_DIR}/src/ble/activescale.cpp
+    ${CMAKE_SOURCE_DIR}/src/ble/scales/integratedscale.cpp
 )
 set_target_properties(decenza_preparationtestlib PROPERTIES AUTOMOC ON AUTOMOC_PATH_PREFIX OFF)
 target_compile_definitions(decenza_preparationtestlib PUBLIC DECENZA_TESTING)
@@ -627,7 +637,7 @@ target_include_directories(decenza_preparationtestlib PUBLIC ${CMAKE_SOURCE_DIR}
 target_link_libraries(decenza_preparationtestlib PUBLIC decenza_testlib Qt6::Qml)
 add_decenza_test(tst_stableweightcapture tst_stableweightcapture.cpp)
 target_link_libraries(tst_stableweightcapture PRIVATE decenza_preparationtestlib)
-add_decenza_test(tst_preparationcontroller tst_preparationcontroller.cpp mocks/MockScaleDevice.h)
+add_decenza_test(tst_preparationcontroller tst_preparationcontroller.cpp mocks/MockScaleDevice.h mocks/MockTransport.h)
 target_link_libraries(tst_preparationcontroller PRIVATE decenza_preparationtestlib)
 add_decenza_test(tst_steamautoflushcontroller tst_steamautoflushcontroller.cpp)
 target_link_libraries(tst_steamautoflushcontroller PRIVATE decenza_preparationtestlib)
@@ -638,6 +648,19 @@ add_decenza_test(tst_simulatedscale
     tst_simulatedscale.cpp
 )
 
+# Shared by tst_de1simulator and tst_de1device_mmrreads. The models they drive stay in
+# decenza_testlib: DE1Device needs those everywhere.
+add_library(decenza_machinefeatureslib STATIC
+    ${CMAKE_SOURCE_DIR}/src/machine/features/machinefeature.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/features/cupwarmer.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/features/lights.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/features/wakeschedule.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/features/scalecalibration.cpp
+    ${CMAKE_SOURCE_DIR}/src/machine/features/pistonpurge.cpp
+)
+set_target_properties(decenza_machinefeatureslib PROPERTIES AUTOMOC ON AUTOMOC_PATH_PREFIX OFF)
+target_link_libraries(decenza_machinefeatureslib PUBLIC decenza_testlib)
+
 # --- tst_de1simulator: simulator frame stepping ---
 # The simulator drives every shot pulled without a machine, so a fault here reads
 # as a fault in the profile — which is exactly how the zero-length-frame bug was
@@ -645,10 +668,12 @@ add_decenza_test(tst_simulatedscale
 add_decenza_test(tst_de1simulator
     tst_de1simulator.cpp
 )
+target_link_libraries(tst_de1simulator PRIVATE decenza_machinefeatureslib)
 
 # --- tst_livesteamcoach: during-steam coaching milestones, gating, completion ---
 add_decenza_test(tst_livesteamcoach
     tst_livesteamcoach.cpp
+    mocks/MockTransport.h
     ${CMAKE_SOURCE_DIR}/src/ai/livesteamcoach.cpp
 )
 
@@ -1088,6 +1113,7 @@ add_decenza_test(tst_de1device_mmrreads
     tst_de1device_mmrreads.cpp
     mocks/MockTransport.h
 )
+target_link_libraries(tst_de1device_mmrreads PRIVATE decenza_machinefeatureslib)
 
 # --- tst_shotsampledecode: SetMixTemp/SetHeadTemp offsets in both BLE specs ---
 add_decenza_test(tst_shotsampledecode
@@ -1404,7 +1430,7 @@ add_decenza_test(tst_dbmigration
     tst_dbmigration.cpp
     ${CMAKE_BINARY_DIR}/version_code.cpp
 )
-target_link_libraries(tst_dbmigration PRIVATE decenza_shotlib)
+target_link_libraries(tst_dbmigration PRIVATE decenza_baglinktestlib decenza_communitysettingslib)
 target_include_directories(tst_dbmigration PRIVATE ${CMAKE_BINARY_DIR})
 
 # --- tst_equipment: equipment package storage statics — grind/rpm split,
@@ -1507,13 +1533,14 @@ add_decenza_test(tst_decentshotupload
 target_link_libraries(tst_decentshotupload PRIVATE decenza_shotlib ZLIB::ZLIB)
 target_include_directories(tst_decentshotupload PRIVATE ${CMAKE_BINARY_DIR})
 
-# --- tst_scaleprotocol: Scale BLE packet parsing (Decent, Bookoo, DiFluid, Acaia) ---
+# --- tst_scaleprotocol: Scale BLE packet parsing (Decent, Bookoo, DiFluid, Acaia, Timemore) ---
 add_decenza_test(tst_scaleprotocol
     tst_scaleprotocol.cpp
     ${CMAKE_SOURCE_DIR}/src/ble/scales/decentscale.cpp
     ${CMAKE_SOURCE_DIR}/src/ble/scales/bookooscale.cpp
     ${CMAKE_SOURCE_DIR}/src/ble/scales/difluidscale.cpp
     ${CMAKE_SOURCE_DIR}/src/ble/scales/acaiascale.cpp
+    ${CMAKE_SOURCE_DIR}/src/ble/scales/timemorescale.cpp
 )
 
 if(NOT IOS)
@@ -1691,6 +1718,7 @@ target_link_libraries(tst_settling PRIVATE decenza_shotlib)
 add_decenza_test(tst_sav
     tst_sav.cpp
     mocks/MockScaleDevice.h
+    mocks/MockTransport.h
 )
 
 # --- Shared Q_OBJECT headers for tests using MockTransport (listed as sources for AUTOMOC) ---
@@ -1781,6 +1809,7 @@ set(DECENZA_TESTLIB_PCH_REUSERS
     decenza_refractometerlib
     decenza_mcpserverlib
     decenza_aimanagertestlib
+    decenza_machinefeatureslib
 )
 if(DECENZA_ENABLE_PCH)
     foreach(_lib IN LISTS DECENZA_TESTLIB_PCH_REUSERS)
@@ -2210,6 +2239,7 @@ set(_mcp_confirmation_control_sources
     ${CMAKE_SOURCE_DIR}/qml/components/McpConfirmDialog.qml
     ${CMAKE_SOURCE_DIR}/qml/components/CrashReportDialog.qml
     ${CMAKE_SOURCE_DIR}/qml/components/HideKeyboardButton.qml
+    ${CMAKE_SOURCE_DIR}/qml/components/ThemedIcon.qml
     ${CMAKE_SOURCE_DIR}/qml/components/AccessibleMouseArea.qml
     ${CMAKE_SOURCE_DIR}/qml/components/DecenzaDialog.qml
     ${CMAKE_SOURCE_DIR}/qml/components/AccessibleButton.qml
@@ -2336,9 +2366,12 @@ add_subdirectory(localfiletransfer)
 # These adapters are exercised by several fixtures; compile each production
 # source once so adding a facade test does not duplicate transport builds.
 add_library(decenza_remoteservicebasetestlib STATIC
-    ${CMAKE_SOURCE_DIR}/src/remote/remoteservice.h)
+    ${CMAKE_SOURCE_DIR}/src/remote/remoteservice.h
+    ${CMAKE_SOURCE_DIR}/src/remote/requestservice.h
+    ${CMAKE_SOURCE_DIR}/src/remote/requestservice.cpp)
 qt_extract_metatypes(decenza_remoteservicebasetestlib)
-target_link_libraries(decenza_remoteservicebasetestlib PUBLIC Qt6::Qml Qt6::RemoteObjects)
+target_link_libraries(decenza_remoteservicebasetestlib PUBLIC
+    decenza_serviceoperationtestlib Qt6::Qml Qt6::RemoteObjects)
 
 add_library(decenza_languageservicefacadelib STATIC
     ${CMAKE_SOURCE_DIR}/src/remote/languageservice.h
@@ -2394,8 +2427,6 @@ add_library(decenza_webclienttestlib STATIC
     ${CMAKE_SOURCE_DIR}/src/webclient/remotescaledevice.cpp
     ${CMAKE_SOURCE_DIR}/src/webclient/remoteblemanager.h
     ${CMAKE_SOURCE_DIR}/src/webclient/remoteblemanager.cpp
-    ${CMAKE_SOURCE_DIR}/src/webclient/remoteusbscalemanager.h
-    ${CMAKE_SOURCE_DIR}/src/webclient/remoteusbscalemanager.cpp
     ${CMAKE_SOURCE_DIR}/src/webclient/remotemachinestate.h
     ${CMAKE_SOURCE_DIR}/src/webclient/remotemachinestate.cpp
     ${CMAKE_SOURCE_DIR}/src/webclient/remotemaincontroller.h
@@ -2433,8 +2464,6 @@ qt6_add_repc_replicas(decenza_webclienttestlib ${CMAKE_SOURCE_DIR}/src/remote/sh
 qt6_add_repc_replicas(decenza_webclienttestlib ${CMAKE_SOURCE_DIR}/src/remote/beansearchservice.rep)
 
 
-add_decenza_test(tst_steamuistate tst_steamuistate.cpp)
-target_link_libraries(tst_steamuistate PRIVATE decenza_webclienttestlib)
 add_decenza_test(tst_preparationstate tst_preparationstate.cpp)
 target_link_libraries(tst_preparationstate PRIVATE decenza_webclienttestlib)
 add_decenza_test(tst_machineuisnapshot tst_machineuisnapshot.cpp)
@@ -2975,7 +3004,6 @@ add_decenza_test(tst_ghcsimulatoroperationpolicy tst_ghcsimulatoroperationpolicy
 # Exercise facade admission and reconnect behavior through the existing domain suites.
 foreach(_service_test IN ITEMS
         "tst_flowcalibrationservice|flowcalibrationservice"
-        "tst_sensorcalibration|sensorcalibrationservice"
         "tst_libraryservice|libraryservice"
         "tst_ghcsimulatoroperationpolicy|ghcsimulatorservice"
         "tst_shotserversettingspolicy|shotserversettingsservice"

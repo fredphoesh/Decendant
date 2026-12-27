@@ -272,7 +272,7 @@ readonly property var pageSizes: {
 }
 ```
 
-The mutated-`TextMetrics` form is only safe when the measurement runs **imperatively** — inside a Timer/handler that writes a plain (non-`readonly`) property — not inside a binding. That is exactly what `PresetPillRow.measureTextWidth()` does (called from the timer-driven `calculateRows()`), which is why it never loops. Binding loops are **runtime-only**: a clean C++/qmlcache build will not catch them — check the running app's log (`debug_get_log`) after the change. (Bitten during `descriptive-recipe-names` computing idle pill-row page sizes; the shared `FontMetrics` is the font-mirroring measurement in `PillFit.js`'s callers.)
+The mutated-`TextMetrics` form is only safe when the measurement runs **imperatively** — inside a Timer/handler that writes a plain (non-`readonly`) property — not inside a binding. That is exactly what `PresetPillRow.measureTextWidth()` does (called from `calculateRows()`, which `Qt.callLater` runs), which is why it never loops. Binding loops are **runtime-only**: a clean C++/qmlcache build will not catch them — check the running app's log (`debug_get_log`) after the change. (Bitten during `descriptive-recipe-names` computing idle pill-row page sizes; the shared `FontMetrics` is the font-mirroring measurement in `PillFit.js`'s callers.)
 
 
 ## Exposing C++ to QML: always compile-time, never `setContextProperty` or runtime `qmlRegister*`
@@ -322,16 +322,15 @@ Two mechanical traps when adding `QML_ELEMENT` to a header:
   build. A context property that `main()` never publishes is genuinely absent, so `typeof` returns
   `"undefined"` and the guard holds. Register the same name as a `QML_SINGLETON` and **the type
   always exists** — on a platform where `create()` returns null, `typeof X` is `"object"`, the
-  guard passes, and the next member access dereferences null. `USBManager` and `UsbScaleManager`
+  guard passes, and the next member access dereferences null. The two USB managers
   hit exactly this: three bindings in `SettingsConnectionsTab.qml` would have thrown on iOS, and
   a `visible:` gate does not save you, because an invisible element's bindings still evaluate.
-  - **`USBManager` and `UsbScaleManager` are no longer the live example — they are unregistered on
-    iOS again** (PR Kulitorum/Decenza#1696). Registering them there meant naming the types, naming them meant including
-    headers that include `<QSerialPort>`, and iOS builds no part of `src/usb/` and links no
-    SerialPort module — it broke the iOS release build outright. So for those two on iOS the name
-    does not resolve at all: `typeof` is `"undefined"` and a bare reference is a **ReferenceError**,
-    not a truthy wrapper. Both failure modes are real; which one you get depends on whether the
-    TYPE is registered on that platform, and that is the question to answer before writing a guard.
+  - **A type that cannot be registered on a platform fails the other way.** Naming the USB managers
+    there meant including `<QSerialPort>`, which iOS does not build, and broke that release
+    (PR Kulitorum/Decenza#1696); QML now reads USB state only through its services. For such a type
+    the name does not resolve at all: `typeof` is `"undefined"` and a bare reference is a
+    **ReferenceError**, not a truthy wrapper. Which failure you get depends on whether the TYPE is
+    registered on that platform, and that is the question to answer before writing a guard.
   - Fix: guard on the **condition**, not on the name's existence — the file's own
     `readonly property bool usbAvailable: Qt.platform.os !== "ios"`. A plain truthiness test
     (`X ? X.member : ...`) is correct only for a registered-but-null singleton; on an unregistered
@@ -375,7 +374,7 @@ The gate runs in every default desktop build and fails it on a new diagnostic; a
    whose type propagation re-ran (typically a loop) discarded every finding buffered earlier in
    that file (`qqmljslogger.cpp:411-418` in 6.12.0; QTBUG-151969, fixed in 6.12.1 at `:387,419`).
    It hid 60 findings here, four of them shipped `ReferenceError`s. JSON also names every file
-   linted (`tools/qmllint/main.cpp:562,595`), so a run that prints nothing still proves coverage.
+   linted (`tools/qmllint/main.cpp:563,595`), so a run that prints nothing still proves coverage.
 
 ## Settings search: `SettingsCard`, titles, and the scanner
 
@@ -650,11 +649,10 @@ So the name passes both halves of the usual guard and the first method call thro
 `TypeError: Property '...' of object [object Object] is not a function`.
 
 **Guard the member you are about to use, or use a platform check** (`Qt.platform.os !== "ios"`),
-which short-circuits before the member read — that is why `USBManager`'s call sites were never
-affected while `GHCSimulator`'s were.
+which short-circuits before the member read.
 
 The member guard is right for *this* case and wrong for its mirror image: a type that is **not
-registered on the build at all** (`USBManager` and `UsbScaleManager` on iOS, since PR Kulitorum/Decenza#1696). There
+registered on the build at all**. There
 the name resolves to nothing and Qt throws — `qv4qmlcontext.cpp:552-553` ends the lookup with
 `engine->throwReferenceError(name->toQString())` — so the bare name in `X.doThing !== undefined`
 throws before the member is reached. A platform check is the one idiom correct in both cases; use

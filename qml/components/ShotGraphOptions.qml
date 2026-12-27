@@ -1,8 +1,8 @@
 import QtQml
 
-// Graph-specific user choices passed to the shared presentation component.
 QtObject {
     property bool advancedMode: false
+    property bool showStepEndings: false
     property string rightAxisMode: "temperature"
     property int flowMultiplier: 1
     property bool showPressure: true

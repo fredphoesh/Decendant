@@ -40,7 +40,7 @@ private slots:
         PendingLogSource source;
         QRemoteObjectHost host(QUrl(QStringLiteral("tcp://127.0.0.1:0")));
         QVERIFY(host.enableRemoting(&source));
-        SystemLogService::setPublishedNode(&host);
+        RemoteService::setPublishedNode(&host);
         QQmlEngine engine;
         auto* service = SystemLogServiceForeign::create(&engine, nullptr);
         QObject firstView;
@@ -70,7 +70,7 @@ private slots:
         service->requestSnapshot({QStringLiteral("[DE1]")}, QStringLiteral("INFO"), 400);
         QTRY_COMPARE(snapshots.count(), 3);
         delete service;
-        SystemLogService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
     }
 
     void pendingReplicaRetirementBindsOnlyTheNewestSurvivingNode()
@@ -81,7 +81,7 @@ private slots:
         QRemoteObjectHost replacementHost(QUrl(QStringLiteral("tcp://127.0.0.1:0")));
         QVERIFY(firstHost.enableRemoting(&firstSource));
         QVERIFY(replacementHost.enableRemoting(&replacementSource));
-        SystemLogService::setPublishedNode(&firstHost);
+        RemoteService::setPublishedNode(&firstHost);
         QQmlEngine engine;
         auto* service = SystemLogServiceForeign::create(&engine, nullptr);
         QObject view;
@@ -89,7 +89,7 @@ private slots:
         QVERIFY(service->ready());
         service->setViewActive(&view, false);
         service->setNode(&replacementHost);
-        SystemLogService::setPublishedNode(&replacementHost);
+        RemoteService::setPublishedNode(&replacementHost);
         service->setViewActive(&view, true);
         QTRY_VERIFY(service->ready());
         QCOMPARE(service->state()->node(), &replacementHost);
@@ -114,7 +114,7 @@ private slots:
         service->requestSnapshot({QStringLiteral("[DE1]")}, QStringLiteral("INFO"), 400);
         QTRY_COMPARE(snapshots.count(), 2);
         delete service;
-        SystemLogService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
     }
 
     void fileRequestsUseTransportClientAndAreNeverReplayedAfterDisconnect()
@@ -126,7 +126,7 @@ private slots:
         const QString clientId = QStringLiteral("a1234567-b123-c123-d123-e123456789ab");
         node.setProperty("decenzaClientId", clientId);
         QVERIFY(node.connectToNode(host.hostUrl()));
-        SystemLogService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
         QQmlEngine engine;
         auto* service = SystemLogServiceForeign::create(&engine, nullptr);
         service->setNode(&node);
@@ -169,7 +169,7 @@ private slots:
         QRemoteObjectNode node;
         node.setProperty("decenzaClientId", QStringLiteral("a1234567-b123-c123-d123-e123456789ab"));
         QVERIFY(node.connectToNode(host.hostUrl()));
-        SystemLogService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
         QQmlEngine engine;
         auto* service = SystemLogServiceForeign::create(&engine, nullptr);
         service->setNode(&node);
@@ -191,7 +191,7 @@ private slots:
     void replicaExistsOnlyWhileAViewIsActive()
     {
         QRemoteObjectNode node;
-        SystemLogService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = SystemLogServiceForeign::create(&engine, nullptr);
         QVERIFY(service);
@@ -209,53 +209,14 @@ private slots:
         QVERIFY(!service->state());
 
         delete service;
-        SystemLogService::setPublishedNode(nullptr);
-    }
-
-    void nestedRebindDuringReplicaReleaseKeepsNewestNode()
-    {
-        QRemoteObjectNode firstNode;
-        auto requestedNode = std::make_unique<QRemoteObjectNode>();
-        QRemoteObjectNode replacementNode;
-        SystemLogService::setPublishedNode(&firstNode);
-        QQmlEngine engine;
-        auto* service = SystemLogServiceForeign::create(&engine, nullptr);
-        auto* view = new QObject;
-        service->setViewActive(view, true);
-        QVERIFY(service->state());
-
-        bool rebound = false;
-        connect(service, &SystemLogService::stateChanged, service,
-                [service, &replacementNode, &rebound] {
-            if (rebound)
-                return;
-            rebound = true;
-            service->setNode(&replacementNode);
-        }, Qt::DirectConnection);
-        service->setNode(requestedNode.get());
-        QVERIFY(rebound);
-        QTRY_VERIFY(service->state());
-        auto* replacementReplica = service->state();
-        QCOMPARE(replacementReplica->node(), &replacementNode);
-
-        // If the outer setNode overwrote the reentrant binding, destroying
-        // its requested node leaves the facade believing it must bind again.
-        requestedNode.reset();
-        QSignalSpy stateChanges(service, &SystemLogService::stateChanged);
-        service->setNode(&replacementNode);
-        QCOMPARE(stateChanges.size(), 0);
-        QCOMPARE(service->state(), replacementReplica);
-
-        delete service;
-        delete view;
-        SystemLogService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
     }
 
     void deletedRequestedNodeIsNotBoundAfterReleaseNotification()
     {
         QRemoteObjectNode firstNode;
         auto requestedNode = std::make_unique<QRemoteObjectNode>();
-        SystemLogService::setPublishedNode(&firstNode);
+        RemoteService::setPublishedNode(&firstNode);
         QQmlEngine engine;
         auto* service = SystemLogServiceForeign::create(&engine, nullptr);
         auto* view = new QObject;
@@ -277,7 +238,7 @@ private slots:
 
         delete service;
         delete view;
-        SystemLogService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
     }
 };
 

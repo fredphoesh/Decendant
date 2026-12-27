@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(Decenza VERSION 2.2.2 LANGUAGES C CXX)
+project(Decenza VERSION 2.2.3 LANGUAGES C CXX)
 
 include("${CMAKE_SOURCE_DIR}/cmake/DecenzaQtVersion.cmake")
 include("${CMAKE_SOURCE_DIR}/cmake/wasm_package_identity.cmake")
@@ -743,6 +743,7 @@ set(SOURCES
     src/ble/bletransport.cpp
     src/ble/scaledevice.cpp
     src/ble/scaledeviceproxy.cpp
+    src/ble/activescale.cpp
     src/ble/scales/scalefactory.cpp
     src/ble/scales/scaletypeids.cpp
     src/ble/scales/decentscale.cpp
@@ -768,11 +769,27 @@ set(SOURCES
     src/ble/scales/variaakuscale.cpp
     src/ble/scales/timemorescale.cpp
     src/ble/scales/flowscale.cpp
+    src/ble/scales/integratedscale.cpp
     src/ble/transport/scalebletransport.cpp
     src/ble/transport/qtscalebletransport.cpp
     src/core/asynclogger.cpp
     src/machine/machinestate.cpp
     src/machine/weightprocessor.cpp
+    src/machine/models/machinemodels.cpp
+    src/machine/models/profilewire.cpp
+    src/machine/models/de1/de1model.cpp
+    src/machine/models/bengle/benglemodel.cpp
+    src/machine/models/bengle/benglecupwarmer.cpp
+    src/machine/models/bengle/benglelights.cpp
+    src/machine/models/bengle/benglewakeschedule.cpp
+    src/machine/models/bengle/benglescalecalibration.cpp
+    src/machine/models/bengle/benglepistonpurge.cpp
+    src/machine/features/machinefeature.cpp
+    src/machine/features/cupwarmer.cpp
+    src/machine/features/lights.cpp
+    src/machine/features/wakeschedule.cpp
+    src/machine/features/scalecalibration.cpp
+    src/machine/features/pistonpurge.cpp
     src/machine/stepexitarbiter.cpp
     src/profile/profile.cpp
     src/profile/de1apptclfields.cpp
@@ -872,8 +889,6 @@ set(SOURCES
     src/network/machineuisnapshot.h
     src/network/steamhealthsnapshot.cpp
     src/network/steamhealthsnapshot.h
-    src/network/steamuistate.cpp
-    src/network/steamuistate.h
     src/network/steameditrequest.cpp
     src/network/steameditrequest.h
     src/core/steamgraphvalidation.h
@@ -904,6 +919,7 @@ set(SOURCES
     src/remote/recipecontextservicesource.h
     src/remote/recipecontextservicesource.cpp
     src/remote/beanuiservicesource.h
+    src/remote/completedtransfer.h
     src/remote/beanuiservicesource.cpp
     src/remote/comparisonservicesource.h
     src/remote/comparisonservicesource.cpp
@@ -953,6 +969,8 @@ set(SOURCES
     src/remote/aisettingsservicesource.cpp
     src/remote/updateservicesource.h
     src/remote/updateservicesource.cpp
+    src/remote/machinefeaturesservicesource.h
+    src/remote/machinefeaturesservicesource.cpp
     src/remote/shotuploadservicesource.h
     src/remote/shotuploadservicesource.cpp
     src/remote/shotuploadcommandpolicy.h
@@ -1050,8 +1068,7 @@ if(NOT IOS)
     list(APPEND SOURCES
         src/usb/serialtransport.cpp
         src/usb/usbmanager.cpp
-        src/usb/androidusbhelper.cpp
-        src/usb/androidusbscalehelper.cpp
+        src/usb/androidusbbridge.cpp
         src/usb/usbdecentscale.cpp
         src/usb/usbscalemanager.cpp
         src/usb/usbhotplug.cpp
@@ -1094,9 +1111,7 @@ else()
     list(APPEND SOURCES src/core/screenreaderprobe.cpp)
 endif()
 
-# iOS-only: SFSafariViewController bridge for opening URLs without universal-link interception
 if(IOS)
-    list(APPEND SOURCES ios/SafariViewHelper.mm)
     list(APPEND SOURCES ios/MachineStatusWidgetBridge.mm)
 endif()
 
@@ -1176,8 +1191,10 @@ set(HEADERS
     src/ble/bletransport.h
     src/ble/scaledevice.h
     src/ble/scaledeviceproxy.h
+    src/ble/activescale.h
     src/ble/scales/scalefactory.h
     src/ble/scales/scaletypeids.h
+    src/ble/scales/scaleaddress.h
     src/ble/scales/decentscale.h
     src/ble/scales/acaiascale.h
     src/ble/scales/felicitascale.h
@@ -1190,12 +1207,30 @@ set(HEADERS
     src/ble/scales/solobaristascale.h
     src/ble/scales/atomhearteclairscale.h
     src/ble/scales/variaakuscale.h
+    src/ble/scales/weightfeedwatchdog.h
     src/ble/scales/timemorescale.h
     src/ble/scales/flowscale.h
+    src/ble/scales/integratedscale.h
     src/ble/transport/scalebletransport.h
     src/ble/transport/qtscalebletransport.h
     src/core/asynclogger.h
     src/machine/machinestate.h
+    src/machine/shotsample.h
+    src/machine/models/machinemodel.h
+    src/machine/models/machinemodels.h
+    src/machine/models/profilewire.h
+    src/machine/models/de1/de1model.h
+    src/machine/models/featureinterfaces.h
+    src/machine/models/bengle/benglemodel.h
+    src/machine/models/bengle/benglefeatures.h
+    src/machine/models/bengle/bengleregisters.h
+    src/machine/features/machinefeature.h
+    src/machine/features/cupwarmer.h
+    src/machine/features/lights.h
+    src/machine/features/wakeschedule.h
+    src/machine/features/scalecalibration.h
+    src/machine/features/pistonpurge.h
+    src/usb/usbids.h
     src/machine/frameexitreason.h
     src/machine/weightprocessor.h
     src/machine/scaleflow.h
@@ -1214,6 +1249,7 @@ set(HEADERS
     src/models/steamdatamodel.h
     src/machine/steamhealthtracker.h
     src/controllers/maincontroller.h
+    src/controllers/shotsettings.h
     src/controllers/profilemanager.h
     src/controllers/steamheaterpolicy.h
     src/controllers/shottimingcontroller.h
@@ -1254,6 +1290,7 @@ set(HEADERS
     src/history/shothistorystorage_internal.h
     src/history/coffeebagstorage.h
     src/history/equipmentstorage.h
+    src/history/storagecolumns.h
     src/core/equipmentuioperations.h
     src/core/equipmentuisnapshot.h
     src/history/recipestorage.h
@@ -1265,6 +1302,7 @@ set(HEADERS
     src/history/shotcomparison.h
     src/history/shotcomparisontext.h
     src/history/decentuploadstate.h
+    src/history/shotuploadchange.h
     src/history/shotscope.h
     src/history/shotdebuglogger.h
     src/history/shotfileparser.h
@@ -1310,8 +1348,7 @@ if(NOT IOS)
     list(APPEND HEADERS
         src/usb/serialtransport.h
         src/usb/usbmanager.h
-        src/usb/androidusbhelper.h
-        src/usb/androidusbscalehelper.h
+        src/usb/androidusbbridge.h
         src/usb/usbdecentscale.h
         src/usb/usbscalemanager.h
         src/usb/usbhotplug.h
@@ -1322,6 +1359,7 @@ endif()
 list(APPEND HEADERS
     src/simulator/firmwareflashsimulator.h
     src/simulator/de1simulator.h
+    src/simulator/simulatedbengle.h
     src/simulator/simulatedscale.h
     src/simulator/ghcsimulator.h
 )
@@ -1405,6 +1443,7 @@ qt6_add_repc_sources(Decenza src/remote/profileimportservice.rep)
 qt6_add_repc_sources(Decenza src/remote/visualizerprofileimportservice.rep)
 qt6_add_repc_sources(Decenza src/remote/aisettingsservice.rep)
 qt6_add_repc_sources(Decenza src/remote/updateservice.rep)
+qt6_add_repc_sources(Decenza src/remote/machinefeaturesservice.rep)
 qt6_add_repc_sources(Decenza src/remote/shotuploadservice.rep)
 qt6_add_repc_sources(Decenza src/remote/languageservice.rep)
 qt6_add_repc_sources(Decenza src/remote/preparationservice.rep)
@@ -1638,6 +1677,7 @@ set_source_files_properties(qml/components/BagLifecycleLabels.qml PROPERTIES QT_
 set_source_files_properties(qml/components/LastShotChartSource.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/GraphSeries.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/ComparisonText.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(qml/components/PistonPurgeStatus.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(qml/components/PuckPrepLabels.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 # Define QML files list for dependency tracking
@@ -1679,6 +1719,8 @@ set(QML_FILES
     qml/pages/AutoFavoriteInfoPage.qml
     qml/pages/ShotComparisonPage.qml
     qml/pages/FlowCalibrationPage.qml
+    qml/pages/ScaleCalibrationPage.qml
+    qml/pages/PistonPurgePage.qml
     qml/pages/SensorCalibrationPage.qml
     qml/pages/ProfileInfoPage.qml
     qml/pages/settings/SettingsConnectionsTab.qml
@@ -1704,6 +1746,7 @@ set(QML_FILES
     qml/components/graphs/CustomLegend.qml
     qml/components/graphs/GraphSeriesInstantiator.qml
     qml/components/graphs/DecenzaGraphsTheme.qml
+    qml/components/graphs/HiddenValueAxis.qml
     qml/components/ActionButton.qml
 	qml/components/BrewDialog.qml
     qml/components/LiveCoachingBanner.qml
@@ -1712,6 +1755,9 @@ set(QML_FILES
     qml/components/RepeaterDelegateItem.qml
     qml/components/StatusToast.qml
     qml/components/layout/LayoutWidgetItem.qml
+    qml/components/layout/PresetWidgetItem.qml
+    qml/components/layout/PillPager.qml
+    qml/components/layout/PresetInventory.qml
     qml/components/PresetPillRow.qml
     qml/components/SteamPitcherPicker.qml
     qml/components/PromptPulse.qml
@@ -1731,6 +1777,8 @@ set(QML_FILES
     qml/components/ShotGraphData.qml
     qml/components/ShotGraphOptions.qml
     qml/components/ShotGraphStyle.qml
+    qml/components/StepMarkerLabel.qml
+    qml/components/StepsCard.qml
     qml/components/GraphRightAxisLabelsView.qml
     qml/components/GraphEndMarkerArea.qml
     qml/components/SteamGraph.qml
@@ -1754,6 +1802,8 @@ set(QML_FILES
     qml/components/ProfilePreviewPopup.qml
     qml/components/ProfileDialInDiffBlock.qml
     qml/components/ProfileInfoButton.qml
+    qml/components/ProfileInfoDialog.qml
+    qml/components/ProfileInfoView.qml
     qml/components/ProfileCard.qml
     qml/components/ProfilePicker.qml
     qml/components/ProfileFavoritesOrderDialog.qml
@@ -1860,6 +1910,9 @@ set(QML_FILES
     qml/components/ConversationArchiveDialog.qml
     qml/components/Tr.qml
     qml/components/ProfileEditorSection.qml
+    qml/components/ProfileEditorSession.qml
+    qml/components/ProfileEditorBottomBar.qml
+    qml/components/ParamsProfileEditorPage.qml
     qml/components/RecipeDrinkCard.qml
     qml/components/RecipeDrinkCardView.qml
     qml/components/RecipeDrinkCardStyle.qml
@@ -1900,8 +1953,14 @@ set(QML_FILES
     qml/components/ShotCompareCard.qml
     qml/components/ShotNumbersGrid.qml
     qml/components/PreferenceWrite.qml
+    qml/components/MachineFeatureWrite.qml
+    qml/components/MachineProcedurePage.qml
+    qml/components/PistonPurgeStatus.qml
+    qml/components/CupWarmerCard.qml
+    qml/components/LightsCard.qml
     qml/components/GraphLegend.qml
     qml/components/GraphFlowScaleCard.qml
+    qml/components/GraphStepEndingsCard.qml
     qml/components/GraphOptionsButton.qml
     qml/components/GraphOptionsDialog.qml
     qml/components/GraphOptionToggleCard.qml
@@ -1946,6 +2005,7 @@ set(QML_FILES
     qml/components/BagName.js
     qml/components/DateUtils.js
     qml/components/GrindSuggestionText.js
+    qml/components/ProfileStepText.js
     qml/components/GraphUtils.js
     qml/components/qrcode.js
     qml/components/RecipeSearch.js
@@ -1955,6 +2015,7 @@ set(QML_FILES
     qml/components/SettingsSearchEntries.js
     qml/components/SettingsSearchMatcher.mjs
     qml/components/SettingsCard.qml
+    qml/components/MachineSerialNumber.qml
     qml/components/ScrollDownIndicator.qml
     qml/components/SettingsActionRow.qml
 
@@ -1994,6 +2055,7 @@ set(QML_FILES
     qml/components/layout/items/SpacerItem.qml
     qml/components/layout/LayoutActions.qml
     qml/components/layout/GestureActionRow.qml
+    qml/components/layout/WidgetImage.qml
     qml/components/layout/items/CustomItem.qml
     qml/components/layout/items/WeatherItem.qml
     qml/components/layout/items/PageTitleItem.qml
@@ -2004,6 +2066,7 @@ set(QML_FILES
     qml/components/layout/items/LastShotItem.qml
     qml/components/layout/items/MachineStatusItem.qml
     qml/components/layout/items/BatteryLevelItem.qml
+    qml/components/layout/items/BatteryWidgetItem.qml
     qml/components/layout/items/ScaleBatteryItem.qml
     qml/components/layout/items/MiniGHCItem.qml
     qml/components/layout/items/ClockItem.qml
@@ -2548,10 +2611,6 @@ if(IOS)
     target_link_libraries(Decenza PRIVATE
         "-framework Security"
     )
-    # SFSafariViewController for opening URLs without universal-link interception
-    target_link_libraries(Decenza PRIVATE
-        "-framework SafariServices"
-    )
     # NOTE: the app target does NOT link WidgetKit. The widget-snapshot
     # bridge only writes App Group UserDefaults; WidgetKit (WidgetCenter) is
     # Swift-only and unreachable from the modules-disabled Obj-C++ build.
@@ -2723,7 +2782,6 @@ if(NOT ANDROID AND NOT IOS)
         src/profile/profilegenerator.cpp
         src/profile/profileanalyzer.cpp
         src/profile/profileparams.cpp
-        src/ble/protocol/binarycodec.cpp
     )
     target_link_libraries(profile_sync PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Gui Qt6::Bluetooth)
     target_include_directories(profile_sync PRIVATE ${CMAKE_SOURCE_DIR}/src)
@@ -2760,7 +2818,6 @@ if(NOT ANDROID AND NOT IOS)
         src/profile/profilegenerator.cpp
         src/profile/profileanalyzer.cpp
         src/profile/profileparams.cpp
-        src/ble/protocol/binarycodec.cpp
     )
     target_link_libraries(shot_eval PRIVATE Qt6::Core Qt6::Sql Qt6::Network Qt6::Gui Qt6::Bluetooth)
     target_include_directories(shot_eval PRIVATE ${CMAKE_SOURCE_DIR}/src)

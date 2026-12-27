@@ -33,7 +33,6 @@ class LanguageService final : public RemoteService
     Q_PROPERTY(bool autoTranslating READ autoTranslating NOTIFY stateChanged FINAL)
     Q_PROPERTY(int autoTranslateProgress READ autoTranslateProgress NOTIFY stateChanged FINAL)
     Q_PROPERTY(int autoTranslateTotal READ autoTranslateTotal NOTIFY stateChanged FINAL)
-    Q_PROPERTY(QString retryStatus READ retryStatus NOTIFY stateChanged FINAL)
     Q_PROPERTY(QString lastTranslatedText READ lastTranslatedText NOTIFY stateChanged FINAL)
     Q_PROPERTY(QVariantList strings READ strings NOTIFY stringsChanged FINAL)
     Q_PROPERTY(QVariantMap stringsContext READ stringsContext NOTIFY stringsChanged FINAL)
@@ -45,7 +44,6 @@ class LanguageService final : public RemoteService
     Q_PROPERTY(bool canAutoTranslate READ canAutoTranslate NOTIFY stateChanged FINAL)
 public:
     static LanguageService* create(QQmlEngine* engine, QJSEngine* jsEngine);
-    static void setPublishedNode(QRemoteObjectNode* node);
     ~LanguageService() override;
 
     QVariantMap snapshot() const;
@@ -61,7 +59,6 @@ public:
     bool autoTranslating() const;
     int autoTranslateProgress() const;
     int autoTranslateTotal() const;
-    QString retryStatus() const;
     QString lastTranslatedText() const;
     QVariantList strings() const { return m_strings; }
     QVariantMap stringsContext() const { return m_stringsContext; }
@@ -90,7 +87,6 @@ public:
     QString requestCatalogPage(qint64 revision, int offset);
     void setNode(QRemoteObjectNode* node) override;
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QString execute(const QString& operation,
                                 const QVariantMap& arguments = {});
@@ -106,7 +102,6 @@ signals:
 private:
     friend struct LanguageServiceForeign;
     explicit LanguageService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void finishPending(const QString& requestId, const QString& operation,
                        bool success, const QVariantMap& result,

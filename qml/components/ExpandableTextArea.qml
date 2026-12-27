@@ -7,7 +7,6 @@ import Decenza
 Rectangle {
     id: root
 
-    // Public properties
     property string text: ""
     property string placeholderText: ""
     required property string accessibleName
@@ -15,7 +14,7 @@ Rectangle {
     property font textFont: Theme.labelFont
     property font dialogFont: Theme.bodyFont
     property bool readOnly: false
-    property bool fitContent: false   // When true, shrink to fit text (inlineHeight is max)
+    property bool fitContent: false   // shrink to fit text, up to inlineHeight
     property alias textField: inlineTextArea
     property bool inlineEditing: false
 
@@ -28,17 +27,14 @@ Rectangle {
         ? Math.min(inlineHeight, Math.max(Theme.scaled(36), displayText.contentHeight + Theme.scaled(24)))
         : inlineHeight
 
-    // On mobile, all editing goes through the fullscreen overlay dialog —
-    // no inline editing (the small inline field + on-screen keyboard is a poor experience).
+    // Mobile edits only in the fullscreen dialog: a small inline field under the keyboard is unusable.
     property bool isMobile: Qt.platform.os === "android" || Qt.platform.os === "ios"
 
-    // Signal emitted when editing finishes (inline blur or dialog Save)
+    // On inline blur or dialog Save
     signal editingFinished()
 
-    // On mobile the inline TextArea is disabled and the only way to edit is the
-    // overlay dialog; the raw TapHandlers below aren't accessible, so expose the
-    // container itself as a button for screen-reader users. On desktop the inline
-    // TextArea carries its own accessibility, so the container stays non-semantic.
+    // On mobile the TapHandlers are the only way in and are not accessible, so the container
+    // is the button. On desktop the inline TextArea carries its own accessibility.
     Accessible.role: (isMobile && !readOnly) ? Accessible.Button : Accessible.NoRole
     Accessible.name: root.accessibleName
     Accessible.focusable: isMobile && !readOnly
@@ -75,10 +71,9 @@ Rectangle {
         inlineTextArea.forceActiveFocus()
     }
 
-    // URL detection: convert plain text to StyledText with clickable links
     function formatTextWithLinks(plainText) {
         if (!plainText) return ""
-        // Run regex on original text before HTML escaping so URLs with & are not truncated
+        // Match before escaping, or a URL with & is truncated
         var urlRegex = /https?:\/\/[^\s<>"']+/g
         var lastIndex = 0
         var result = ""
@@ -86,8 +81,7 @@ Rectangle {
         while ((match = urlRegex.exec(plainText)) !== null) {
             result += Theme.escapeHtml(plainText.substring(lastIndex, match.index))
             let url = match[0].replace(/[.,;:!?\])}]+$/, '')  // trim trailing punctuation
-            // No inline style="color:" — Text.StyledText ignores it; the link color
-            // comes from the Text.linkColor property on displayText instead.
+            // No style="color:": StyledText ignores it; displayText.linkColor sets it.
             result += '<a href="' + url + '">' + Theme.escapeHtml(url) + '</a>'
             lastIndex = match.index + url.length
             urlRegex.lastIndex = lastIndex
@@ -96,7 +90,6 @@ Rectangle {
         return result.replace(/\n/g, "<br>")
     }
 
-    // Display mode: read-only Text with clickable URLs (visible when not focused and has text)
     Text {
         id: displayText
         anchors.fill: parent
@@ -105,11 +98,11 @@ Rectangle {
         rightPadding: root.isMobile ? Theme.scaled(8) : Theme.scaled(24) // room for expand button on desktop
         topPadding: Theme.scaled(4)
         bottomPadding: Theme.scaled(4)
-        text: Theme.replaceEmojiWithImg(root.formatTextWithLinks(root.text), root.textFont.pixelSize, true)  // formatTextWithLinks already escapes and emits <a> links
+        text: Theme.replaceEmojiWithImg(root.formatTextWithLinks(root.text), root.textFont.pixelSize, true)  // already escaped
         textFormat: Text.StyledText
         font: root.textFont
         color: Theme.textColor
-        linkColor: Theme.primaryColor
+        linkColor: Theme.primaryTextColor
         wrapMode: Text.Wrap
         elide: Text.ElideRight
         clip: true
@@ -119,12 +112,10 @@ Rectangle {
             Qt.openUrlExternally(link)
         }
 
-        // Pointer cursor on links (desktop)
         HoverHandler {
             cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor
         }
 
-        // Tap anywhere on text (not a link) to start editing
         TapHandler {
             onTapped: {
                 if (!root.readOnly) root.openForReading()
@@ -132,7 +123,6 @@ Rectangle {
         }
     }
 
-    // Placeholder when empty and not focused
     Text {
         anchors.fill: parent
         anchors.margins: Theme.scaled(6)
@@ -155,7 +145,6 @@ Rectangle {
         }
     }
 
-    // Edit mode: scrollable TextArea (visible when focused)
     ScrollView {
         id: inlineScrollView
         anchors.fill: parent
@@ -170,8 +159,8 @@ Rectangle {
             font: root.textFont
             color: Theme.textColor
             wrapMode: TextArea.Wrap
-            readOnly: root.readOnly || root.isMobile  // Mobile uses fullscreen dialog, never inline
-            enabled: !root.isMobile  // Prevent focus on mobile — avoids adjustPan flash before dialog redirect
+            readOnly: root.readOnly || root.isMobile
+            enabled: !root.isMobile  // no focus on mobile: avoids an adjustPan flash before the dialog opens
             leftPadding: Theme.scaled(8)
             rightPadding: root.isMobile ? Theme.scaled(8) : Theme.scaled(24) // room for expand button on desktop
             topPadding: Theme.scaled(4)
@@ -198,14 +187,12 @@ Rectangle {
         }
     }
 
-    // Sync external text changes into the TextArea
     onTextChanged: {
         if (inlineTextArea.text !== text) {
             inlineTextArea.text = text
         }
     }
 
-    // Expand button (top-right corner)
     Rectangle {
         id: expandButton
         anchors.top: parent.top
@@ -252,7 +239,6 @@ Rectangle {
         }
     }
 
-    // Expanded editor dialog
     DecenzaDialog {
         id: expandDialog
         parent: Overlay.overlay
@@ -297,8 +283,6 @@ Rectangle {
             return parent.height * 0.45
         }
 
-        // On mobile: fill entire screen above keyboard (no margins, no centering)
-        // On desktop: centered dialog with max width/height
         width: root.isMobile ? parent.width : Math.min(parent.width * 0.85, Theme.scaled(600))
         height: {
             if (root.isMobile) {
@@ -307,12 +291,11 @@ Rectangle {
                 // the part of the screen no keyboard covers.
                 if (Qt.platform.os === "android")
                     return keyboardActive ? parent.height * 0.47 : parent.height
-                // iOS: no adjustPan — shrink dialog to fit above keyboard
+                // iOS has no adjustPan
                 if (keyboardHeight > 0)
                     return parent.height - keyboardHeight
                 return parent.height
             }
-            // Desktop: centered dialog
             var maxH = Math.min(parent.height * 0.75, Theme.scaled(500))
             if (keyboardActive && keyboardHeight > 0) {
                 let available = parent.height - keyboardHeight - Theme.scaled(20)
@@ -333,12 +316,12 @@ Rectangle {
         contentItem: ColumnLayout {
             spacing: 0
 
-            // Header — on mobile, includes Cancel/Save buttons; on desktop, just title
+            // Header
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Theme.scaled(44)
 
-                // Cancel button (mobile header, left side)
+                // Cancel (mobile)
                 AccessibleButton {
                     anchors.left: parent.left
                     anchors.leftMargin: Theme.scaled(8)
@@ -362,7 +345,7 @@ Rectangle {
                     Accessible.ignored: true
                 }
 
-                // Done/Close button (mobile header, right side)
+                // Done/Close (mobile)
                 AccessibleButton {
                     anchors.right: parent.right
                     anchors.rightMargin: Theme.scaled(8)
@@ -385,7 +368,6 @@ Rectangle {
                     }
                 }
 
-                // Hide keyboard button (desktop only — mobile has header buttons)
                 HideKeyboardButton {
                     anchors.right: parent.right
                     anchors.rightMargin: Theme.scaled(8)
@@ -402,7 +384,6 @@ Rectangle {
                 }
             }
 
-            // Large text editing area
             ScrollView {
                 id: dialogScrollView
                 Layout.fillWidth: true
@@ -458,7 +439,7 @@ Rectangle {
                 }
             }
 
-            // Footer separator + buttons (desktop only — mobile uses header buttons)
+            // Footer separator and buttons (desktop)
             Rectangle {
                 Layout.fillWidth: true
                 Layout.preferredHeight: 1

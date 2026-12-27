@@ -7,10 +7,7 @@ import QtQuick.Layouts
 import QtQuick.Effects
 import Decenza
 
-// Layout widget with 5 buttons to control DE1 machine operations:
-// Espresso, Steam, Hot Water, Flush, and Stop.
 // Enabled in simulation mode or for headless machines (no physical GHC).
-// Starting requires a ready machine; Stop remains available during operations.
 LayoutWidgetItem {
     id: root
 
@@ -67,7 +64,7 @@ LayoutWidgetItem {
                         layer.enabled: true
                         layer.effect: MultiEffect {
                             colorization: 1.0
-                            colorizationColor: Theme.surfaceColor
+                            colorizationColor: Theme.contentColorOn(root._effectiveColor(Theme.primaryColor), Theme.primaryContrastColor)
                         }
                     }
 
@@ -164,6 +161,9 @@ LayoutWidgetItem {
                 readonly property color _effectiveButtonColor:
                     Theme.glassChrome ? Theme.chromeFill(buttonColor) : buttonColor
 
+                readonly property color _contentColor:
+                    Theme.contentColorOn(_effectiveButtonColor, Theme.primaryContrastColor)
+
                 color: btnArea.isPressed ? Qt.darker(_effectiveButtonColor, 1.2) : _effectiveButtonColor
                 Accessible.ignored: true
                 clip: true
@@ -181,14 +181,14 @@ LayoutWidgetItem {
                         layer.enabled: true
                         layer.effect: MultiEffect {
                             colorization: 1.0
-                            colorizationColor: Theme.surfaceColor
+                            colorizationColor: btn._contentColor
                         }
                     }
 
                     Text {
                         anchors.verticalCenter: parent.verticalCenter
                         text: btn._label
-                        color: Theme.actionButtonContentColor
+                        color: btn._contentColor
                         font: Theme.captionFont
                         Accessible.ignored: true
                     }

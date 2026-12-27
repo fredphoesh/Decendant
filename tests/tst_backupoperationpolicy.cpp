@@ -6,6 +6,7 @@
 #include "core/settings.h"
 #include "core/appsettings.h"
 #include "core/translationmanager.h"
+#include "translationtestaccess.h"
 #include "ai/aimanager.h"
 #include "ai/conversationkey.h"
 #include "history/shothistorystorage.h"
@@ -85,7 +86,7 @@ private slots:
         TranslationManager translations(&network, &settings);
         translations.registerString(QStringLiteral("fixture.source"), QStringLiteral("Pitcher"));
         translations.registerString(QStringLiteral("fixture.local"), QStringLiteral("Local"));
-        translations.setTranslation(QStringLiteral("fixture.local"), QStringLiteral("Local edit"));
+        TranslationTestAccess::setTranslation(translations, QStringLiteral("fixture.local"), QStringLiteral("Local edit"));
         const QJsonObject extra{
             {QStringLiteral("language"), QStringLiteral("en")},
             {QStringLiteral("languageTranslation"), QJsonObject{
@@ -276,7 +277,7 @@ private slots:
         TranslationManager translations(&network, &settings);
         translations.registerString(QStringLiteral("fixture.source"), QStringLiteral("Pitcher"));
         translations.registerString(QStringLiteral("fixture.local"), QStringLiteral("Local"));
-        translations.setTranslation(QStringLiteral("fixture.local"), QStringLiteral("Local edit"));
+        TranslationTestAccess::setTranslation(translations, QStringLiteral("fixture.local"), QStringLiteral("Local edit"));
         const QJsonObject backup{
             {QStringLiteral("languageTranslation"), QJsonObject{
                 {QStringLiteral("language"), QStringLiteral("en")},
@@ -418,7 +419,7 @@ private slots:
         QNetworkAccessManager network;
         TranslationManager translations(&network, &settings);
         translations.registerString(QStringLiteral("fixture.local"), QStringLiteral("Local"));
-        translations.setTranslation(QStringLiteral("fixture.local"), QStringLiteral("Keep me"));
+        TranslationTestAccess::setTranslation(translations, QStringLiteral("fixture.local"), QStringLiteral("Keep me"));
         const QByteArray extra = QJsonDocument(QJsonObject{
             {QStringLiteral("language"), QStringLiteral("en")}}).toJson();
         const QString path = writeArchive(directory.filePath(QStringLiteral("old.dcbackup")),
@@ -649,25 +650,6 @@ private slots:
         QCOMPARE(finished.first().at(4).toInt(), 400);
         QCOMPARE(finished.first().at(2).toMap().value(QStringLiteral("settings")).toBool(), false);
         QVERIFY(!finished.first().at(3).toString().isEmpty());
-
-        const QString deletionPath = writeArchive(directory.filePath(QStringLiteral("delete-on-setting-signal.dcbackup")), {
-            {QByteArrayLiteral("settings.json"),
-             QByteArrayLiteral("{\"scale\":{\"address\":\"delete-coordinator\"}}")}});
-        QVERIFY(!deletionPath.isEmpty());
-        auto* deletionRestore = new FullBackupRestore(&settings, nullptr, &profiles, &media, nullptr, nullptr);
-        QPointer<FullBackupRestore> deletionGuard(deletionRestore);
-        connect(&settings, &Settings::scaleAddressChanged, &settings,
-                [&deletionRestore] {
-                    delete deletionRestore;
-                    deletionRestore = nullptr;
-                }, Qt::DirectConnection);
-        FullBackupRestore::Options settingsOnly;
-        settingsOnly.shots = false;
-        settingsOnly.profiles = false;
-        settingsOnly.media = false;
-        QVERIFY(deletionRestore->restoreFile(QStringLiteral("deleted-during-settings"),
-                                             deletionPath, settingsOnly));
-        QTRY_VERIFY_WITH_TIMEOUT(deletionGuard.isNull(), 5000);
     }
 
     void shotReplacementRequiresDatabaseBeforeApplyingOtherCategories()

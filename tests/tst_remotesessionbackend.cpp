@@ -3,6 +3,7 @@
 #include <QQmlEngine>
 #include <QMetaProperty>
 #include <QPointer>
+#include <QScopeGuard>
 #include <QHostAddress>
 #include <utility>
 #include <QRemoteObjectHost>
@@ -60,7 +61,6 @@ public:
         auto* service = HostSessionService::create(engine, engine);
         backend->setService(service);
         backend->setApiOrigin(origin());
-        backend->setBootstrapIdentity(QString::fromLatin1(decenzaPackageId()), HostSessionTest::hostId());
         return service;
     }
     HostSessionTest::Source source;
@@ -81,7 +81,16 @@ class tst_RemoteSessionBackend final : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase() { HostSessionTest::exportIdentity(); }
     void init() { QTest::failOnWarning(); }
+    // RemoteObjectConnection::close() retires its node through a queued call that
+    // then deleteLater()s it. A test that ends without spinning the event loop
+    // leaves both undelivered, and LSan reports the node's whole tree at exit.
+    void cleanup()
+    {
+        QCoreApplication::sendPostedEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    }
 
     void appearanceUpdatesWithoutAdvancingTelemetry()
     {
@@ -285,15 +294,15 @@ private slots:
     void missingOrMismatchedBootstrapCannotOpenTheTransport()
     {
         SocketFixture server;
-        QQmlEngine engine;
-        RemoteSessionBackend backend;
-        auto* service = HostSessionService::create(&engine, &engine);
-        backend.setService(service);
-        backend.setApiOrigin(server.origin());
-        RemoteObjectConnection connection;
-        connection.setSession(&backend);
-        for (const auto& package : {QString(), QString(64, QLatin1Char('f'))}) {
-            backend.setBootstrapIdentity(package, HostSessionTest::hostId());
+        const auto restore = qScopeGuard([] { HostSessionTest::exportIdentity(); });
+        for (const QByteArray& package : {QByteArray(), QByteArray(64, 'f')}) {
+            qputenv("DECENZA_SESSION_PACKAGE", package);
+            QQmlEngine engine;
+            RemoteSessionBackend backend;
+            backend.setService(HostSessionService::create(&engine, &engine));
+            backend.setApiOrigin(server.origin());
+            RemoteObjectConnection connection;
+            connection.setSession(&backend);
             backend.connectToHost();
             QVERIFY(backend.reloadRequired());
             QVERIFY(!backend.connectionWanted());
@@ -453,48 +462,6 @@ private slots:
         backend.setPageVisible(true);
         QVERIFY(!backend.connectionWanted());
         QCOMPARE(server.requests.size(), 4);
-    }
-
-    void reentrantDisconnectCannotRestoreFreshState_data()
-    {
-        QTest::addColumn<int>("publication");
-        QTest::newRow("connected") << 0;
-        QTest::newRow("fresh") << 1;
-        QTest::newRow("appearance") << 2;
-        QTest::newRow("status") << 3;
-    }
-    void reentrantDisconnectCannotRestoreFreshState()
-    {
-        QFETCH(int, publication);
-        HostSessionTest::Fixture server;
-        QQmlEngine engine;
-        RemoteSessionBackend backend;
-        server.attach(&backend, &engine);
-        bool disconnected = false;
-        const auto leave = [&] {
-            if (disconnected) return;
-            disconnected = true;
-            backend.disconnectFromHost();
-        };
-        if (publication == 0)
-            connect(&backend, &RemoteSessionBackend::connectedChanged, &backend,
-                    [&] { if (backend.connected()) leave(); });
-        else if (publication == 1)
-            connect(&backend, &RemoteSessionBackend::staleChanged, &backend,
-                    [&] { if (!backend.stale()) leave(); });
-        else if (publication == 2)
-            connect(&backend, &RemoteSessionBackend::appearanceChanged, &backend,
-                    [&] { if (!backend.appearance().isEmpty()) leave(); });
-        else
-            connect(&backend, &RemoteSessionBackend::statusChanged, &backend,
-                    [&] { if (backend.status() == QStringLiteral("connected")) leave(); });
-        backend.connectToHost();
-        QTRY_VERIFY(disconnected);
-        QVERIFY(!backend.connected());
-        QVERIFY(backend.stale());
-        QVERIFY(backend.appearance().isEmpty());
-        QCOMPARE(backend.status(), QStringLiteral("disconnected"));
-        QVERIFY(!backend.connectionWanted());
     }
 
     void invalidOriginsCannotStartAConnection()

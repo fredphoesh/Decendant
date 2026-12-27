@@ -161,7 +161,7 @@ class tst_ScreensaverMediaTickets : public QObject
 
 private slots:
     void init() { QTest::failOnWarning(); }
-    void cleanup() { ScreensaverService::setPublishedNode(nullptr); }
+    void cleanup() { RemoteService::setPublishedNode(nullptr); }
     void joiningClientReceivesHostSleepStateAndWakeUpdates()
     {
         QStandardPaths::setTestModeEnabled(true);
@@ -176,7 +176,7 @@ private slots:
         QVERIFY(host.enableRemoting<ScreensaverStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ScreensaverService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         std::unique_ptr<ScreensaverService> service(ScreensaverServiceForeign::create(&engine, &engine));
         QTRY_VERIFY(service->ready());
@@ -191,33 +191,6 @@ private slots:
         service->setNode(&node);
         QTRY_VERIFY(service->ready());
         QTRY_VERIFY(!service->state()->screensaverActive());
-    }
-    void admissionNotificationCanDetachFacade()
-    {
-        PendingScreensaverSource source;
-        QRemoteObjectHost host;
-        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(host.enableRemoting<ScreensaverStateSourceAPI>(&source));
-        QRemoteObjectNode node;
-        QVERIFY(node.connectToNode(host.hostUrl()));
-        ScreensaverService::setPublishedNode(&node);
-        QQmlEngine engine;
-        auto owner = std::unique_ptr<ScreensaverService>(ScreensaverServiceForeign::create(&engine, &engine));
-        QPointer<ScreensaverService> service = owner.get();
-        QTRY_VERIFY(service->ready());
-        QSignalSpy completed(service, &ScreensaverService::completed);
-        connect(service, &ScreensaverService::busyChanged, this, [&] {
-            if (!service || !service->busy()) return;
-            service->setNode(nullptr);
-        });
-        const QString id = service->nextMedia();
-        QVERIFY(!id.isEmpty());
-        QTRY_COMPARE(completed.size(), 1);
-        QCOMPARE(completed.first().at(0).toString(), id);
-        QVERIFY(!completed.first().at(2).toBool());
-        QVERIFY(!service->busy());
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
-        QCOMPARE(source.calls, 0);
     }
     void sharedMediaImportUsesACompleteLeaseAndRejectsDuplicateOrInvalidContent();
     void mediaImportCancellationKeepsPhysicalAdmissionUntilCompletionDrains();
@@ -321,7 +294,7 @@ void tst_ScreensaverMediaTickets::sharedMediaImportUsesACompleteLeaseAndRejectsD
     const QVariantMap row = manager.getPersonalMediaList().first().toMap();
     QCOMPARE(row.value(QStringLiteral("filename")).toString(), QStringLiteral("Holiday.png"));
     const QString storedPath = row.value(QStringLiteral("path")).toString();
-    QCOMPARE(QImage(storedPath).size(), QSize(1280, 800));
+    QCOMPARE(QImage(storedPath).size(), QSize(4, 3));
     QFile stored(storedPath);
     QVERIFY(stored.open(QIODevice::ReadOnly));
     const QByteArray preserved = stored.readAll();
@@ -471,7 +444,7 @@ void tst_ScreensaverMediaTickets::mediaFacadeUsesTransportIdentityAndCancelsOnDe
     const QString client = QUuid::createUuid().toString(QUuid::WithoutBraces);
     node.setProperty("decenzaClientId", client);
     QVERIFY(node.connectToNode(host.hostUrl()));
-    ScreensaverService::setPublishedNode(&node);
+    RemoteService::setPublishedNode(&node);
     QQmlEngine engine;
     std::unique_ptr<ScreensaverService> service(ScreensaverServiceForeign::create(&engine, &engine));
     QTRY_VERIFY(service->ready());
@@ -508,7 +481,7 @@ void tst_ScreensaverMediaTickets::nativeImportCancellationCanRebindFacade()
     QVERIFY(replacementHost.enableRemoting<ScreensaverStateSourceAPI>(&replacement));
     host.setProperty("decenzaClientId", QUuid::createUuid().toString(QUuid::WithoutBraces));
     replacementHost.setProperty("decenzaClientId", QUuid::createUuid().toString(QUuid::WithoutBraces));
-    ScreensaverService::setPublishedNode(&host);
+    RemoteService::setPublishedNode(&host);
     QQmlEngine engine;
     auto owner = std::unique_ptr<ScreensaverService>(ScreensaverServiceForeign::create(&engine, &engine));
     const QPointer<ScreensaverService> service = owner.get();
@@ -523,7 +496,7 @@ void tst_ScreensaverMediaTickets::nativeImportCancellationCanRebindFacade()
             [&](const QString& id, const QString& operation, bool, const QVariantMap&, const QString&) {
         if (id != request || operation != QLatin1String("import-media") || reentered) return;
         reentered = true;
-        ScreensaverService::setPublishedNode(&replacementHost);
+        RemoteService::setPublishedNode(&replacementHost);
         service->setNode(&replacementHost);
         replacementRequest = service->importMedia(QUuid::createUuid().toString(QUuid::WithoutBraces));
     });

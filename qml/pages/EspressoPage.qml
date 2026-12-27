@@ -1,7 +1,5 @@
-// The two extraction-view Components read this file's `espressoPage` id; Bound makes it
-// statically resolvable. Neither takes an injected model role, so nothing here needs a
-// `required property`. (The `layer.effect` blocks read only `Theme`, a singleton, so
-// they need nothing from the pragma.)
+// The two extraction-view Components read `espressoPage`. Neither takes an injected
+// model role, so nothing here needs a `required property`.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -15,9 +13,7 @@ import "../components/OperationNavigationPolicy.js" as NavigationPolicy
 
 T.Page {
     id: espressoPage
-    // Declarative so it re-evaluates on a language change. This used to be an
-    // imperative assignment in onCompleted/onActivated, which ran once and left
-    // page titles in the previous language until you navigated away and back.
+    // Declarative so it re-evaluates on a language change.
     readonly property string pageTitle: ProfileService.currentProfileSummary.name || ""
 
     objectName: "espressoPage"
@@ -30,9 +26,11 @@ T.Page {
 
     readonly property bool canAdjustExtraction: MachineState.phase === MachineState.Phase.Preinfusion ||
                                                MachineState.phase === MachineState.Phase.Pouring
-    readonly property bool machineActionPending: Object.keys(pendingMachineActions).length > 0
+    // Target steps don't count: quick taps in the web client, and Stop, outrun their replies.
+    readonly property bool machineActionPending: Object.keys(pendingMachineActions).some(
+        id => pendingMachineActions[id].operation !== "bump-target-weight")
 
-    // Frame name shown in the phase pill; updated on every frame change.
+    // Frame name shown in the phase pill.
     property string displayedFrameName: ""
     property var pendingMachineActions: ({})
 
@@ -41,7 +39,6 @@ T.Page {
     // Number of cases getAccessibilityValue() answers; keep in step with its switch.
     readonly property int accessibilityValueCount: 7
 
-    // Enable keyboard focus for the page
     focus: true
 
     StackView.onActivated: {
@@ -49,7 +46,6 @@ T.Page {
         espressoBackButton.forceActiveFocus()
     }
 
-    // Accessibility: get current value for announcement
     function getAccessibilityValue(index) {
         switch (index) {
             case 0: // Frame
@@ -75,7 +71,6 @@ T.Page {
         }
     }
 
-    // Accessibility: announce next value
     function announceNextValue() {
         accessibilityValueIndex = (accessibilityValueIndex + 1) % accessibilityValueCount
         if (typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled) {
@@ -83,7 +78,6 @@ T.Page {
         }
     }
 
-    // Accessibility: announce previous value
     function announcePreviousValue() {
         accessibilityValueIndex = (accessibilityValueIndex - 1 + accessibilityValueCount) % accessibilityValueCount
         if (typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled) {
@@ -91,7 +85,6 @@ T.Page {
         }
     }
 
-    // Accessibility: announce full status
     function announceFullStatus() {
         if (typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled) {
             let status = TranslationManager.translate("espresso.accessible.shotStatus", "Shot status.") + " "
@@ -109,11 +102,8 @@ T.Page {
         : TranslationManager.translate("espresso.accessible.stopShot", "Stop espresso shot")
 
     function stopAndGoBack() {
-        // A target change can still be awaiting its remote reply when Stop is tapped.
-        for (const id of Object.keys(pendingMachineActions)) {
-            if (pendingMachineActions[id].operation !== "bump-target-weight")
-                return
-        }
+        if (machineActionPending)
+            return
         // A drink's hot water shown in the cup: Stop stops the water. Checked
         // first because Skip clears the cup-view flag while the water still runs.
         // A successful stop needs no navigation here: the hot water ending does it.
@@ -138,7 +128,7 @@ T.Page {
     }
 
     function requestMachineAction(operation, argument) {
-        if (Object.keys(pendingMachineActions).length > 0)
+        if (machineActionPending)
             return
         let requestId = ""
         if (operation === "bump-target-weight")
@@ -164,11 +154,9 @@ T.Page {
     }
     StatusToast { id: actionToast; error: true }
 
-    // Keyboard shortcuts to stop and go back
     Keys.onEscapePressed: espressoPage.stopAndGoBack()
     Keys.onSpacePressed: espressoPage.stopAndGoBack()
 
-    // Additional keyboard navigation for accessibility
     Keys.onPressed: function(event) {
         if (typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled) {
             if (event.key === Qt.Key_Left) {
@@ -182,7 +170,6 @@ T.Page {
                 event.accepted = true
             }
         }
-        // Backspace also goes back
         if (event.key === Qt.Key_Backspace) {
             espressoPage.stopAndGoBack()
             event.accepted = true
@@ -191,12 +178,10 @@ T.Page {
 
     // ========== ACCESSIBILITY ANNOUNCEMENTS ==========
 
-    // Helper to check if accessibility announcements are enabled
     function accessibilityEnabled() {
         return typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled
     }
 
-    // Get phase announcement text
     function getPhaseAnnouncement(phase) {
         switch (phase) {
             case MachineState.Phase.EspressoPreheating:
@@ -328,7 +313,6 @@ T.Page {
         }
     }
 
-    // Extraction view mode setting
     readonly property string extractionViewMode: RecipeContext.preferences.espressoExtractionView || "chart"
     readonly property bool showPhaseIndicator: RecipeContext.preferences.espressoShowPhaseIndicator !== false
     readonly property bool showStats: RecipeContext.preferences.espressoShowStats !== false
@@ -748,7 +732,7 @@ T.Page {
             Text {
                 anchors.centerIn: parent
                 text: TranslationManager.translate("espresso.button.stop", "STOP")
-                color: Theme.primaryContrastColor
+                color: Theme.textOnFill(Theme.errorColor)
                 font.pixelSize: Theme.scaled(24)
                 font.weight: Font.Bold
                 Accessible.ignored: true
@@ -781,7 +765,6 @@ T.Page {
             text: TranslationManager.translate("drinkSequence.button.skip", "Skip")
             icon.source: MachineControlService.pendingDrinkStep === MachineControlService.DrinkStep.Espresso
                          ? "qrc:/icons/espresso.svg" : "qrc:/icons/water.svg"
-            tintIcon: true
             iconAfterText: true
             accessibleName: MachineControlService.pendingDrinkStep === MachineControlService.DrinkStep.Espresso
                             ? TranslationManager.translate("drinkSequence.accessible.skipEspresso", "Skip espresso")

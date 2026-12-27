@@ -2,12 +2,7 @@
 
 #include <QMetaObject>
 #include <QRemoteObjectNode>
-#include <QUuid>
 #include <utility>
-
-namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
-}
 
 VisualizerProfileImportService::VisualizerProfileImportService(QRemoteObjectNode* node,
                                                                QObject* parent)
@@ -22,19 +17,11 @@ VisualizerProfileImportService::~VisualizerProfileImportService()
         disconnect(m_state, nullptr, this, nullptr);
 }
 
-void VisualizerProfileImportService::setPublishedNode(QRemoteObjectNode* node)
-{
-    s_publishedNode = node;
-}
 
-QRemoteObjectNode* VisualizerProfileImportService::publishedNode()
-{
-    return s_publishedNode;
-}
 
 bool VisualizerProfileImportService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 bool VisualizerProfileImportService::ready() const
@@ -154,11 +141,6 @@ void VisualizerProfileImportService::failPending()
     m_duplicateRequestId.clear();
     m_duplicateResolutionPendingId.clear();
     m_cancelledRequests.clear();
-}
-
-QString VisualizerProfileImportService::newRequestId() const
-{
-    return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
 QString VisualizerProfileImportService::execute(const QString& operation,

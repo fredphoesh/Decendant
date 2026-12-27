@@ -587,7 +587,7 @@ strength of a real runtime failure, and this document repeated it as an unexplai
 qmlcachegen defect. PR Kulitorum/Decenza#1714 established there was no defect: the failure was the
 cross-file cache staleness described above — `Theme.qml` recompiled typed while
 every caller's cached unit still called it as `var`. All seven are annotated now.
-See `qml/Theme.qml:413`, which keeps the account so the ban is not reinstated from
+See `qml/Theme.qml:333`, which keeps the account so the ban is not reinstated from
 memory. **An unexplained mechanism is a reason to keep investigating, not a reason
 to write a ban into a reference doc.**
 
@@ -671,7 +671,7 @@ numeric readouts on `DE1Device.pressure` / `.flow` / `.temperature` /
 
 This paragraph used to end "every one of them is interpreted and always will be —
 `DE1Device` is a context property, structurally out of AOT's reach." **That is no
-longer true.** `DE1Device` is a QML singleton (`contextsingletons_qml.h:185-190`)
+longer true.** `DE1Device` is a QML singleton (`contextsingletons_qml.h:169-182`)
 and only **3** skips in the whole tree now mention it, so those readouts are
 compiled rather than structurally excluded.
 

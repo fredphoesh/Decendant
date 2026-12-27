@@ -1,30 +1,23 @@
-// The 30-trace and phase-label delegates read this file's ids (`chart`,
-// `timeAxis`, `graphsView`); Bound makes them statically resolvable. Both already
-// declare their one injected role, `modelData`, required, so Bound cannot break role
-// injection here.
+// The trace and phase-label delegates read this file's ids; both declare `modelData`
+// required, so Bound cannot break role injection here.
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtGraphs
 import Decenza
 import "GraphUtils.js" as GraphUtils
+import "ProfileStepText.js" as ProfileStepText
 
-// Outer Item wraps the GraphsView so every trace overlay (visible shots × curves),
-// the Canvas phase markers, the crosshair and the phase labels render
-// as siblings on top of the chart. GraphsView's scene-graph paints over any
-// direct QQuickItem children — overlays must be siblings, not children.
+// GraphsView's scene graph paints over its direct QQuickItem children, so every
+// overlay is a sibling of it, not a child.
 Item {
     id: chart
 
-    // Shot comparison model
     property var comparisonModel: null
-
-    // Curve visibility is shared with the live and history graphs — it binds straight to
-    // SettingsGraph rather than mirroring it into local properties.
 
     property bool advancedMode: Settings.graph.advancedMode
 
-    // Factor applied to the flow-family traces before plotting (1, 2 or 3).
+    // Flow-family trace multiplier: 1, 2 or 3.
     property int flowMultiplier: Settings.graph.flowMultiplier
 
     // Shots hidden from the graph, by shot id: paging and re-basing reuse column
@@ -58,10 +51,12 @@ Item {
     // Phase marker data: [{shotIdx, time, label, phaseIndex}]
     property var phaseData: []
 
-    // Per-phase colors (index = phaseIndex % count)
-    readonly property var phaseColors: ["#FFD600", "#E91E63", "#00E5FF", "#76FF03", "#FF6D00"]
+    // The same five hues, deep enough to read on a light plot.
+    readonly property var phaseColors: GraphUtils.isDark(Theme)
+        ? ["#FFD600", "#E91E63", "#00E5FF", "#76FF03", "#FF6D00"]
+        : ["#A07800", "#D81B60", "#00838F", "#4C8C00", "#E65100"]
 
-    // Hidden phase labels: {label: true} means hidden
+    // {label: true} means hidden
     property var hiddenPhaseLabels: ({})
     function togglePhaseLabel(label) {
         hiddenPhaseLabels = GraphUtils.toggledPhaseLabels(hiddenPhaseLabels, label)
@@ -79,22 +74,13 @@ Item {
     // would resolve the RHS to its own `graphsView` property.
     readonly property alias graphsViewRef: graphsView
 
-    // Re-export the GraphsView's plot rect for parent pages that hit-test
-    // against it (e.g. the comparison page tap-to-inspect overlay).
+    // For parent pages that hit-test against the plot (tap-to-inspect).
     readonly property rect plotArea: graphsView.plotArea
 
-    // === Curve definitions driving the 3-shot × 10-curve Repeater ===
-    //
-    // Each curve names the model accessor key, the axisY holder to map against,
-    // its colour, stroke width, the show-flag gating visibility, and whether it
-    // is advanced-mode-only. Per-curve y-value transforms (currently just the
-    // /5 weight rescale) live in `_curvePoints()` as a key-dispatched branch.
-    //
-    // Axis is stored as a string key, not a direct id reference: this property
-    // initialiser runs before GraphsView and its child ValueAxes are constructed,
-    // so direct ids would resolve to null and the `var` binding wouldn't re-fire
-    // when the axes appear. The delegate calls chart._axisFor(curveDef.axisKey)
-    // at bind time, by which point every axis id is valid.
+    // === Curve definitions ===
+    // Axis is a string key, not an id: this initialiser runs before the ValueAxes
+    // exist, so an id would be null and the `var` binding would not re-fire.
+    // The delegate resolves it through _axisFor() at bind time.
     readonly property var _curves: [
         { key: "pressure",              axisKey: "pressure", color: Theme.pressureColor,             width: Theme.graphLineWidth,                 advanced: false, showFlag: "showPressure" },
         { key: "flow",                  axisKey: "flow"    , color: Theme.flowColor,                 width: Theme.graphLineWidth,                 advanced: false, showFlag: "showFlow" },
@@ -122,20 +108,14 @@ Item {
         }
     }
 
-    // Per-shot stroke styles. Shot 0 solid, 1 dashed, 2 dash-dot — matches the
-    // legacy Qt Charts comparison view that used Qt.SolidLine / DashLine / DashDotLine.
     readonly property var _shotStyles: [
         { dashed: false, pattern: [4, 4] },
         { dashed: true,  pattern: [6, 5] },
         { dashed: true,  pattern: [10, 4, 2, 4] }
     ]
 
-    // Fetch a curve's points for a given shot, applying any per-curve transform
-    // (currently just the /5 weight rescale). _dataVersion is read so the
-    // binding re-fires when comparisonModel.shotsChanged emits (shotCount is
-    // its NOTIFY-attached read property). Static dispatch on the curve key —
-    // QML's Q_INVOKABLE bracket-access doesn't reliably work cross-version,
-    // so we call each accessor by name.
+    // Each accessor is called by name: bracket access to a Q_INVOKABLE is not
+    // reliable across Qt versions.
     function _curvePoints(shotIdx, key) {
         var _ = _dataVersion
         if (!comparisonModel) return []
@@ -163,14 +143,11 @@ Item {
         return moved
     }
 
-    // Monotonic counter bumped on every shotsChanged emission — used as a
-    // read-dependency in every points binding so they re-evaluate then.
-    // Binding to comparisonModel.shotCount is insufficient because the window
-    // navigation (shiftWindowLeft/Right) often keeps the count constant while
-    // the underlying displayShots vector is replaced.
+    // Bumped on every shotsChanged and read by every points binding. shotCount is
+    // not enough: shiftWindowLeft/Right replace displayShots and often keep the count.
     property int _dataVersion: 0
 
-    // === Axis fitting (timeAxis stretches to maxTime + padding; dCdtAxis fits the data) ===
+    // === Axis fitting ===
 
     function _updateTimeAxis() {
         if (!comparisonModel) return
@@ -184,9 +161,7 @@ Item {
         var maxOffset = 0
         for (let oi = 0; oi < comparisonModel.shotCount; oi++) maxOffset = Math.max(maxOffset, _offsetFor(oi))
         var axisEnd = Math.max(comparisonModel.maxTime + maxOffset, markerMaxTime)
-        // Fit to data with a 5 s floor — short shots still fill the plot. Match
-        // ShotGraph/SteamGraph dynamic tickInterval so labels stay readable from
-        // a 5 s pour through a 60 s+ extraction.
+        // Tick step as in ShotGraph/SteamGraph, readable from a 5 s pour to a 60 s+ extraction.
         timeAxis.max = Math.max(5, GraphUtils.paddedAxisEnd(axisEnd, graphsView.plotArea.width, Theme.scaled(5)))
         timeAxis.tickInterval = GraphUtils.niceTimeAxisStep(timeAxis.max)
     }
@@ -213,8 +188,7 @@ Item {
         dCdtAxis.min = dCdtMin < 0 ? -Math.abs(dCdtMin) * 1.15 : 0
     }
 
-    // Build phaseData + hiddenPhaseLabels, and seed the inspect crosshair at
-    // the second-to-last phase (the default-visible one).
+    // Also seeds the crosshair at the second-to-last phase, the default-visible one.
     function _rebuildPhaseData() {
         if (!comparisonModel) { phaseData = []; return }
 
@@ -224,15 +198,14 @@ Item {
             let markers = comparisonModel.getPhaseMarkers(pi)
             for (let mi = 0; mi < markers.length; mi++) {
                 let lbl = markers[mi].label
-                if (lbl === "Start") continue  // redundant — always 0.0s
-                if (lbl === "End") continue    // only added on SAW stops; inconsistent
+                if (!GraphUtils.isStep(lbl)) continue
                 if (phaseIndexMap[lbl] === undefined) phaseIndexMap[lbl] = nextPhaseIndex++
-                phases.push({ shotIdx: pi, time: markers[mi].time + _offsetFor(pi), label: lbl, phaseIndex: phaseIndexMap[lbl] })
+                phases.push({ shotIdx: pi, time: markers[mi].time + _offsetFor(pi), label: lbl, phaseIndex: phaseIndexMap[lbl],
+                              endedBy: markers[mi].endedBy })
             }
         }
         phaseData = phases
 
-        // Default visibility: hide all phase labels except the last 2 unique ones.
         var uniqueLabels = []
         var seenLabels = {}
         for (let ui = 0; ui < phases.length; ui++) {
@@ -245,7 +218,7 @@ Item {
         }
         hiddenPhaseLabels = hidden
 
-        // Seed crosshair at the default-visible second-to-last phase, averaged across shots.
+        // Averaged across shots.
         if (uniqueLabels.length >= 2) {
             let targetLabel = uniqueLabels[uniqueLabels.length - 2]
             let timeSum = 0, timeCount = 0
@@ -285,7 +258,6 @@ Item {
         inspectShotValues = shotValues
         inspecting = true
 
-        // Accessibility announcement
         var parts = [time.toFixed(1) + "s"]
         for (let s = 0; s < shotValues.length; s++) {
             let sv = shotValues[s]
@@ -349,7 +321,7 @@ Item {
     GraphsView {
         id: graphsView
         anchors.fill: parent
-        theme: DecenzaGraphsTheme {}
+        theme: DecenzaGraphsTheme { graphStyle: Theme }
 
         axisX: timeAxis
         axisY: pressureAxis
@@ -363,11 +335,10 @@ Item {
             tickInterval: 10
             subTickCount: 0
             labelFormat: "%.0f"
-            titleText: "Time (s)"
+            titleText: TranslationManager.translate("graph.axis.time", "Time (s)")
         }
 
-        // Pressure/Flow/WeightFlow axis (left Y). When resistance/conductance/Darcy
-        // are enabled, expand the axis to [0, 20] so they don't visually clip.
+        // Expanded so resistance/conductance/Darcy do not clip.
         ValueAxis {
             id: pressureAxis
             readonly property bool hasAdvancedCurve: chart.advancedMode
@@ -384,44 +355,32 @@ Item {
     }
 
     // === HIDDEN RIGHT-AXIS RANGES ===
-    // Invisible axes the series map through (a series may carry its own axisY since
-    // Qt 6.10). A hidden axis reserves no plot space (axisrenderer.cpp:1082).
+    // A series may carry its own axisY since Qt 6.10.
 
-    // Flow-family mapping, tracking the pressure axis so one multiplier drives both.
-    //
-    // Note this axis also inherits the pressure axis's expansion to 20 under advanced
-    // curves, which shrinks the flow trace by 40% — inherited behaviour from when flow was
-    // plotted on the pressure axis directly, not something the multiplier introduces.
-    ValueAxis {
+    // Tracks the pressure axis so one multiplier drives both. It also inherits the
+    // expansion to 20 under advanced curves, which shrinks the flow trace by 40%.
+    HiddenValueAxis {
         id: flowAxis
-        visible: false
         min: pressureAxis.min
         max: pressureAxis.max / chart.flowMultiplier
     }
 
-    ValueAxis {
+    HiddenValueAxis {
         id: tempAxis
-        visible: false
         min: 40
         max: 100
     }
 
-    ValueAxis {
+    HiddenValueAxis {
         id: weightAxis
-        visible: false
         min: 0
-        // Weight points are pre-divided by 5 in _curvePoints() (so 60 g → 12),
-        // then mapped against this 0–12 axis so 60 g lands at the top — same
-        // visual height as 12 bar on the left axis. Matches the legacy
-        // weightAxis range in the Qt Charts comparison view.
+        // _curvePoints() divides weight by 5, so 60 g lands level with 12 bar.
         max: 12
     }
 
-    // Initial values only — _updateDCdtAxis() rewrites min/max from the actual
-    // data range every time shotsChanged fires.
-    ValueAxis {
+    // Initial values only; _updateDCdtAxis() fits min/max to the data.
+    HiddenValueAxis {
         id: dCdtAxis
-        visible: false
         min: 0
         max: 20
     }
@@ -478,6 +437,7 @@ Item {
         Connections {
             target: chart
             function onPhaseDataChanged()         { phaseCanvas.requestPaint() }
+            function onPhaseColorsChanged()       { phaseCanvas.requestPaint() }
             function onHiddenPhaseLabelsChanged() { phaseCanvas.requestPaint() }
             function onHiddenShotsChanged()       { phaseCanvas.requestPaint() }
         }
@@ -499,21 +459,30 @@ Item {
         }
     }
 
-    // Phase labels sit on line 0 unless they would run into the label before
-    // them, then drop a line: two phases a second apart used to print on top of
-    // each other ("Infu" over "Pouring").
+    // What ended a step, beside its name.
+    function _phaseEnding(pd) {
+        return Settings.graph.showStepEndings
+            ? ProfileStepText.reached(pd.endedBy, TranslationManager.translate) : null
+    }
+
+    // A label that would run into the one before it drops a line.
     FontMetrics { id: phaseLabelMetrics; font: Theme.captionFont }
+    FontMetrics {
+        id: phaseEndingMetrics
+        font: Qt.font({ families: Theme.fontFamilies, pixelSize: Theme.captionFont.pixelSize, bold: true })
+    }
     readonly property var phaseLabelLines: {
         var shown = []
         for (let i = 0; i < phaseData.length; i++) {
             let pd = phaseData[i]
-            if (pd.shotIdx === 0 && !hiddenPhaseLabels[pd.label]) shown.push({ i: i, time: pd.time, label: pd.label })
+            if (pd.shotIdx === 0 && !hiddenPhaseLabels[pd.label]) shown.push({ i: i, time: pd.time, label: pd.label, ending: _phaseEnding(pd) })
         }
         shown.sort(function(a, b) { return a.time - b.time })
         var lines = {}, lineEnds = []
         for (let k = 0; k < shown.length; k++) {
             let x = (shown[k].time / timeAxis.max) * graphsView.plotArea.width
             let w = phaseLabelMetrics.advanceWidth(shown[k].label) + Theme.scaled(6)
+            if (shown[k].ending) w += phaseEndingMetrics.advanceWidth(shown[k].ending.text) + Theme.scaled(4)
             let line = 0
             while (line < lineEnds.length && lineEnds[line] > x) line++
             lineEnds[line] = x + w
@@ -522,24 +491,42 @@ Item {
         return { lines: lines, count: lineEnds.length }
     }
 
-    // Phase label text (shown at top of plot area, shot 0 only to avoid duplicates)
+    // Phase labels, shot 0 only to avoid duplicates
     Repeater {
         model: chart.phaseData
-        Text {
+        Row {
+            id: phaseLabel
             required property var modelData
             required property int index
+            readonly property var ending: chart._phaseEnding(modelData)
             visible: modelData.shotIdx === 0 && !chart.hiddenPhaseLabels[modelData.label]
+            spacing: Theme.scaled(4)
             x: graphsView.plotArea.x + (modelData.time / timeAxis.max) * graphsView.plotArea.width + Theme.scaled(2)
             y: graphsView.plotArea.y + (chart.phaseLabelLines.lines[index] || 0) * phaseLabelMetrics.height
-            text: modelData.label
-            font: Theme.captionFont
-            color: chart.phaseColors[modelData.phaseIndex % chart.phaseColors.length]
             opacity: 0.9
             z: 6
+            Text {
+                text: phaseLabel.modelData.label
+                font: Theme.captionFont
+                color: chart.phaseColors[phaseLabel.modelData.phaseIndex % chart.phaseColors.length]
+            }
+            Text {
+                visible: !!phaseLabel.ending
+                text: phaseLabel.ending?.text ?? ""
+                font: phaseEndingMetrics.font
+                color: ProfileStepText.quantityColor(phaseLabel.ending?.quantity ?? "", Theme)
+
+                Rectangle {
+                    z: -1
+                    anchors.fill: parent
+                    anchors.margins: Theme.scaled(-1)
+                    radius: Theme.scaled(2)
+                    color: GraphUtils.labelPlate(Theme)
+                }
+            }
         }
     }
 
-    // Crosshair vertical line
     Rectangle {
         id: crosshairLine
         visible: chart.inspecting

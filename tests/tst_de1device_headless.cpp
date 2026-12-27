@@ -2,6 +2,7 @@
 
 #include "ble/de1device.h"
 #include "ble/protocol/de1characteristics.h"
+#include "machine/models/machinemodels.h"
 #include "mocks/MockTransport.h"
 
 // Guards the GHC "headless" gate default (PR Kulitorum/Decenza#1470). m_isHeadless means "the
@@ -61,6 +62,12 @@ private slots:
         f.device.parseStateInfo(statePayload(DE1::State::Idle, DE1::SubState::Ready));
         f.device.parseStateInfo(QByteArray(1, '\0'));  // a Sleep byte with no substate
         QCOMPARE(f.device.state(), DE1::State::Idle);
+    }
+
+    void aScanRecognisesTheMachinesByName() {
+        QVERIFY(MachineModels::isMachineBluetoothName(QStringLiteral("DE1")));
+        QVERIFY(MachineModels::isMachineBluetoothName(QStringLiteral("Bengle-1234")));
+        QVERIFY(!MachineModels::isMachineBluetoothName(QStringLiteral("Decent Scale")));
     }
 
     void defaultsToHeadless() {
@@ -199,14 +206,16 @@ private slots:
         QTest::addColumn<bool>("headless");
         QTest::addColumn<bool>("deferred");
         QTest::addColumn<bool>("ghcConfirmed");
-        QTest::newRow("unknown-ghc") << 0 << false << true << true;
-        QTest::newRow("pre-native-ghc") << 1352 << false << true << true;
-        QTest::newRow("native-boundary-ghc") << 1356 << false << false << true;
-        QTest::newRow("post-native-ghc") << 1358 << false << false << true;
-        QTest::newRow("pre-native-no-ghc") << 1352 << true << false << true;
-        QTest::newRow("unknown-firmware-ghc-unread") << 0 << true << true << false;
-        QTest::newRow("old-firmware-ghc-unread") << 1352 << true << true << false;
-        QTest::newRow("native-firmware-ghc-unread") << 1356 << true << false << false;
+        QTest::addColumn<int>("machineModel");
+        QTest::newRow("unknown-ghc") << 0 << false << true << true << 0;
+        QTest::newRow("pre-native-ghc") << 1352 << false << true << true << 0;
+        QTest::newRow("native-boundary-ghc") << 1356 << false << false << true << 0;
+        QTest::newRow("post-native-ghc") << 1358 << false << false << true << 0;
+        QTest::newRow("pre-native-no-ghc") << 1352 << true << false << true << 0;
+        QTest::newRow("unknown-firmware-ghc-unread") << 0 << true << true << false << 0;
+        QTest::newRow("old-firmware-ghc-unread") << 1352 << true << true << false << 0;
+        QTest::newRow("native-firmware-ghc-unread") << 1356 << true << false << false << 0;
+        QTest::newRow("bengle-above-the-de1-threshold") << 1358 << false << true << true << 128;
     }
 
     void coldTransportUsesTheMaintenanceHandler() {
@@ -214,7 +223,9 @@ private slots:
         QFETCH(bool, headless);
         QFETCH(bool, deferred);
         QFETCH(bool, ghcConfirmed);
+        QFETCH(int, machineModel);
         TestFixture f;
+        f.device.selectModel(machineModel);
         f.device.m_firmwareBuildNumber = firmwareBuild;
         if (ghcConfirmed)
             f.device.parseMMRResponse(DE1Device::buildMMRPayload(DE1::MMR::GHC_INFO, headless ? 0 : 7));
@@ -499,7 +510,7 @@ private slots:
     }
 
     // A sleep held for a connect that then FAILS must not reach the next connect.
-    // BleTransport retries on the same object (bletransport.cpp:113-137), so a
+    // BleTransport retries on the same object (bletransport.cpp:109-126), so a
     // failed attempt reaches onTransportDisconnected() and never disconnect() —
     // the only teardown that used to clear the flags. Left set, the next connect
     // suppressed its own wake for a sleep belonging to a dead attempt, and the
@@ -576,6 +587,45 @@ private slots:
         awake.transport.m_connected = false;
         awake.transport.setConnectedSim(true);
         QCOMPARE(requestedStates(awake.transport), QList<QByteArray>{idle});
+    }
+
+    void aWakeGoesOnlyToASleepingMachine_data() {
+        QTest::addColumn<QByteArray>("state");
+        QTest::addColumn<bool>("sent");
+        QTest::newRow("asleep") << QByteArray("0000") << true;
+        QTest::newRow("going to sleep") << QByteArray("0100") << true;
+        QTest::newRow("idle") << QByteArray("0200") << false;
+        QTest::newRow("espresso") << QByteArray("0405") << false;
+    }
+    void aWakeGoesOnlyToASleepingMachine() {
+        QFETCH(QByteArray, state);
+        QFETCH(bool, sent);
+        TestFixture f;
+        emit f.transport.dataReceived(DE1::Characteristic::STATE_INFO, QByteArray::fromHex(state));
+        f.transport.clearWrites();
+        f.device.wakeUp();
+        QCOMPARE(requestedStates(f.transport).size(), qsizetype(sent ? 1 : 0));
+    }
+
+    // The machine still reports Idle for a moment after the sleep is sent.
+    void aWakeRightAfterASleepIsSent() {
+        TestFixture f;
+        const auto report = [&f](const char* state) {
+            emit f.transport.dataReceived(DE1::Characteristic::STATE_INFO, QByteArray::fromHex(state));
+            f.transport.clearWrites();
+        };
+        report("0200");
+        QVERIFY(f.device.goToSleep());
+        f.transport.clearWrites();
+        f.device.wakeUp();
+        QCOMPARE(requestedStates(f.transport).size(), 1);
+
+        // Slept, then woken at the machine: that sleep no longer counts.
+        QVERIFY(f.device.goToSleep());
+        report("0000");
+        report("0200");
+        f.device.wakeUp();
+        QCOMPARE(requestedStates(f.transport).size(), 0);
     }
 
     void disconnectIsANoOpWhenSubStateAlreadyReady() {

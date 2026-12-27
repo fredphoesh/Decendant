@@ -6,25 +6,13 @@
 #include "appsettings.h"
 #include "graphpreferences.h"
 
-// Display preferences for the shot graphs: which traces are drawn, how flow is scaled,
-// and what the right-hand axis labels.
-//
-// These lived in the generic Settings key/value store until this class existed, read as
-// `Settings.boolValue("graph/showPressure", true)` in five QML files. That worked, but
-// boolValue() is a plain Q_INVOKABLE, so a property bound to it recorded no dependency and
-// never updated — every graph was reading a one-shot snapshot taken at construction. Three
-// separate compensations grew on top: GraphLegend wrote the setting AND poked the graph's
-// property directly, HistoryShotGraph hand-maintained a twelve-case string switch, and
-// LastShotChartSource hand-maintained a parallel list of keys it had to watch. That last
-// one had already shipped with an entry missing.
-//
-// As Q_PROPERTYs with NOTIFY, bindings simply work and all three compensations delete.
+// Q_PROPERTYs with NOTIFY, so bindings update — a Q_INVOKABLE read such as
+// Settings.boolValue() records no dependency.
 class SettingsGraph : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantMap snapshot READ snapshot NOTIFY snapshotChanged FINAL)
 
-    // Trace visibility. Names match the storage keys minus the `graph/` prefix, and match
-    // the property names the graphs already used, so QML reads change only in their prefix.
+    // Trace visibility. Names match the storage keys minus the `graph/` prefix.
 #define GRAPH_PROPERTY(Getter, Setter, Key, Default, Signal) Q_PROPERTY(bool Getter READ Getter WRITE Setter NOTIFY Signal FINAL)
     DECENZA_GRAPH_TRACES(GRAPH_PROPERTY)
 #undef GRAPH_PROPERTY
@@ -40,6 +28,9 @@ class SettingsGraph : public QObject {
     // Storage key stays `shotReview/advancedMode`: it predates this class, and renaming a key
     // silently discards every user's saved value.
     Q_PROPERTY(bool advancedMode READ advancedMode WRITE setAdvancedMode NOTIFY advancedModeChanged FINAL)
+
+    // Shows what ended each step beside its name, on every graph that names steps.
+    Q_PROPERTY(bool showStepEndings READ showStepEndings WRITE setShowStepEndings NOTIFY showStepEndingsChanged FINAL)
 
     // Factor applied to the flow-family traces before plotting: 1, 2 or 3.
     //
@@ -98,6 +89,9 @@ public:
     bool advancedMode() const;
     void setAdvancedMode(bool enabled);
 
+    bool showStepEndings() const;
+    void setShowStepEndings(bool show);
+
     int flowMultiplier() const;
     void setFlowMultiplier(int multiplier);
 
@@ -135,6 +129,7 @@ signals:
     DECENZA_STEAM_GRAPH_TRACES(STEAM_GRAPH_SIGNAL)
 #undef STEAM_GRAPH_SIGNAL
     void advancedModeChanged();
+    void showStepEndingsChanged();
     void flowMultiplierChanged();
     void rightAxisModeChanged();
 

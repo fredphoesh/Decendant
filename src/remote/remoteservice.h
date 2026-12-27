@@ -6,6 +6,8 @@
 #include <QUrl>
 #include <QtQmlIntegration/qqmlintegration.h>
 
+#include "serviceoperation.h"
+
 namespace RemoteServiceReplica {
 
 // Network replicas must be Valid. The local in-process node can also expose
@@ -58,8 +60,7 @@ bool replace(Owner* owner, QRemoteObjectNode* nextNode,
 
 } // namespace RemoteServiceReplica
 
-// Every shared facade attaches to the same authenticated node. Keeping this
-// contract common avoids per-domain connection/reconnection plumbing.
+// Every shared facade attaches to the same authenticated node.
 class RemoteService : public QObject
 {
     Q_OBJECT
@@ -67,10 +68,16 @@ class RemoteService : public QObject
 public:
     using QObject::QObject;
     virtual void setNode(QRemoteObjectNode* node) = 0;
+    Q_INVOKABLE QString newRequestId() const { return ServiceOperation::newId(); }
+    // The in-process node main() publishes the host sources on. Native QML
+    // singletons attach to it at creation; the browser connector calls setNode().
+    static void setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
+    static QRemoteObjectNode* publishedNode() { return s_publishedNode; }
     // The transport supplies its already validated same-origin asset base.
     void setResourceOrigin(const QUrl& origin) { m_resourceOrigin = origin; }
 protected:
     QUrl resourceOrigin() const { return m_resourceOrigin; }
 private:
     QUrl m_resourceOrigin;
+    inline static QPointer<QRemoteObjectNode> s_publishedNode;
 };

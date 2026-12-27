@@ -13,9 +13,8 @@
 #include <QNetworkReply>
 #include <QtGlobal>
 
-
-#define UPDATE_INFO(msg) REFRACTOMETER_INFO_STDERR_TAGGED("DiFluid Update", msg)
-#define UPDATE_WARN(msg) REFRACTOMETER_WARN_STDERR_TAGGED("DiFluid Update", msg)
+#define UPDATE_INFO(msg) REFRACTOMETER_INFO_TAGGED("DiFluid Update", msg)
+#define UPDATE_WARN(msg) REFRACTOMETER_WARN_TAGGED("DiFluid Update", msg)
 
 namespace {
 
@@ -54,8 +53,7 @@ QString releaseNotesFrom(const QJsonObject& data) {
     return lines.join(QLatin1Char('\n'));
 }
 
-// How long a token says it lasts, for the log. Only its expiry and issue times are read;
-// the token itself is never logged.
+// For the log; the token itself is never logged.
 QString describeTokenLifetime(const QString& token) {
     const QStringList parts = token.split(QLatin1Char('.'));
     if (parts.size() == 3) {
@@ -485,12 +483,14 @@ void DiFluidFirmwareUpdateController::signIn(const QString& email, const QString
         return;
     }
     m_signingIn = true;
-    m_signInError.clear();
+    m_signInFailure.clear();
     emit changed();
     const QString trimmed = email.trimmed();
-    postSignIn(trimmed, password, [this, trimmed, password, remember](const QString& error, bool) {
+    postSignIn(trimmed, password, [this, trimmed, password, remember](const QString& error, bool refused) {
         m_signingIn = false;
-        m_signInError = error;
+        m_signInFailure = error.isEmpty() ? QString()
+                          : refused       ? QStringLiteral("refused")
+                                          : QStringLiteral("unreachable");
         if (error.isEmpty()) {
             if (remember) {
                 m_store.setValue(kEmailKey, trimmed);

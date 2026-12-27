@@ -36,9 +36,7 @@ public:
     QString errorMessage() const;
     QString operationError() const { return m_operation.error(); }
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void requestInventory();
     Q_INVOKABLE void requestFinishedBags();
@@ -90,7 +88,6 @@ signals:
 private:
     friend struct BagServiceForeign;
     explicit BagService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void changed();
     void failPending();

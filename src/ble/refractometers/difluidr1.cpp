@@ -10,10 +10,8 @@
 #include <array>
 #include <utility>
 
-// Aliases over the shared macros (refractometerlogging.h) rather than a
-// hand-copied body. [Refractometer], not [Scale]: these share the scale BLE
-// transports but are a different instrument, so a TDS problem and a weight
-// problem are searchable apart from each other.
+// [Refractometer], not [Scale]: these share the scale BLE transports but are a
+// different instrument, so a TDS problem and a weight problem search apart.
 #define R1_LOG(msg)  REFRACTOMETER_LOG("DiFluidR1", msg)
 #define R1_INFO(msg) REFRACTOMETER_INFO("DiFluidR1", msg)
 #define R1_WARN(msg) REFRACTOMETER_WARN("DiFluidR1", msg)
@@ -33,41 +31,7 @@ DiFluidR1::DiFluidR1(ScaleBleTransport* transport, QObject* parent)
         }
     });
 
-    // 100ms init delay mirrors R2 (and de1app) — Qt's BLE layer has no
-    // "ready after characteristic discovery" signal and CCCD writes need
-    // a brief settling period on Android/iOS before they reliably take.
-    m_initTimer.setSingleShot(true);
-    m_initTimer.setInterval(100);
-    connect(&m_initTimer, &QTimer::timeout, this, [this]() {
-        if (!m_transport || m_phase != Phase::CharacteristicsReady) return;
-
-        // Enable notifications on 1E01 (measurement), 1E02 (battery),
-        // 1E06/1E07 (status), and 1E08 (command ACK). Each call is logged
-        // per-UUID so a dropped CCCD write is identifiable from the log.
-        using namespace Refractometer::DiFluidR1;
-        const std::array<std::pair<QBluetoothUuid, const char*>, 5> notifyChars = {{
-            { DATA,    "1E01 (data)" },
-            { BATTERY, "1E02 (battery)" },
-            { STATUS,  "1E06 (status)" },
-            { STATUS2, "1E07 (status2)" },
-            { CMD,     "1E08 (cmd ack)" },
-        }};
-        for (const auto& [uuid, label] : notifyChars) {
-            R1_LOG(QString("Enabling notify %1").arg(QString::fromLatin1(label)));
-            m_transport->enableNotifications(SERVICE, uuid);
-        }
-
-        // Read the salt — characteristicRead() will fire on completion and
-        // promote the link to Ready once the AES key is derived.
-        R1_LOG("Reading salt (1E03)");
-        m_transport->readCharacteristic(SERVICE, SALT);
-        m_saltWatchdog.start();
-    });
-
-    // Salt-read watchdog: if 5s after characteristic discovery the device
-    // hasn't returned the salt, tear the transport down so the UI returns
-    // to a known "not connected" state the user can act on. Without this
-    // the driver would sit at "Reading salt" forever with no signal.
+    // Without this the UI sits at "Reading salt" forever.
     m_saltWatchdog.setSingleShot(true);
     m_saltWatchdog.setInterval(5000);
     connect(&m_saltWatchdog, &QTimer::timeout, this, [this]() {
@@ -93,26 +57,24 @@ DiFluidR1::DiFluidR1(ScaleBleTransport* transport, QObject* parent)
         connect(m_transport, &ScaleBleTransport::characteristicsDiscoveryFinished,
                 this, &DiFluidR1::onCharacteristicsDiscoveryFinished);
         connect(m_transport, &ScaleBleTransport::characteristicDiscovered,
-                this, [this](const QBluetoothUuid& service,
-                             const QBluetoothUuid& ch, int properties) {
+                this, [](const QBluetoothUuid& service,
+                         const QBluetoothUuid& ch, int properties) {
             if (service != Refractometer::DiFluidR1::SERVICE) return;
             R1_LOG(QString("  characteristic %1 props=0x%2")
                        .arg(ch.toString(), QString::number(properties, 16)));
         });
         connect(m_transport, &ScaleBleTransport::notificationsEnabled,
-                this, [this](const QBluetoothUuid& ch) {
+                this, [](const QBluetoothUuid& ch) {
             R1_LOG(QString("Notifications enabled OK on %1").arg(ch.toString()));
         });
         connect(m_transport, &ScaleBleTransport::characteristicWritten,
-                this, [this](const QBluetoothUuid& ch) {
+                this, [](const QBluetoothUuid& ch) {
             R1_LOG(QString("Write completed on %1").arg(ch.toString()));
         });
         connect(m_transport, &ScaleBleTransport::characteristicChanged,
                 this, &DiFluidR1::onCharacteristicChanged);
         connect(m_transport, &ScaleBleTransport::characteristicRead,
                 this, &DiFluidR1::onCharacteristicRead);
-        connect(m_transport, &ScaleBleTransport::logMessage,
-                this, &DiFluidR1::logMessage);
     }
 }
 
@@ -182,7 +144,6 @@ void DiFluidR1::connectToDevice(const QBluetoothDeviceInfo& device) {
 
 void DiFluidR1::resetLinkState() {
     m_measurementTimer.stop();
-    m_initTimer.stop();
     m_saltWatchdog.stop();
     const bool wasReady = (m_phase == Phase::Ready);
     const bool wasMeasuring = m_measuring;
@@ -220,12 +181,9 @@ void DiFluidR1::requestMeasurement() {
 
 // === Transport callbacks ===
 
-// The instance address is on this DEBUG line only, matching the R2. It is here
-// for the churn case — a second refractometer driver created while the first is
-// still live — and pairs with main.cpp's teardown/create lines and BLEManager's
-// "Holder: old=… new=…". main.cpp picks R1 or R2 by advertised name from one
-// handler, so churn is a property of that shared path, not of either driver: the
-// evidence has to read the same on both.
+// The instance address is on this DEBUG line only, matching the R2, for the churn
+// case — a second refractometer driver created while the first is still live. It
+// pairs with main.cpp's teardown/create lines and BLEManager's "Holder: old=… new=…".
 void DiFluidR1::onTransportConnected() {
     R1_LOG(DECENZA_BLE_MSG_TRANSPORT_CONNECTED
            + QStringLiteral(" (instance=%1)")
@@ -270,7 +228,23 @@ void DiFluidR1::onCharacteristicsDiscoveryFinished(const QBluetoothUuid& service
     }
     R1_LOG("Characteristics discovered, enabling notifications");
     m_phase = Phase::CharacteristicsReady;
-    m_initTimer.start();
+    // Logged per UUID so a dropped CCCD write is identifiable from the log.
+    using namespace Refractometer::DiFluidR1;
+    const std::array<std::pair<QBluetoothUuid, const char*>, 5> notifyChars = {{
+        { DATA,    "1E01 (data)" },
+        { BATTERY, "1E02 (battery)" },
+        { STATUS,  "1E06 (status)" },
+        { STATUS2, "1E07 (status2)" },
+        { CMD,     "1E08 (cmd ack)" },
+    }};
+    for (const auto& [uuid, label] : notifyChars) {
+        R1_LOG(QString("Enabling notify %1").arg(QString::fromLatin1(label)));
+        m_transport->enableNotifications(SERVICE, uuid);
+    }
+
+    R1_LOG("Reading salt (1E03)");
+    m_transport->readCharacteristic(SERVICE, SALT);
+    m_saltWatchdog.start();
 }
 
 void DiFluidR1::onCharacteristicChanged(const QBluetoothUuid& characteristicUuid,
@@ -319,9 +293,7 @@ void DiFluidR1::onCharacteristicRead(const QBluetoothUuid& characteristicUuid,
     m_saltWatchdog.stop();
 
     if (value.size() < 6) {
-        // Short-salt: warn and tear the transport down so the UI returns to a
-        // known not-connected state the user can act on. Without the teardown
-        // we'd stay stuck at "Reading salt…" with no recoverable signal.
+        // Tear down so the UI returns to a known not-connected state.
         R1_WARN(QString("Salt read returned too few bytes (%1): %2 — cannot derive key, "
                         "tearing down transport")
                     .arg(value.size()).arg(QString(value.toHex(' '))));
@@ -381,16 +353,6 @@ void DiFluidR1::handleMeasurementFrame(const QByteArray& ciphertext) {
         return;
     }
 
-    // One line per reading, not three. The "Frame ct=" / "Frame pt=" hex pair
-    // that used to precede this said nothing the decoded line below does not: the
-    // plaintext IS these four values, and the ciphertext is only interpretable
-    // with the key, which is logged once at connect. They were three lines per
-    // measurement against the R2's one for the same event — the R1 reading noisier
-    // than the R2 for no reason a reader benefits from.
-    //
-    // Both failure paths above keep the hex, which is where it is actually
-    // evidence: a frame arriving before key derivation, and a decrypt that
-    // produced unparseable plaintext, both quote ct (and pt) in full.
     R1_LOG(QString("Reading: T=%1°C  Brix=%2%  RI=%3  raw=%4")
                .arg(tempC, 0, 'f', 2)
                .arg(brix, 0, 'f', 2)

@@ -1,8 +1,7 @@
 #include "settings_graph.h"
 
 namespace {
-// Storage keys keep the `graph/` prefix they had before this class existed. Renaming one
-// would silently discard every user's saved choice for that trace.
+// Renaming a storage key would silently discard every user's saved choice for that trace.
 constexpr QLatin1String kKeyShowPortalEc{"graph/showPortalEc"};
 constexpr QLatin1String kKeyShowPortalTemperature{"graph/showPortalTemperature"};
 constexpr QLatin1String kKeyShowPressure{"graph/showPressure"};
@@ -20,6 +19,7 @@ constexpr QLatin1String kKeyShowSteamPressure{"steamGraph/showPressure"};
 constexpr QLatin1String kKeyShowSteamFlow{"steamGraph/showFlow"};
 constexpr QLatin1String kKeyShowSteamTemperature{"steamGraph/showTemperature"};
 constexpr QLatin1String kKeyAdvancedMode{"shotReview/advancedMode"};
+constexpr QLatin1String kKeyShowStepEndings{"graph/showStepEndings"};
 constexpr QLatin1String kKeyFlowMultiplier{"graph/flowMultiplier"};
 constexpr QLatin1String kKeyRightAxisMode{"graph/rightAxisMode"};
 
@@ -29,6 +29,11 @@ constexpr QLatin1String kKeyLegacyShowWeightAxis{"graph/showWeightAxis"};
 
 SettingsGraph::SettingsGraph(QObject* parent) : QObject(parent)
 {
+    // Step endings were part of advanced curves before they had their own option, so start
+    // from what this user was seeing.
+    if (!m_settings.contains(kKeyShowStepEndings))
+        m_settings.setValue(kKeyShowStepEndings, advancedMode());
+
 #define WATCH_TRACE(Getter, Setter, Key, Default, Signal) connect(this, &SettingsGraph::Signal, this, &SettingsGraph::snapshotChanged);
     DECENZA_GRAPH_TRACES(WATCH_TRACE)
 #undef WATCH_TRACE
@@ -36,6 +41,7 @@ SettingsGraph::SettingsGraph(QObject* parent) : QObject(parent)
     DECENZA_STEAM_GRAPH_TRACES(WATCH_STEAM_TRACE)
 #undef WATCH_STEAM_TRACE
     connect(this, &SettingsGraph::advancedModeChanged, this, &SettingsGraph::snapshotChanged);
+    connect(this, &SettingsGraph::showStepEndingsChanged, this, &SettingsGraph::snapshotChanged);
     connect(this, &SettingsGraph::flowMultiplierChanged, this, &SettingsGraph::snapshotChanged);
     connect(this, &SettingsGraph::rightAxisModeChanged, this, &SettingsGraph::snapshotChanged);
 }
@@ -50,6 +56,7 @@ QVariantMap SettingsGraph::snapshot() const
     DECENZA_STEAM_GRAPH_TRACES(PROJECT_STEAM_TRACE)
 #undef PROJECT_STEAM_TRACE
     values.insert(QStringLiteral("advancedMode"), advancedMode());
+    values.insert(QStringLiteral("showStepEndings"), showStepEndings());
     values.insert(QStringLiteral("flowMultiplier"), flowMultiplier());
     values.insert(QStringLiteral("rightAxisMode"), rightAxisMode());
     return values;
@@ -66,11 +73,9 @@ bool SettingsGraph::readBool(QLatin1String key, bool defaultValue) const {
 
 void SettingsGraph::writeBool(QLatin1String key, bool defaultValue, bool value,
                               void (SettingsGraph::*signal)()) {
-    // Compare against the property's REAL default, not `!value`. With `!value` the guard
-    // could not fire while the key was unset, so writing a property its own default on a
-    // fresh install — Settings.graph.advancedMode = false, say — stored the key and emitted
-    // a change nothing had made. Every graph, the legend, the inspect bar and the last-shot
-    // chart's cache key then re-evaluated for a value that had not moved.
+    // Compare against the property's REAL default, so writing its own default while the key
+    // is unset emits nothing: every graph, the legend, the inspect bar and the last-shot
+    // chart's cache key re-evaluate on a change.
     if (readBool(key, defaultValue) == value) return;
     m_settings.setValue(key, value);
     emit(this->*signal)();
@@ -97,6 +102,14 @@ bool SettingsGraph::advancedMode() const {
 
 void SettingsGraph::setAdvancedMode(bool enabled) {
     writeBool(kKeyAdvancedMode, false, enabled, &SettingsGraph::advancedModeChanged);
+}
+
+bool SettingsGraph::showStepEndings() const {
+    return readBool(kKeyShowStepEndings, false);
+}
+
+void SettingsGraph::setShowStepEndings(bool show) {
+    writeBool(kKeyShowStepEndings, false, show, &SettingsGraph::showStepEndingsChanged);
 }
 
 #undef DECENZA_GRAPH_BOOL

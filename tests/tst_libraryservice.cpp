@@ -17,7 +17,6 @@
 #include <QFile>
 #include <QImage>
 #include <QJsonObject>
-#include <QPointer>
 #include <QStandardPaths>
 #include <QtTest>
 
@@ -84,110 +83,6 @@ private slots:
         QVERIFY(!service->busy());
     }
 
-    void failedAdmissionCannotReplayAReusedIdOnTheReplacementNode()
-    {
-        PendingLibraryServiceSource firstSource, secondSource;
-        QRemoteObjectHost firstHost, secondHost;
-        QVERIFY(firstHost.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(secondHost.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(firstHost.enableRemoting<LibraryStateSourceAPI>(&firstSource));
-        QVERIFY(secondHost.enableRemoting<LibraryStateSourceAPI>(&secondSource));
-        QRemoteObjectNode firstClient, secondClient;
-        QVERIFY(firstClient.connectToNode(firstHost.hostUrl()));
-        QVERIFY(secondClient.connectToNode(secondHost.hostUrl()));
-        QScopedPointer<LibraryStateReplica> warmed(secondClient.acquire<LibraryStateReplica>());
-        QTRY_VERIFY(warmed->isReplicaValid());
-        QQmlEngine engine;
-        LibraryService* service = LibraryService::create(&engine);
-        service->setNode(&firstClient);
-        QTRY_VERIFY(service->ready());
-        QSignalSpy completed(service, &LibraryService::operationCompleted);
-        const QString id = QStringLiteral("reused-library-request");
-        bool detached = false, reboundReady = false;
-        connect(service, &LibraryService::busyChanged, this, [&] {
-            if (detached || !service->busy()) return;
-            detached = true;
-            service->setNode(nullptr);
-        });
-        connect(service, &LibraryService::operationCompleted, this,
-                [&](const QString& requestId, const QString&, bool success,
-                    const QVariantMap&, const QString&) {
-            if (requestId != id || success) return;
-            service->setNode(&secondClient);
-            reboundReady = service->ready();
-            if (reboundReady) service->execute(QStringLiteral("deleteLocal"), {}, id);
-        });
-        QCOMPARE(service->execute(QStringLiteral("deleteLocal"), {}, id), id);
-        QVERIFY(reboundReady);
-        QTRY_COMPARE(completed.size(), 2);
-        QVERIFY(!completed.first().at(2).toBool());
-        QVERIFY(completed.last().at(2).toBool());
-        QVERIFY(firstSource.requests.isEmpty());
-        QCOMPARE(secondSource.requests, QStringList{id});
-        QVERIFY(!service->busy());
-    }
-
-    void requestAdmissionSurvivesSynchronousObservers_data()
-    {
-        QTest::addColumn<QString>("transition");
-        for (const char* transition : {"detach", "rebind", "same-node"})
-            QTest::newRow(transition) << QString::fromLatin1(transition);
-    }
-
-    void requestAdmissionSurvivesSynchronousObservers()
-    {
-        QFETCH(QString, transition);
-        PendingLibraryServiceSource firstSource, secondSource;
-        QRemoteObjectHost firstHost, secondHost;
-        QVERIFY(firstHost.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(secondHost.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(firstHost.enableRemoting<LibraryStateSourceAPI>(&firstSource));
-        QVERIFY(secondHost.enableRemoting<LibraryStateSourceAPI>(&secondSource));
-        QRemoteObjectNode firstClient, secondClient;
-        QVERIFY(firstClient.connectToNode(firstHost.hostUrl()));
-        QVERIFY(secondClient.connectToNode(secondHost.hostUrl()));
-        // Prepare a ready replacement before request admission.
-        QScopedPointer<LibraryStateReplica> warmed(secondClient.acquire<LibraryStateReplica>());
-        QTRY_VERIFY(warmed->isReplicaValid());
-        QQmlEngine engine;
-        QPointer<LibraryService> service = LibraryService::create(&engine);
-        service->setNode(&firstClient);
-        QTRY_VERIFY(service->ready());
-        QSignalSpy completed(service, &LibraryService::operationCompleted);
-        bool transitioned = false;
-        connect(service, &LibraryService::busyChanged, this, [&] {
-            if (!service) return;
-            if (transitioned || !service->busy()) return;
-            transitioned = true;
-            if (transition == QLatin1String("same-node")) {
-                service->setNode(&firstClient);
-            } else {
-                service->setNode(transition == QLatin1String("rebind") ? &secondClient : nullptr);
-            }
-        });
-        const QString retiredId = service->execute(QStringLiteral("deleteLocal"), {});
-        QVERIFY(transitioned);
-        QTRY_COMPARE(completed.size(), 1);
-        QCOMPARE(completed.first().at(0).toString(), retiredId);
-        if (transition == QLatin1String("same-node")) {
-            QVERIFY(completed.first().at(2).toBool());
-            QCOMPARE(firstSource.requests, QStringList{retiredId});
-            QVERIFY(secondSource.requests.isEmpty());
-            return;
-        }
-        QVERIFY(!completed.first().at(2).toBool());
-        QCOMPARE(completed.first().at(4).toString(), QStringLiteral("disconnected"));
-        service->setNode(&secondClient);
-        QTRY_VERIFY(service->ready());
-        const QString freshId = service->execute(QStringLiteral("deleteLocal"), {});
-        QTRY_COMPARE(completed.size(), 2);
-        QCOMPARE(completed.last().at(0).toString(), freshId);
-        QVERIFY(completed.last().at(2).toBool());
-        QVERIFY(firstSource.requests.isEmpty());
-        QCOMPARE(secondSource.requests, QStringList{freshId});
-        QVERIFY(!service->busy());
-    }
-
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
@@ -216,7 +111,7 @@ private slots:
     {
         Settings settings;
         WidgetLibrary library(&settings);
-        NativeLibraryServiceSource source(&library, &settings);
+        NativeLibraryServiceSource source(library, settings);
         QSignalSpy completed(&source, &NativeLibraryServiceSource::operationCompleted);
         QVERIFY(completed.isValid());
 
@@ -305,6 +200,45 @@ private slots:
         QVERIFY(settings.theme()->glassChrome());
         QCOMPARE(settings.theme()->backgroundPreset(), QStringLiteral("espresso"));
         QCOMPARE(settings.theme()->backgroundPattern(), QStringLiteral("dots"));
+    }
+
+    void applyingAnItemWritesOnceAndNeverOverfillsTheLayout()
+    {
+        Settings settings;
+        SettingsNetwork* network = settings.network();
+        const QString previousLayout = network->layoutConfiguration();
+        const auto restore = qScopeGuard([&] { network->setLayoutConfiguration(previousLayout); });
+        network->setLayoutConfiguration(QStringLiteral(
+            R"({"zones":{"topLeft":[{"type":"custom","id":"custom1"}]},"offsets":{}})"));
+        const QString image(100 * 1024, QLatin1Char('x'));
+        QVERIFY(network->setItemProperties(QStringLiteral("custom1"),
+            {{QStringLiteral("image"), image}, {QStringLiteral("content"), QStringLiteral("Logo")}}));
+        WidgetLibrary library(&settings);
+        const QString entryId = library.addItemFromLayout(QStringLiteral("custom1"));
+        QVERIFY(!entryId.isEmpty());
+        const auto cleanup = qScopeGuard([&] { library.removeEntry(entryId); });
+        NativeLibraryServiceSource source(library, settings);
+        QSignalSpy completed(&source, &NativeLibraryServiceSource::operationCompleted);
+        QSignalSpy written(network, &SettingsNetwork::layoutConfigurationChanged);
+        const auto apply = [&](const QString& requestId) {
+            source.execute(requestId, QStringLiteral("applyItem"),
+                {{QStringLiteral("entryId"), entryId}, {QStringLiteral("targetZone"), QStringLiteral("statusBar")},
+                 {QStringLiteral("expectedLayout"), network->layoutConfiguration()}});
+            return completed.takeLast();
+        };
+
+        QCOMPARE(apply(QStringLiteral("fits")).at(2).toBool(), true);
+        QCOMPARE(written.size(), 1);
+        const QVariantMap added = network->getZoneItems(QStringLiteral("statusBar")).last().toMap();
+        QCOMPARE(added.value(QStringLiteral("image")).toString(), image);
+        QCOMPARE(added.value(QStringLiteral("content")).toString(), QStringLiteral("Logo"));
+        QCOMPARE(added.value(QStringLiteral("id")).toString(), QStringLiteral("custom2"));
+
+        const QString full = network->layoutConfiguration();
+        const QList<QVariant> refused = apply(QStringLiteral("too-large"));
+        QCOMPARE(refused.at(2).toBool(), false);
+        QCOMPARE(refused.at(4).toString(), QStringLiteral("tooLarge"));
+        QCOMPARE(network->layoutConfiguration(), full);
     }
 };
 

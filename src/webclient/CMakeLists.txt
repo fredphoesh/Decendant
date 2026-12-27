@@ -62,7 +62,7 @@ qt_add_shaders(decenza-web "crt_shaders"
 set(shared_qml_files
     StatusToast.qml BackgroundSurface.qml ThemedPageBackground.qml CurrentPageBackground.qml LastShotChartSource.qml LastShotChartRenderer.qml
     HistoryShotGraph.qml GraphSeries.qml GraphRightAxisLabels.qml PortalGraphOverlay.qml PortalGraphLiveSource.qml
-    graphs/DecenzaGraphsTheme.qml graphs/GraphSeriesInstantiator.qml graphs/CustomLegend.qml SteamGraph.qml HoverTip.qml
+    graphs/DecenzaGraphsTheme.qml graphs/HiddenValueAxis.qml graphs/GraphSeriesInstantiator.qml graphs/CustomLegend.qml SteamGraph.qml HoverTip.qml
     FastLineTraceLayer.qml EquipmentSummaryRenderer.qml EquipmentSummaryView.qml EquipmentSummaryFormat.js
     EquipmentInventoryView.qml EquipmentInventoryStyle.qml EquipmentCardView.qml EquipmentCardStyle.qml
     SharedAccessibleButton.qml SharedAccessibleTapArea.qml SharedButtonInteraction.qml SharedButtonStyle.qml
@@ -85,20 +85,21 @@ set(shared_qml_files
     SharedEquipmentDialog.qml SharedEquipmentDialogButton.qml SharedEquipmentSuggestionField.qml
     EquipmentInfoDialogView.qml
     ShotGraph.qml CupFillView.qml ExtractionViewSelector.qml PortalReadout.qml GraphLegend.qml PreferenceWrite.qml
-    ShotGraphView.qml ShotGraphData.qml ShotGraphOptions.qml ShotGraphStyle.qml
+    MachineFeatureWrite.qml MachineProcedurePage.qml PistonPurgeStatus.qml CupWarmerCard.qml LightsCard.qml
+    ShotGraphView.qml ShotGraphData.qml ShotGraphOptions.qml ShotGraphStyle.qml StepMarkerLabel.qml
     GraphRightAxisLabelsView.qml GraphEndMarkerArea.qml GraphUtils.js
     SharedTextField.qml FormControlStyle.qml SharedSuggestionField.qml RecipeNameEditor.qml
     RecipeDrinkCardView.qml RecipeDrinkCardStyle.qml RecipeCardText.js BagName.js DrinkTypeCatalog.js ColoredIcon.qml BatteryLevelIndicator.qml FirmwareReleaseNotes.qml
     SharedShotPlanView.qml SharedShotPlanStyle.qml SharedShotPlanFormat.js
-    SharedBeanThumbnail.qml RecipeSearch.js DateUtils.js GrindSuggestionText.js DrinkType.qml LiveAnnouncer.qml LiveOperation.qml SharedBackgroundSurface.qml
+    SharedBeanThumbnail.qml RecipeSearch.js DateUtils.js GrindSuggestionText.js ProfileStepText.js DrinkType.qml LiveAnnouncer.qml LiveOperation.qml SharedBackgroundSurface.qml
     KeyboardAwareContainer.qml SuggestionField.qml SelectionDialog.qml CardTapArea.qml BeanThumbnail.qml FavoritesRowAction.qml
     AddLabel.qml BeanBaseDetailsPopup.qml BeanBaseSearchBar.qml ChangeBeansDialog.qml DatePickerDialog.qml
     EquipmentInfoDialog.qml EquipmentSummary.qml FavoritesListView.qml GeniusGrindDialog.qml GrindField.qml GrindPickerDialog.qml GrindSuggestionRequest.qml
     GrindRowSource.qml GrindAnchorPicker.qml GrindCalibrationSection.qml HideKeyboardButton.qml KbDerivedFromLabel.qml ProfileCard.qml ProfileDialInDiffBlock.qml
-    ProfileFavoritesOrderDialog.qml ProfileGraph.qml ProfileInfoButton.qml ProfileKnowledgeDialog.qml ProfilePicker.qml
+    ProfileFavoritesOrderDialog.qml ProfileGraph.qml ProfileInfoButton.qml ProfileInfoDialog.qml ProfileInfoView.qml ProfileKnowledgeDialog.qml ProfilePicker.qml
     ProfilePreviewPopup.qml RatioPresetDialog.qml RatioChoiceDialog.qml WaterRatioDialog.qml WaterVesselDialog.qml WaterAmountModeSelector.qml RecipeDrinkCard.qml SearchField.qml ShotPlanText.qml
     SortControls.qml StyledComboBox.qml StyledIconButton.qml StyledTextField.qml SwitchEquipmentDialog.qml
-    UnsavedChangesDialog.qml BagLifecycleLabels.qml ComparisonText.qml
+    UnsavedChangesDialog.qml ProfileEditorSession.qml ProfileEditorBottomBar.qml ParamsProfileEditorPage.qml BagLifecycleLabels.qml ComparisonText.qml
     BeanBaseDetailsRow.qml
     BeanSummary.qml
     BagCard.qml
@@ -110,7 +111,7 @@ set(shared_qml_files
     LocalFileTransfer.qml LocalFileDownload.qml HostFileDownload.qml MemoryUsageDialog.qml LocalTextFileReader.qml SystemLogDownload.qml LanguageStringEditor.qml LanguageFileActions.qml
     SettingsTabs.qml SettingsSearchEntries.js SettingsSearchMatcher.mjs
     BackgroundPickerDialog.qml ThemeAdvancedDialog.qml StyledTabBar.qml StyledTabButton.qml
-    FocusIndicator.qml PortalDevicePanel.qml QrCode.qml qrcode.js DonateOption.qml
+    FocusIndicator.qml PortalDevicePanel.qml QrCode.qml qrcode.js DonateOption.qml MachineSerialNumber.qml
     CrtOverlay.qml CrtShaderEffect.qml
     CommunitySuggestionsCard.qml BeanSuggestionsDialog.qml
     ConversationOverlay.qml
@@ -120,6 +121,8 @@ set(shared_qml_files
     GraphChip.qml
     GraphChipRow.qml
     GraphFlowScaleCard.qml
+    GraphStepEndingsCard.qml
+    StepsCard.qml
     GraphOptionToggleCard.qml
     GraphOptionsButton.qml
     GraphOptionsDialog.qml
@@ -146,6 +149,9 @@ set(shared_qml_files
     StatusBar.qml PortalStatusIndicator.qml PresetPillRow.qml SteamPitcherPicker.qml PromptPulse.qml TempPickerDialog.qml
     layout/ShotPlanConfig.js layout/LayoutWrite.qml
     layout/LayoutWidgetItem.qml
+    layout/PresetWidgetItem.qml
+    layout/PillPager.qml
+    layout/PresetInventory.qml
     layout/LayoutItemDelegate.qml
     layout/LabHome.qml
     layout/LabPrefs.qml
@@ -181,6 +187,7 @@ set(shared_qml_files
     layout/items/SpacerItem.qml
     layout/LayoutActions.qml
     layout/GestureActionRow.qml
+    layout/WidgetImage.qml
     layout/items/CustomItem.qml
     layout/items/WeatherItem.qml
     layout/items/PageTitleItem.qml
@@ -191,6 +198,7 @@ set(shared_qml_files
     layout/items/LastShotItem.qml
     layout/items/MachineStatusItem.qml
     layout/items/BatteryLevelItem.qml
+    layout/items/BatteryWidgetItem.qml
     layout/items/ScaleBatteryItem.qml
     layout/items/MiniGHCItem.qml
     layout/items/ClockItem.qml
@@ -213,7 +221,7 @@ foreach(file IN LISTS shared_qml_files)
     list(APPEND shared_qml_sources "${source}")
 endforeach()
 
-foreach(singleton IN ITEMS SettingsTabs SettingsSearchRegistry HomePresetActions PuckPrepLabels LastShotChartSource GraphSeries DrinkType LiveAnnouncer BagLifecycleLabels ComparisonText)
+foreach(singleton IN ITEMS SettingsTabs SettingsSearchRegistry HomePresetActions PuckPrepLabels LastShotChartSource GraphSeries DrinkType LiveAnnouncer BagLifecycleLabels ComparisonText PistonPurgeStatus)
     set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../../qml/components/${singleton}.qml"
         PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 endforeach()
@@ -241,7 +249,7 @@ set(_steam_page "${CMAKE_CURRENT_SOURCE_DIR}/../../qml/pages/SteamPage.qml")
 set_source_files_properties("${_steam_page}" PROPERTIES QT_RESOURCE_ALIAS "pages/SteamPage.qml")
 
 set(shared_recipe_destination_sources)
-foreach(page IN ITEMS settings/LayoutEditorZone SettingsPage settings/SettingsConnectionsTab settings/SettingsMachineTab settings/SettingsLayoutTab settings/SettingsSearchDialog ProfileImportPage VisualizerBrowserPage VisualizerMultiImportPage settings/SettingsHistoryDataTab settings/DeviceMigrationDialog settings/SettingsDebugTab AISettingsPage settings/SettingsAITab DescalingPage TransportPage settings/AddLanguagePage settings/StringBrowserPage settings/SettingsLanguageTab settings/SettingsVisualizerTab settings/SettingsHomeAutomationTab settings/SettingsUpdateTab settings/SettingsFirmwareTab settings/SettingsScreensaverTab settings/SettingsThemesTab settings/SettingsCalibrationTab SensorCalibrationPage FlowCalibrationPage ScreensaverPage IdlePage AutoFavoritesPage AutoFavoriteInfoPage ProfileSelectorPage EspressoPage HotWaterPage FlushPage BeanInfoPage ShotHistoryPage PostShotReviewPage ProfileInfoPage ProfileEditorPage SimpleProfileEditorPage FlowEditorPage PressureEditorPage DFlowEditorPage ShotComparisonPage)
+foreach(page IN ITEMS settings/LayoutEditorZone SettingsPage settings/SettingsConnectionsTab settings/SettingsMachineTab settings/SettingsLayoutTab settings/SettingsSearchDialog ProfileImportPage VisualizerBrowserPage VisualizerMultiImportPage settings/SettingsHistoryDataTab settings/DeviceMigrationDialog settings/SettingsDebugTab AISettingsPage settings/SettingsAITab DescalingPage TransportPage settings/AddLanguagePage settings/StringBrowserPage settings/SettingsLanguageTab settings/SettingsVisualizerTab settings/SettingsHomeAutomationTab settings/SettingsUpdateTab settings/SettingsFirmwareTab settings/SettingsScreensaverTab settings/SettingsThemesTab settings/SettingsCalibrationTab SensorCalibrationPage FlowCalibrationPage ScaleCalibrationPage PistonPurgePage ScreensaverPage IdlePage AutoFavoritesPage AutoFavoriteInfoPage ProfileSelectorPage EspressoPage HotWaterPage FlushPage BeanInfoPage ShotHistoryPage PostShotReviewPage ProfileInfoPage ProfileEditorPage SimpleProfileEditorPage FlowEditorPage PressureEditorPage DFlowEditorPage ShotComparisonPage)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/../../qml/pages/${page}.qml")
     set_source_files_properties("${source}" PROPERTIES QT_RESOURCE_ALIAS "pages/${page}.qml")
     list(APPEND shared_recipe_destination_sources "${source}")
@@ -307,7 +315,6 @@ qt_add_qml_module(decenza-web
         ../core/coffeebagfields.h
         ../core/coffeebagfields.cpp
         ../profile/profile.cpp
-        ../ble/protocol/binarycodec.cpp
         ../profile/profile.h
         ../profile/de1apptclfields.cpp
         ../profile/profileframe.cpp
@@ -350,8 +357,6 @@ qt_add_qml_module(decenza-web
         ../core/steamcalculations.h
         ../network/steamhealthsnapshot.h
         ../network/steamhealthsnapshot.cpp
-        ../network/steamuistate.h
-        ../network/steamuistate.cpp
         ../core/emojiassets.h
         ../core/emojiassets.cpp
         ../core/mapassets.h
@@ -381,8 +386,6 @@ qt_add_qml_module(decenza-web
         remotescaledevice.cpp
         remoteblemanager.h
         remoteblemanager.cpp
-        remoteusbscalemanager.h
-        remoteusbscalemanager.cpp
         remotemachinestate.h
         remotemachinestate.cpp
         remotebelkaportal.h

@@ -12,10 +12,8 @@
 #include <QPointer>
 #endif
 
-// _STDERR forms throughout: everything here is a free function, and the non-STDERR
-// macros expand to `emit logMessage(...)`.
-#define HOTPLUG_INFO(msg) SCALE_INFO_STDERR_TAGGED("USB Scale", msg)
-#define HOTPLUG_WARN(msg) SCALE_WARN_STDERR_TAGGED("USB Scale", msg)
+#define HOTPLUG_INFO(msg) SCALE_INFO_TAGGED("USB Scale", msg)
+#define HOTPLUG_WARN(msg) SCALE_WARN_TAGGED("USB Scale", msg)
 
 #ifdef Q_OS_ANDROID
 
@@ -32,22 +30,22 @@ QPointer<USBManager> s_de1Manager;
 // manager: both own QTimers and emit signals that drive QML.
 void nativeOnUsbDeviceChanged(JNIEnv*, jclass, jint vendorId, jint productId, jboolean attached)
 {
-    const int pid = static_cast<int>(productId);
     const int vid = static_cast<int>(vendorId);
+    const int pid = static_cast<int>(productId);
     const bool isAttach = (attached == JNI_TRUE);
 
     QMetaObject::invokeMethod(qApp, [vid, pid, isAttach]() {
         const QString what = QStringLiteral("Hotplug: %1 (vid=0x%2 pid=0x%3)")
                                  .arg(isAttach ? QStringLiteral("attached")
                                                : QStringLiteral("detached"),
-                                      QString::number(vid, 16), QString::number(pid, 16));
-        // Both, when the id is ambiguous. A manager whose device did not answer its
-        // probe gives up on its own; the cost of asking is one handshake.
-        if (usbPidMayBeDe1(pid)) {
-            DE1_INFO_STDERR_TAGGED("USB", what);
+                                      QString::number(vid, 16),
+                                      QString::number(pid, 16));
+        // UsbHotplugReceiver has already checked the product name.
+        if (usbIdMayBeMachine(vid, pid, QString())) {
+            DE1_INFO_TAGGED("USB", what);
             if (s_de1Manager) s_de1Manager->onHotplugEvent();
         }
-        if (usbPidMayBeScale(pid)) {
+        if (usbIdMayBeScale(vid, pid)) {
             HOTPLUG_INFO(what);
             if (s_scaleManager) s_scaleManager->onHotplugEvent();
         }
@@ -62,14 +60,13 @@ void nativeOnUsbPermissionResult(JNIEnv*, jclass, jboolean isScale)
 {
     const bool scale = (isScale == JNI_TRUE);
     QMetaObject::invokeMethod(qApp, [scale]() {
-        // Logged apart from a cable attach: one physical plug-in otherwise produced
-        // two identical "attached" lines, and a reader could not tell which was which.
+        // Worded apart from a cable attach, so one plug-in's two lines read differently.
         const QString what = QStringLiteral("USB permission dialog closed");
         if (scale) {
             HOTPLUG_INFO(what);
             if (s_scaleManager) s_scaleManager->onPermissionResult();
         } else {
-            DE1_INFO_STDERR_TAGGED("USB", what);
+            DE1_INFO_TAGGED("USB", what);
             if (s_de1Manager) s_de1Manager->onPermissionResult();
         }
     }, Qt::QueuedConnection);

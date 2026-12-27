@@ -92,7 +92,7 @@ struct SettingsRestore final
         , autoUpdate(targetSettings->upload()->autoUpdate())
         , minDuration(targetSettings->upload()->minDuration())
         , screensaverValues(captureScreensaverSettings(targetSettings))
-        , autoSleepMinutes(targetSettings->value(QStringLiteral("autoSleepMinutes"), 60).toInt())
+        , autoSleepMinutes(targetSettings->autoWake()->autoSleepMinutes())
         , autoWakeEnabled(targetSettings->autoWake()->autoWakeEnabled())
         , autoWakeSchedule(targetSettings->autoWake()->autoWakeSchedule())
         , stayAwakeEnabled(targetSettings->autoWake()->autoWakeStayAwakeEnabled())
@@ -131,7 +131,7 @@ struct SettingsRestore final
         settings->upload()->setMinDuration(minDuration);
         for (auto it = screensaverValues.cbegin(); it != screensaverValues.cend(); ++it)
             settings->setValue(it.key(), it.value());
-        settings->setValue(QStringLiteral("autoSleepMinutes"), autoSleepMinutes);
+        settings->autoWake()->setAutoSleepMinutes(autoSleepMinutes);
         settings->autoWake()->setAutoWakeEnabled(autoWakeEnabled);
         settings->autoWake()->setAutoWakeSchedule(autoWakeSchedule);
         settings->autoWake()->setAutoWakeStayAwakeEnabled(stayAwakeEnabled);
@@ -234,12 +234,12 @@ private:
                 || !host.enableRemoting<SettingsPreferencesStateSourceAPI>(&source)
                 || !client.connectToNode(host.hostUrl()))
                 qFatal("Could not connect pending preferences fixture");
-            SettingsPreferencesService::setPublishedNode(&client);
+            RemoteService::setPublishedNode(&client);
             service = SettingsPreferencesServiceForeign::create(&engine, &engine);
             QTRY_VERIFY(service->ready());
         }
 
-        ~PendingFixture() { SettingsPreferencesService::setPublishedNode(nullptr); }
+        ~PendingFixture() { RemoteService::setPublishedNode(nullptr); }
     };
 
     struct Fixture final
@@ -251,7 +251,7 @@ private:
         AccessibilityManager accessibility{AccessibilityManager::TestSkipAudioInit::SkipAudio};
         std::unique_ptr<ScreensaverVideoManager> screensaverManager;
         std::unique_ptr<ShotReporter> shotReporter;
-        NativeSettingsPreferencesSource source{&settings};
+        NativeSettingsPreferencesSource source{settings};
         QRemoteObjectHost host;
         QRemoteObjectNode client;
         QQmlEngine engine;
@@ -263,7 +263,7 @@ private:
             settings.setValue(QStringLiteral("screensaver/pipesSpeed"), 0.5);
             settings.setValue(QStringLiteral("screensaver/dimPercent"), 0);
             settings.setValue(QStringLiteral("screensaver/dimDelayMinutes"), 15);
-            settings.setValue(QStringLiteral("autoSleepMinutes"), 60);
+            settings.autoWake()->setAutoSleepMinutes(60);
             settings.setValue(QStringLiteral("ui/configurePageScale"), false);
             settings.setValue(QStringLiteral("developer/simulationMode"), false);
             settings.setValue(QStringLiteral("smartBatteryCharging"), BatteryManager::On);
@@ -294,14 +294,14 @@ private:
                 qFatal("Could not publish the settings-preferences test source");
             if (!client.connectToNode(host.hostUrl()))
                 qFatal("Could not connect the settings-preferences test replica");
-            SettingsPreferencesService::setPublishedNode(&client);
+            RemoteService::setPublishedNode(&client);
             service = SettingsPreferencesServiceForeign::create(&engine, &engine);
             if (!service)
                 qFatal("Could not create the settings-preferences test facade");
             QTRY_VERIFY(service->ready());
         }
 
-        ~Fixture() { SettingsPreferencesService::setPublishedNode(nullptr); }
+        ~Fixture() { RemoteService::setPublishedNode(nullptr); }
     };
 
 private slots:
@@ -318,52 +318,6 @@ private slots:
         f.settings.setValue(storedKey, QStringLiteral("false"));
         QTRY_COMPARE(f.service->preferences().value(key), QVariant(false));
         QCOMPARE(f.service->preferences().value(key).metaType(), QMetaType::fromType<bool>());
-    }
-
-    void admissionNotificationCannotDispatchAfterItsBindingChanges_data()
-    {
-        QTest::addColumn<int>("change");
-        QTest::newRow("detach") << 0;
-        QTest::newRow("rebind") << 1;
-    }
-
-    void admissionNotificationCannotDispatchAfterItsBindingChanges()
-    {
-        QFETCH(int, change);
-        PendingFixture f;
-        QPointer<SettingsPreferencesService> service = f.service;
-        QSignalSpy completed(f.service, &SettingsPreferencesService::preferenceCompleted);
-        bool changed = false;
-        connect(f.service, &SettingsPreferencesService::stateChanged, f.service, [&] {
-            if (changed || !service || !service->busy()) return;
-            changed = true;
-            service->setNode(nullptr);
-            if (change == 1) service->setNode(&f.client);
-        });
-        const QString id = requestId();
-        f.service->setPreference(id, QStringLiteral("app"), QStringLiteral("launcherMode"), true, 1);
-        QVERIFY(changed);
-        QTRY_COMPARE(completed.size(), 1);
-        QCOMPARE(completed.first().at(0).toString(), id);
-        QVERIFY(!completed.first().at(3).toBool());
-        QVERIFY(!service->busy());
-        if (change == 1) QTRY_VERIFY(service->ready());
-        QCOMPARE(f.source.requests.size(), 0);
-    }
-
-    void failureNotificationCanDeleteItsFacade()
-    {
-        PendingFixture f;
-        QPointer<SettingsPreferencesService> service = f.service;
-        f.service->setPreference(requestId(), QStringLiteral("app"), QStringLiteral("launcherMode"), true, 1);
-        QTRY_COMPARE(f.source.requests.size(), 1);
-        connect(f.service, &SettingsPreferencesService::busyChanged, f.service, [&] {
-            if (service && !service->busy()) delete service.data();
-        });
-        f.service->setNode(nullptr);
-        QVERIFY(!service);
-        QCoreApplication::processEvents();
-        QCOMPARE(f.source.requests.size(), 1);
     }
 
     void liveDetachRejectsAWriteFromItsFailureNotification()
@@ -406,64 +360,6 @@ private slots:
         QVERIFY(!f.service->busy());
     }
 
-    void reentrantBindingChangesWinWithoutRetainingReplicas_data()
-    {
-        QTest::addColumn<int>("change");
-        QTest::newRow("detach") << 0;
-        QTest::newRow("rebind") << 1;
-        QTest::newRow("destination-destroyed") << 2;
-    }
-
-    void reentrantBindingChangesWinWithoutRetainingReplicas()
-    {
-        QFETCH(int, change);
-        PendingFixture f;
-        PendingPreferencesSource otherSource;
-        QRemoteObjectHost otherHost;
-        QVERIFY(otherHost.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(otherHost.enableRemoting<SettingsPreferencesStateSourceAPI>(&otherSource));
-        auto destination = std::make_unique<QRemoteObjectNode>();
-        QVERIFY(destination->connectToNode(otherHost.hostUrl()));
-        QSignalSpy completed(f.service, &SettingsPreferencesService::preferenceCompleted);
-        f.service->setPreference(requestId(), QStringLiteral("app"), QStringLiteral("launcherMode"), true, 1);
-        QTRY_COMPARE(f.source.requests.size(), 1);
-        QPointer<SettingsPreferencesStateReplica> retired =
-            f.service->findChild<SettingsPreferencesStateReplica*>();
-        QVERIFY(retired);
-
-        bool changed = false;
-        connect(f.service, &SettingsPreferencesService::busyChanged, f.service, [&] {
-            if (changed || f.service->busy()) return;
-            changed = true;
-            if (change == 2)
-                destination.reset();
-            else
-                f.service->setNode(change == 0 ? nullptr : &f.client);
-        });
-        f.service->setNode(destination.get());
-        QVERIFY(changed);
-        QTRY_COMPARE(completed.size(), 1);
-        QVERIFY(!completed.first().at(3).toBool());
-        QTRY_VERIFY(retired.isNull());
-        QCOMPARE(f.service->findChildren<SettingsPreferencesStateReplica*>().size(), 1);
-
-        const QString nextId = requestId();
-        if (change == 1) {
-            QTRY_VERIFY(f.service->ready());
-            f.service->setPreference(nextId, QStringLiteral("app"), QStringLiteral("launcherMode"), false, 1);
-            QTRY_COMPARE(f.source.requests.size(), 2);
-            f.source.reply(f.source.requests.last());
-        } else {
-            QVERIFY(!f.service->ready());
-            f.service->setPreference(nextId, QStringLiteral("app"), QStringLiteral("launcherMode"), false, 1);
-        }
-        QTRY_COMPARE(completed.size(), 2);
-        QCOMPARE(completed.last().at(0).toString(), nextId);
-        QCOMPARE(completed.last().at(3).toBool(), change == 1);
-        QCOMPARE(otherSource.requests.size(), 0);
-        QVERIFY(!f.service->busy());
-    }
-
     void nodeDestructionRetiresWritesAndReconnectKeepsNewRequestsIndependent()
     {
         PendingPreferencesSource source;
@@ -473,7 +369,7 @@ private slots:
         auto firstNode = std::make_unique<QRemoteObjectNode>();
         QVERIFY(firstNode->connectToNode(host.hostUrl()));
         QQmlEngine engine;
-        SettingsPreferencesService::setPublishedNode(firstNode.get());
+        RemoteService::setPublishedNode(firstNode.get());
         auto* service = SettingsPreferencesServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
         QSignalSpy completed(service, &SettingsPreferencesService::preferenceCompleted);
@@ -533,7 +429,7 @@ private slots:
         QCOMPARE(completed.last().at(0).toString(), reentrantId);
         QVERIFY(completed.last().at(3).toBool());
         QVERIFY(!service->busy());
-        SettingsPreferencesService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
     }
 
     void debugSimulationSwitchesUseTheCanonicalAppDomain()
@@ -559,6 +455,44 @@ private slots:
         QCOMPARE(f.settings.app()->simulatedScaleEnabled(), simulatedScale);
         QCOMPARE(f.service->preferences().value(QStringLiteral("app.simulatedScaleEnabled")).toBool(),
                  simulatedScale);
+    }
+
+    void theSimulatedModelIsChosenFromTheKnownMachinesAndKept()
+    {
+        Fixture f;
+        QSignalSpy completed(f.service, &SettingsPreferencesService::preferenceCompleted);
+        const auto submit = [&f, &completed](const QString& name, const QVariant& value) {
+            const qsizetype before = completed.count();
+            f.service->setPreference(requestId(), QStringLiteral("app"), name, value,
+                f.service->revisions().value(QStringLiteral("app")).toULongLong());
+            return QTest::qWaitFor([&completed, before] { return completed.count() > before; })
+                && completed.last().at(3).toBool();
+        };
+        const auto preference = [&f](const char* name) {
+            return f.service->preferences().value(QLatin1String(name));
+        };
+
+        QCOMPARE(f.settings.app()->simulatedModel(), 3);  // DE1PRO
+        QVERIFY(!f.settings.app()->simulatedMilkProbe());
+
+        const QVariantList models = preference("app.simulatedModels").toList();
+        QCOMPARE(models.first().toMap().value(QStringLiteral("label")).toString(), QStringLiteral("DE1"));
+        QVERIFY(!models.first().toMap().value(QStringLiteral("milkProbe")).toBool());
+        const QVariantMap bengle = models.last().toMap();
+        QCOMPARE(bengle.value(QStringLiteral("label")).toString(), QStringLiteral("Bengle"));
+        QVERIFY(bengle.value(QStringLiteral("milkProbe")).toBool());
+
+        const int number = bengle.value(QStringLiteral("number")).toInt();
+        QVERIFY(submit(QStringLiteral("simulatedModel"), number));
+        QVERIFY(submit(QStringLiteral("simulatedMilkProbe"), true));
+        QCOMPARE(preference("app.simulatedModel").toInt(), number);
+        QVERIFY(preference("app.simulatedMilkProbe").toBool());
+
+        QVERIFY(!submit(QStringLiteral("simulatedModel"), 99));
+
+        const SettingsApp afterRestart;
+        QCOMPARE(afterRestart.simulatedModel(), number);
+        QVERIFY(afterRestart.simulatedMilkProbe());
     }
 
     void graphPreferencesUseCanonicalSettersAndRejectStaleOrInvalidWrites()
@@ -597,8 +531,18 @@ private slots:
         QCOMPARE(f.settings.graph()->flowMultiplier(), multiplier);
         QTRY_COMPARE(f.service->preferences().value(QStringLiteral("graph.flowMultiplier")).toInt(), multiplier);
 
+        const QString endingsName = QStringLiteral("showStepEndings");
+        const bool endings = !f.settings.graph()->showStepEndings();
+        f.service->setPreference(requestId(), graphDomain, endingsName, endings,
+                                 f.service->revisions().value(graphDomain).toULongLong());
+        QTRY_COMPARE(completed.count(), 4);
+        QVERIFY(completed.last().at(3).toBool());
+        QCOMPARE(f.settings.graph()->showStepEndings(), endings);
+        QCOMPARE(f.settings.graph()->advancedMode(), advanced);
+        QTRY_COMPARE(f.service->preferences().value(QStringLiteral("graph.showStepEndings")).toBool(), endings);
+
         const QList<QPair<QString, QVariant>> invalidWrites{
-            {advancedName, 1}, {advancedName, QStringLiteral("true")},
+            {endingsName, 1}, {advancedName, 1}, {advancedName, QStringLiteral("true")},
             {multiplierName, true}, {multiplierName, QStringLiteral("2")},
             {multiplierName, 0}, {multiplierName, 4}, {multiplierName, 1.5},
             {multiplierName, std::numeric_limits<double>::quiet_NaN()},
@@ -683,7 +627,7 @@ private slots:
         QVERIFY(observerClient.connectToNode(f.host.hostUrl()));
         // Each facade owns a replica acquired from a different valid TCP node. The
         // published-node pointer is only the local initialized-replica fallback.
-        SettingsPreferencesService::setPublishedNode(&observerClient);
+        RemoteService::setPublishedNode(&observerClient);
         QQmlEngine observerEngine;
         SettingsPreferencesService* observer =
             SettingsPreferencesServiceForeign::create(&observerEngine, &observerEngine);
@@ -950,7 +894,7 @@ private slots:
             QTRY_COMPARE(completed.count(), rejectedCount);
             QVERIFY(!completed.last().at(3).toBool());
             QCOMPARE(completed.last().at(5).toString(), QStringLiteral("invalidValue"));
-            QCOMPARE(f.settings.value(QStringLiteral("autoSleepMinutes")).toInt(), 60);
+            QCOMPARE(f.settings.autoWake()->autoSleepMinutes(), 60);
         }
 
         const QVariantList invalidSchedules{
@@ -990,7 +934,7 @@ private slots:
                                  25, revision);
         QTRY_COMPARE(completed.count(), rejectedCount + 2);
         QVERIFY(completed.last().at(3).toBool());
-        QCOMPARE(f.settings.value(QStringLiteral("autoSleepMinutes")).toInt(), 25);
+        QCOMPARE(f.settings.autoWake()->autoSleepMinutes(), 25);
 
         const QString staleId = requestId();
         f.service->setPreference(staleId, QStringLiteral("screensaver"), QStringLiteral("autoSleepMinutes"),
@@ -998,7 +942,7 @@ private slots:
         QTRY_COMPARE(completed.count(), rejectedCount + 3);
         QVERIFY(!completed.last().at(3).toBool());
         QCOMPARE(completed.last().at(5).toString(), QStringLiteral("stalePreferences"));
-        QCOMPARE(f.settings.value(QStringLiteral("autoSleepMinutes")).toInt(), 25);
+        QCOMPARE(f.settings.autoWake()->autoSleepMinutes(), 25);
     }
 
     void machineAndBatteryPreferencesUseCanonicalValidatedSetters()

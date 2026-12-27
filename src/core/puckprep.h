@@ -7,14 +7,11 @@
 
 // Puck-prep technique flags for an equipment package (add-puckprep-equipment).
 //
-// Unlike grinder/basket, puck prep has no vendor → model identity — it is the set
-// of distribution/prep techniques the user ticks (WDT, shaker, …). The package's
-// puck-prep IDENTITY is therefore the SET of enabled flags, stored as a canonical
-// (sorted, comma-joined) string in the puckprep item's `model` column — which lets
-// it reuse the exact brand/model identity machinery (dedup correlated-subquery
-// match, optional upsert/delete) that grinder and basket use. The individual flags
-// and the derived `distribution` rollup are reconstructed from that string at read
-// time; nothing puck-prep-specific is stored in `attrs`.
+// Puck prep has no vendor → model identity, so its IDENTITY is the SET of enabled
+// flags, stored as a canonical (sorted, comma-joined) string in the puckprep item's
+// `model` column. That reuses the brand/model identity machinery (dedup, optional
+// upsert/delete) grinder and basket use. The flags and the `distribution` rollup
+// are reconstructed from that string at read time; nothing is stored in `attrs`.
 namespace PuckPrep {
 
 // The recorded flags, in DISPLAY order (the form renders them in this order). The
@@ -26,8 +23,11 @@ inline const QStringList& flagKeys()
     static const QStringList keys = {
         QStringLiteral("wdt"),
         QStringLiteral("shaker"),
+        QStringLiteral("leveler"),
+        QStringLiteral("piercing"),
         QStringLiteral("puckScreen"),
         QStringLiteral("paperFilter"),
+        QStringLiteral("topPaperFilter"),
         QStringLiteral("rdt"),
     };
     return keys;
@@ -43,11 +43,14 @@ struct FlagLabel {
 inline const QVector<FlagLabel>& flagLabels()
 {
     static const QVector<FlagLabel> labels = {
-        { "wdt",         "equipment.dialog.puckWdt",    "WDT" },
-        { "shaker",      "equipment.dialog.puckShaker", "Shaker" },
-        { "puckScreen",  "equipment.dialog.puckScreen", "Puck screen" },
-        { "paperFilter", "equipment.dialog.puckPaper",  "Bottom paper filter" },
-        { "rdt",         "equipment.dialog.puckRdt",    "RDT (spritz)" },
+        { "wdt",            "equipment.dialog.puckWdt",      "WDT" },
+        { "shaker",         "equipment.dialog.puckShaker",   "Shaker" },
+        { "leveler",        "equipment.dialog.puckLeveler",  "Leveler / spinner" },
+        { "piercing",       "equipment.dialog.puckPiercing", "Puck piercing (Porcupress, Hog)" },
+        { "puckScreen",     "equipment.dialog.puckScreen",   "Puck screen" },
+        { "paperFilter",    "equipment.dialog.puckPaper",    "Bottom paper filter" },
+        { "topPaperFilter", "equipment.dialog.puckTopPaper", "Top paper filter" },
+        { "rdt",            "equipment.dialog.puckRdt",      "RDT (spritz)" },
     };
     return labels;
 }
@@ -67,9 +70,8 @@ inline QVariantList flagRows()
     return rows;
 }
 
-// Canonical identity string for a flag map: the SET flag keys, sorted and
-// comma-joined. "" = no puck prep. Order-independent by construction, so two maps
-// that enable the same flags produce the same string (the dedup/fork key).
+// "" = no puck prep. Sorted, so two maps that enable the same flags give the same
+// string (the dedup/fork key).
 inline QString canonical(const QVariantMap& flags)
 {
     QStringList on;
@@ -99,12 +101,8 @@ inline bool has(const QString& canon, const QString& key)
     return setFlags(canon).contains(key);
 }
 
-// Normalize an arbitrary flag string back to canonical form: keep only the known
-// flag keys that are present, re-sorted and comma-joined; drop unknown tokens.
-// Idempotent for an already-canonical string. The storage layer runs every
-// incoming puck-prep string through this so the stored `model` value is ALWAYS
-// canonical — making "the puckprep identity is canonical" a true invariant enforced
-// at the persistence boundary, not merely a convention the callers must remember.
+// The storage layer runs every incoming puck-prep string through this, so the
+// stored `model` value is ALWAYS canonical.
 inline QString recanonical(const QString& s)
 {
     QVariantMap flags;
@@ -141,19 +139,17 @@ inline QString canonicalMerged(const QString& currentCanon, const QVariantMap& m
 }
 
 // Derived distribution rollup (the signal the AI advisor reads to branch its
-// channeling guidance). WDT and shaker are BOTH deliberate distribution techniques
-// and are weighted EQUALLY — which is "better" is genuinely contested (a good
-// shaker / needle distributor matches or beats mediocre WDT, and WDT quality is
-// highly technique-dependent), so the rollup does not rank them; it answers "did
-// the user actively distribute, or is this dump-and-tamp?". RDT alone is
-// anti-static declumping, not active distribution, so it counts as light. The
-// other flags (puckScreen/paperFilter) are read individually and do not move the
-// rollup. Pure function of the canonical string — never stored.
+// channeling guidance). WDT and shaker are weighted EQUALLY — which is better is
+// contested — so the rollup answers only "did the user actively distribute, or is
+// this dump-and-tamp?". RDT (anti-static
+// declumping) and a leveler (surface only) count as light. Piercing does not
+// redistribute grounds, and the filters and screen are read individually; none of
+// them move the rollup. Pure function of the canonical string — never stored.
 inline QString distribution(const QString& canon)
 {
     if (has(canon, QStringLiteral("wdt")) || has(canon, QStringLiteral("shaker")))
         return QStringLiteral("thorough");
-    if (has(canon, QStringLiteral("rdt")))
+    if (has(canon, QStringLiteral("rdt")) || has(canon, QStringLiteral("leveler")))
         return QStringLiteral("light");
     return QStringLiteral("none");
 }

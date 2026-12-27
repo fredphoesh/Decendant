@@ -98,6 +98,7 @@ T.StackView {
     readonly property Component profileSelectorPage: Component { ProfileSelectorPage {} }
     readonly property Component descalingPage: Component { DescalingPage {} }
     readonly property Component transportPage: Component { TransportPage {} }
+    readonly property Component pistonPurgePage: Component { PistonPurgePage {} }
     readonly property Component sensorCalibrationPage: Component { SensorCalibrationPage {} }
     readonly property Component visualizerBrowserPage: Component { VisualizerBrowserPage {} }
     readonly property Component profileImportPage: Component { ProfileImportPage {} }
@@ -119,6 +120,7 @@ T.StackView {
     readonly property Component autoFavoriteInfoPage: Component { AutoFavoriteInfoPage {} }
     readonly property Component visualizerMultiImportPage: Component { VisualizerMultiImportPage {} }
     readonly property Component flowCalibrationPage: Component { FlowCalibrationPage {} }
+    readonly property Component scaleCalibrationPage: Component { ScaleCalibrationPage {} }
     readonly property Component aiSettingsPage: Component { AISettingsPage {} }
     readonly property Component stringBrowserPage: Component { StringBrowserPage {} }
     readonly property Component addLanguagePage: Component { AddLanguagePage {} }
@@ -231,45 +233,33 @@ T.StackView {
         OperationNavigationPolicy.popIfPossible(root)
     }
 
+    function editorPageFor(editorType: string): Component {
+        if (editorType === "pressure") return pressureEditorPage
+        if (editorType === "flow") return flowEditorPage
+        if (editorType === "dflow" || editorType === "aflow") return dflowEditorPage
+        return profileEditorPage
+    }
+
     function goToProfileEditor(filename, requestedType) {
         if (!startNavigation()) return
-        // Route to appropriate editor based on editor type
         var editorType = requestedType || ProfileService.currentProfileSummary.editorType
-        const props = { editorEntryFilename: filename || "", editorEntryType: editorType }
-        if (editorType === "pressure") {
-            root.pushPage(pressureEditorPage, props)
-        } else if (editorType === "flow") {
-            root.pushPage(flowEditorPage, props)
-        } else if (editorType === "dflow" || editorType === "aflow") {
-            root.pushPage(dflowEditorPage, props)
-        } else {
-            root.pushPage(profileEditorPage, props)
-        }
+        root.pushPage(editorPageFor(editorType),
+                      { editorEntryFilename: filename || "", editorEntryType: editorType })
     }
 
     function goToNewProfileDraft(editorType, title) {
         if (!startNavigation()) return
         const requestedType = editorType || "advanced"
-        const props = {
+        root.pushPage(editorPageFor(requestedType), {
             editorEntryFilename: "",
             editorEntryType: requestedType,
             editorEntryTitle: title || TranslationManager.translate("profileEditor.title", "Profile Editor"),
             editorEntryIsNew: true
-        }
-        if (requestedType === "pressure") {
-            root.pushPage(pressureEditorPage, props)
-        } else if (requestedType === "flow") {
-            root.pushPage(flowEditorPage, props)
-        } else if (requestedType === "dflow" || requestedType === "aflow") {
-            root.pushPage(dflowEditorPage, props)
-        } else {
-            root.pushPage(profileEditorPage, props)
-        }
+        })
     }
 
     function goToDFlowEditor() {
         if (!startNavigation()) return
-        // Explicitly go to D-Flow editor
         root.pushPage(dflowEditorPage)
     }
 
@@ -286,6 +276,11 @@ T.StackView {
     function goToTransport() {
         if (!startNavigation()) return
         showOperationPage(transportPage, "transportPage")
+    }
+
+    function goToPistonPurge() {
+        if (!startNavigation()) return
+        showOperationPage(pistonPurgePage, "pistonPurgePage")
     }
 
     function goToSensorCalibration(sensor) {
@@ -376,6 +371,11 @@ T.StackView {
         root.pushPage(flowCalibrationPage)
     }
 
+    function goToScaleCalibration() {
+        if (!startNavigation()) return
+        root.pushPage(scaleCalibrationPage)
+    }
+
     function goToAISettings() {
         if (!startNavigation()) return
         root.pushPage(aiSettingsPage)
@@ -433,7 +433,9 @@ T.StackView {
         else if (component === screensaverPage) route = "screensaver"
         else if (component === descalingPage) route = "descaling"
         else if (component === transportPage) route = "transport"
+        else if (component === pistonPurgePage) route = "pistonPurge"
         else if (component === flowCalibrationPage) route = "flowCalibration"
+        else if (component === scaleCalibrationPage) route = "scaleCalibration"
         else if (component === sensorCalibrationPage) { route = "sensorCalibration"; args = props }
         else if (component === settingsPage) { route = "settings"; args = props }
         else if (component === profileImportPage) route = "profileImport"
@@ -485,7 +487,9 @@ T.StackView {
         case "screensaver": return screensaverPage
         case "descaling": return descalingPage
         case "transport": return transportPage
+        case "pistonPurge": return pistonPurgePage
         case "flowCalibration": return flowCalibrationPage
+        case "scaleCalibration": return scaleCalibrationPage
         case "sensorCalibration": return sensorCalibrationPage
         case "settings": return settingsPage
         case "profileImport": return profileImportPage
@@ -500,13 +504,7 @@ T.StackView {
         case "profileInfo": return profileInfoPage
         case "recipeWizard": return recipeWizardPage
         case "profileEditor":
-            switch (entry.args.editorEntryType) {
-            case "pressure": return pressureEditorPage
-            case "flow": return flowEditorPage
-            case "dflow":
-            case "aflow": return dflowEditorPage
-            default: return profileEditorPage
-            }
+            return editorPageFor(entry.args.editorEntryType || "")
         }
         return null
     }
@@ -531,6 +529,7 @@ T.StackView {
         function onVisualizerBrowserRequested() { root.goToVisualizerBrowser() }
         function onDescalingRequested() { root.goToDescaling() }
         function onTransportRequested() { root.goToTransport() }
+        function onPistonPurgeRequested() { root.goToPistonPurge() }
         function onSensorCalibrationRequested(sensor) { root.goToSensorCalibration(sensor) }
 
         function onEspressoRequested() { root.goToEspresso() }
@@ -556,6 +555,7 @@ T.StackView {
         function onAutoFavoriteInfoRequested(options) { root.goToAutoFavoriteInfo(options) }
         function onVisualizerMultiImportRequested() { root.goToVisualizerMultiImport() }
         function onFlowCalibrationRequested() { root.goToFlowCalibration() }
+        function onScaleCalibrationRequested() { root.goToScaleCalibration() }
         function onAiSettingsRequested() { root.goToAISettings() }
         function onStringBrowserRequested() { root.goToStringBrowser() }
         function onAddLanguageRequested() { root.goToAddLanguage() }

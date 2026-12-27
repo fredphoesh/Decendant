@@ -206,6 +206,19 @@ private slots:
                  qPrintable(QString("Rising 2g/s should give ~2.0 flow, got %1").arg(flowRate)));
     }
 
+    // A scale that zeroes itself as the pour starts: the slope reads -5 g/s here.
+    void measuredFlowReplacesTheSlope() {
+        WeightProcessor wp;
+        installFakeClock(wp);
+        QSignalSpy spy(&wp, &WeightProcessor::flowRatesReady);
+        for (int i = 0; i < 8; ++i) {
+            wp.processWeight(8.0 - i, 1.5);
+            m_fakeClock += 200;
+        }
+        QCOMPARE(spy.last().at(1).toDouble(), 1.5);
+        QCOMPARE(spy.last().at(2).toDouble(), 1.5);
+    }
+
     // A bursty transport must not blind the short-flow estimate.
     //
     // Regression for the Half Decent WiFi scale: frames arrive several to a read,
@@ -362,7 +375,7 @@ private slots:
     // window measuring half the true interval — see processWeight().
     //
     // The stall gives a 1500 ms inter-arrival gap (1400 plus the trailing step), under
-    // kReconnectGapMs (2000, weightprocessor.cpp:245): calibration is NOT reset, so the
+    // kReconnectGapMs (2000, weightprocessor.cpp:184): calibration is NOT reset, so the
     // latch path is live. Above it the estimator starts over and the fixture proves
     // nothing.
     void stallCatchUpDoesNotLatchTheCadenceEstimateLow() {

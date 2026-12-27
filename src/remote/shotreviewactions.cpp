@@ -6,15 +6,10 @@
 #include <QMetaObject>
 #include <QRemoteObjectNode>
 #include <QRemoteObjectPendingCallWatcher>
-#include <QUuid>
 #include <QGuiApplication>
 #include <QClipboard>
 #include <QDesktopServices>
 #include <QUrl>
-
-namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
-}
 
 ShotReviewActions::ShotReviewActions(QRemoteObjectNode* node, QObject* parent)
     : RemoteService(parent)
@@ -28,15 +23,7 @@ ShotReviewActions::~ShotReviewActions()
         disconnect(m_state, nullptr, this, nullptr);
 }
 
-void ShotReviewActions::setPublishedNode(QRemoteObjectNode* node)
-{
-    s_publishedNode = node;
-}
 
-QRemoteObjectNode* ShotReviewActions::publishedNode()
-{
-    return s_publishedNode;
-}
 
 void ShotReviewActions::setNode(QRemoteObjectNode* node)
 {
@@ -112,10 +99,7 @@ void ShotReviewActions::setNode(QRemoteObjectNode* node)
             connect(m_state, QOverload<bool>::of(
                         &ShotReviewActionStateReplica::refractometerMeasuringChanged),
                     this, [this, update](bool) {
-                        const QPointer<ShotReviewActions> guard(this);
                         update();
-                        if (!guard)
-                            return;
                         emit refractometerMeasuringChanged();
                     });
             connect(m_state, &ShotReviewActionStateReplica::refractometerTdsChanged,
@@ -231,11 +215,6 @@ int ShotReviewActions::decentUploadedResult() const
     return ready() ? m_state->decentUploadedResult() : 1;
 }
 
-QString ShotReviewActions::newRequestId() const
-{
-    return QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
-}
-
 QString ShotReviewActions::send(const QString& operation, const QVariantMap& arguments)
 {
     if (!ready() || m_pending.size() >= 64) {
@@ -273,11 +252,6 @@ void ShotReviewActions::failPending(const QString& reason)
 QString ShotReviewActions::holdShotEdits(qint64 shotId, const QString& reviewId)
 {
     return send(QStringLiteral("hold"), {{QStringLiteral("shotId"), shotId}, {QStringLiteral("reviewId"), reviewId}});
-}
-
-void ShotReviewActions::expectHeldShotEdit(qint64 shotId, const QString& reviewId)
-{
-    send(QStringLiteral("expectHeldEdit"), {{QStringLiteral("shotId"), shotId}, {QStringLiteral("reviewId"), reviewId}});
 }
 
 void ShotReviewActions::releaseShotEdits(qint64 shotId, const QString& reviewId)
@@ -319,8 +293,11 @@ bool ShotReviewActions::openExternalUrl(const QString& text) const
     return url.isValid() && !url.scheme().isEmpty() && QDesktopServices::openUrl(url);
 }
 
-void ShotReviewActions::setRefractometerHunt(bool active, const QString& reviewId)
-{ send(QStringLiteral("refractometerHunt"), {{QStringLiteral("active"), active}, {QStringLiteral("reviewId"), reviewId}}); }
+void ShotReviewActions::setRefractometerHunt(bool active, bool covered, const QString& reviewId)
+{
+    send(QStringLiteral("refractometerHunt"), {{QStringLiteral("active"), active},
+         {QStringLiteral("covered"), covered}, {QStringLiteral("reviewId"), reviewId}});
+}
 void ShotReviewActions::scanForDevices(const QString& reviewId)
 { send(QStringLiteral("scanForDevices"), {{QStringLiteral("reviewId"), reviewId}}); }
 void ShotReviewActions::requestRefractometerMeasurement(const QString& reviewId)

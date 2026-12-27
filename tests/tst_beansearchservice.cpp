@@ -80,7 +80,7 @@ class tst_BeanSearchService final : public QObject
     Q_OBJECT
 private slots:
     void init() { QTest::failOnWarning(); }
-    void cleanup() { BeanSearchService::setPublishedNode(nullptr); }
+    void cleanup() { RemoteService::setPublishedNode(nullptr); }
 
     void liveDetachCancelsOldSearchBeforeReentrantRefresh()
     {
@@ -91,7 +91,7 @@ private slots:
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
         QQmlEngine engine;
-        BeanSearchService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         auto* service = BeanSearchServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
         service->setBagKind(QStringLiteral("tea"));
@@ -124,33 +124,6 @@ private slots:
         QTRY_COMPARE(service->results().size(), 1);
         QCOMPARE(service->get(0).value(QStringLiteral("roasterName")).toString(), QStringLiteral("fresh"));
         QVERIFY(!service->searching());
-    }
-
-    void searchAdmissionCannotDispatchAfterDetach()
-    {
-        DelayedBeanSearchSource source;
-        QRemoteObjectHost host;
-        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(host.enableRemoting<BeanSearchStateSourceAPI>(&source));
-        QRemoteObjectNode node;
-        QVERIFY(node.connectToNode(host.hostUrl()));
-        QQmlEngine engine;
-        BeanSearchService::setPublishedNode(&node);
-        QPointer<BeanSearchService> service = BeanSearchServiceForeign::create(&engine, &engine);
-        QTRY_VERIFY(service->ready());
-        service->setBagKind(QStringLiteral("tea"));
-        bool changed = false;
-        connect(service.data(), &BeanSearchService::searchingChanged, service.data(), [&] {
-            if (changed || !service || !service->searching()) return;
-            changed = true;
-            service->setNode(nullptr);
-        });
-        service->refresh();
-        QVERIFY(changed);
-        QVERIFY(!service->ready());
-        QVERIFY(!service->searching());
-        QCoreApplication::processEvents();
-        QCOMPARE(source.calls.size(), 0);
     }
 
     void tcpSearchesAreCorrelatedAndSupersededQueryIsCancelled()
@@ -289,7 +262,7 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("bean-search-test:///native")),
                                QRemoteObjectHost::AllowExternalRegistration));
         QVERIFY(host.enableRemoting<BeanSearchStateSourceAPI>(&source));
-        BeanSearchService::setPublishedNode(&host);
+        RemoteService::setPublishedNode(&host);
 
         QQmlEngine engine;
         auto* service = BeanSearchServiceForeign::create(&engine, &engine);

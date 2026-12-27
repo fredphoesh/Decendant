@@ -22,6 +22,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLoggingCategory>
 #include <QFile>
 #include <QFileInfo>
 #include <QRegularExpression>
@@ -31,7 +32,10 @@
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
+#include <QQuickView>
+#include <QScopeGuard>
 #include <QQuickWindow>
+#include <QTemporaryDir>
 #include <QAccessible>
 #include <QPointer>
 #include <QWheelEvent>
@@ -89,6 +93,8 @@ private slots:
     void clearColorReturnsToDefault();
     void clearColorLeavesOtherRunsAlone();
     void homePresetActionsRunShippingSelectionAndStartPolicy();
+    void barPopupsOpenOneAtATime();
+    void layoutChipsMoveOnlyWhereTheyAreDropped();
     void browserPixelWheelUsesQtGestureUnderPage();
     void browserFullscreenUsesWindowScreen();
     void sharedMediaImportRunsShippingAdmissionCancelAndCompletionHandlers();
@@ -113,6 +119,7 @@ private slots:
     void vesselEditorKeepsSubmittedValuesAndFixedOnlyContexts();
     void recipeWaterEditorPreservesLegacyValuesAndConvertsTea();
     void recipeGrindHistoryRespectsEditsAndResponseOrder();
+    void recipeEquipmentChangeRefreshesGrindDefault();
     void recipeDraftKeepsOptionalBlocksAndClonesSavedSettings();
     void recipeWaterPreviewPassesSelectedProfileRecommendation();
     void brewDialogOwnSaveRebasesOnlyAcknowledgedFields();
@@ -171,28 +178,32 @@ const auto kFlushPage      = QStringLiteral("/qml/pages/FlushPage.qml");
 const auto kBrowserDisplay = QStringLiteral("/src/remote/browserdisplay.cpp");
 const auto kBrowserEntry = QStringLiteral("/resources/webclient/index.html");
 const auto kGrindQuickSelect = QStringLiteral("/qml/components/layout/items/GrindQuickSelectItem.qml");
+const auto kPresetWidgetItem = QStringLiteral("/qml/components/layout/PresetWidgetItem.qml");
 inline QString widgetItem(const QString &name) {
     return QStringLiteral("/qml/components/layout/items/%1.qml").arg(name);
 }
 }
 
-// The ten action widgets whose gestures a user can override, as their dedicated
-// items/<Type>Item.qml render format. One declaration, because two slots need it and
-// two hand-kept copies of the same ten names is the drift this file exists to prevent.
-// (kOneSlot/kTwoSlot below split the same set by whether the type RESERVES a
-// destination, which is a different question about the same widgets.)
-static const QStringList kGestureWidgetFiles{
+// The ten action widgets whose gestures a user can override, as the files that carry
+// their dedicated render format's tap handler: seven inherit it from PresetWidgetItem.
+// One declaration, because two slots need it and two hand-kept copies of the same names
+// is the drift this file exists to prevent. (kOneSlot/kTwoSlot below split the same set
+// by whether the type RESERVES a destination, a different question about the widgets.)
+static const QStringList kPresetWidgets{
     QStringLiteral("RecipesItem"), QStringLiteral("BeansItem"), QStringLiteral("SteamItem"),
     QStringLiteral("HotWaterItem"), QStringLiteral("FlushItem"), QStringLiteral("EspressoItem"),
-    QStringLiteral("EquipmentItem"), QStringLiteral("HistoryItem"),
-    QStringLiteral("AutoFavoritesItem"), QStringLiteral("SettingsItem") };
+    QStringLiteral("EquipmentItem") };
+static const QStringList kGestureWidgetFiles{
+    SrcPath::kPresetWidgetItem, SrcPath::widgetItem(QStringLiteral("HistoryItem")),
+    SrcPath::widgetItem(QStringLiteral("AutoFavoritesItem")),
+    SrcPath::widgetItem(QStringLiteral("SettingsItem")) };
 
 
 void TestCustomWidgetHtml::customWidgetFormattingDependsOnlyOnUsedValues()
 {
     const QString source = readSource(SrcPath::kCustomItem);
-    const qsizetype start = source.indexOf(QStringLiteral("    // Trigger counter"));
-    const qsizetype end = source.indexOf(QStringLiteral("    // Timer to update"), start);
+    const qsizetype start = source.indexOf(QStringLiteral("    property int _refreshTick: 0"));
+    const qsizetype end = source.lastIndexOf(QStringLiteral("    Timer {"), source.indexOf(QStringLiteral("id: refreshTimer")));
     QVERIFY(start >= 0 && end > start);
     QString shipping = source.mid(start, end - start)
         + liftFunction(source, QStringLiteral("function sanitizeHtml("))
@@ -942,7 +953,7 @@ void TestCustomWidgetHtml::everyGestureCapableTypeRoutesThroughTheSharedHelper()
 
     QStringList problems;
     for (const QString &f : kFiles) {
-        const QString src = readSource(SrcPath::widgetItem(f));
+        const QString src = readSource(f);
         if (src.isEmpty()) { problems << f + QStringLiteral(" (unreadable)"); continue; }
         for (const QString &handler : { QStringLiteral("onAccessibleLongPressed"),
                                         QStringLiteral("onAccessibleDoubleClicked") }) {
@@ -954,6 +965,13 @@ void TestCustomWidgetHtml::everyGestureCapableTypeRoutesThroughTheSharedHelper()
                                 .arg(f, handler);
         }
     }
+    // A preset widget that re-roots elsewhere would drop out of these scans unnoticed.
+    for (const QString &w : kPresetWidgets) {
+        const QString src = readSource(SrcPath::widgetItem(w));
+        if (!src.contains(QStringLiteral("\nPresetWidgetItem {"))
+            || src.contains(QStringLiteral("AccessibleTapHandler")))
+            problems << w + QStringLiteral(" does not take its tap handler from PresetWidgetItem");
+    }
     QVERIFY2(problems.isEmpty(), qPrintable(problems.join(QStringLiteral("; "))));
 
     // Double-click support comes from ONE rule, on every widget and in both render
@@ -963,8 +981,8 @@ void TestCustomWidgetHtml::everyGestureCapableTypeRoutesThroughTheSharedHelper()
     // per-widget condition is how CustomItem once left its compiled form deaf until
     // configured. This pins the shared rule so neither can creep back.
     QStringList hardcoded;
-    for (const QString &f : kFiles + QStringList{ QStringLiteral("CustomItem") }) {
-        const QString src = readSource(SrcPath::widgetItem(f));
+    for (const QString &f : kFiles + QStringList{ SrcPath::kCustomItem }) {
+        const QString src = readSource(f);
         if (src.isEmpty()) { hardcoded << f + QStringLiteral(" (unreadable)"); continue; }
         qsizetype at = 0;
         while ((at = src.indexOf(QStringLiteral("supportDoubleClick:"), at)) >= 0) {
@@ -1014,8 +1032,8 @@ void TestCustomWidgetHtml::everyGestureHandlerCanActuallyFire()
     // CustomItem included: it is the render format EVERY one of these widgets takes in
     // a centre zone, so deleting either of its two flags kills the gesture for all ten
     // at once.
-    for (const QString &f : kGestureWidgetFiles + QStringList{ QStringLiteral("CustomItem") }) {
-        const QString src = readSource(SrcPath::widgetItem(f));
+    for (const QString &f : kGestureWidgetFiles + QStringList{ SrcPath::kCustomItem }) {
+        const QString src = readSource(f);
         if (src.isEmpty()) { problems << f + QStringLiteral(" (unreadable)"); continue; }
         for (const Gesture &g : kGestures) {
             const QString handler = QLatin1String(g.handler);
@@ -1087,6 +1105,8 @@ void TestCustomWidgetHtml::roundTripPreservesExplicitColourAndSize()
     const QString html = DocumentFormatter::segmentsToHtml(segments);
     QVERIFY2(html.contains(QStringLiteral("color:#00cc6d")), qPrintable(html));
     QVERIFY2(html.contains(QStringLiteral("font-size:28px")), qPrintable(html));
+    // The editor picks the fallback: a widget showing an image may have no text.
+    QCOMPARE(DocumentFormatter::segmentsToHtml({}), QString());
 }
 
 // The two states must be distinguishable, because they mean opposite things:
@@ -1409,9 +1429,12 @@ void TestCustomWidgetHtml::recipeGrindHistoryRespectsEditsAndResponseOrder()
     const auto source = readSource(SrcPath::kRecipeWizard);
     const auto callback = liftFunction(source, QStringLiteral("function onHistoryCompleted("));
     const auto applyShot = liftFunction(source, QStringLiteral("function applyLatestShot("));
+    const auto applyDefault = liftFunction(source, QStringLiteral("function applyGrindDefault("));
     QVERIFY(!callback.isEmpty());
     QVERIFY(!applyShot.isEmpty());
+    QVERIFY(!applyDefault.isEmpty());
     QJSEngine engine;
+    engine.globalObject().setProperty(QStringLiteral("applyGrindDefaultSource"), applyDefault);
     const auto result = engine.evaluate(QStringLiteral(R"JS(
         var fProfileTitle = "P", fRoaster = "R", fCoffee = "C", _detailsUserEdited = false;
         var _numbersSource = "", doseField = {text:""}, ratioField = {text:""}, yieldField = {text:""};
@@ -1419,9 +1442,13 @@ void TestCustomWidgetHtml::recipeGrindHistoryRespectsEditsAndResponseOrder()
         function syncDerivedYieldFields() {} function suggestName() {}
         var RecipeContext = {historyReady:true};
         var wizardPage = {_grindDefaultRequestId:"grind", _latestShotRequestId:"shot",
-            _grindUserEdited:false, fGrind:"", fRpmPinned:0, _grindDefaultContext:""};
+            _grindUserEdited:false, fGrind:"", fRpmPinned:0, _grindDefaultContext:"",
+            mode:"create", promoteShotId:0, _grindDefaultResult:{}, _grindDefaultSource:"",
+            _hasGrindSuggestion:false, grindSuggestion:{}};
         %1
         wizardPage.applyLatestShot = applyLatestShot;
+        // The page's members are bare names inside its functions.
+        with (wizardPage) { eval(applyGrindDefaultSource); wizardPage.applyGrindDefault = applyGrindDefault; }
         %2
         var shot = {profileName:"P", beanBrand:"R", beanType:"C", grinderSetting:"wrong", doseWeightG:18};
         var grind = {grinderSetting:"7", rpm:900, profileName:"Old", equipmentName:"Mill"};
@@ -1444,9 +1471,65 @@ void TestCustomWidgetHtml::recipeGrindHistoryRespectsEditsAndResponseOrder()
         wizardPage._grindUserEdited = false; wizardPage.fGrind = "";
         wizardPage._grindDefaultRequestId = "no-history";
         onHistoryCompleted("no-history", "recipeGrindDefault", true, {}, "");
+        var noHistory = wizardPage.fGrind === "";
+        // The UGS suggestion beats other beans' history, never this bean's own.
+        wizardPage._hasGrindSuggestion = true; wizardPage.grindSuggestion = {setting:"12", startRpm:700};
+        wizardPage._grindDefaultRequestId = "other-bean";
+        onHistoryCompleted("other-bean", "recipeGrindDefault", true,
+                           {grinderSetting:"40", source:"grinderProfile", coffeeName:"X"}, "");
+        var ugsFirst = wizardPage.fGrind === "12" && wizardPage.fRpmPinned === 700
+            && wizardPage._grindDefaultSource === "ugs";
+        wizardPage._hasGrindSuggestion = false; wizardPage.grindSuggestion = {};
+        wizardPage.applyGrindDefault();
+        var historyBack = wizardPage.fGrind === "40" && wizardPage._grindDefaultSource === "grinderProfile";
+        wizardPage._grindDefaultRequestId = "own";
+        onHistoryCompleted("own", "recipeGrindDefault", true, grind, "");
+        wizardPage._hasGrindSuggestion = true; wizardPage.grindSuggestion = {setting:"12"};
+        wizardPage.applyGrindDefault();
+        var ownWins = wizardPage.fGrind === "7" && wizardPage._grindDefaultSource === "";
         shotFirst && grindFirst && staleIgnored && clearPreserved && editPreserved
-            && wizardPage.fGrind === "";
+            && noHistory && ugsFirst && historyBack && ownWins;
     )JS").arg(applyShot, callback));
+    QVERIFY2(!result.isError(), qPrintable(result.toString()));
+    QVERIFY(result.toBool());
+}
+
+// A grind is only meaningful on its own grinder: picking other equipment drops the
+// old grinder's default and asks again for the new one.
+void TestCustomWidgetHtml::recipeEquipmentChangeRefreshesGrindDefault()
+{
+    const auto source = readSource(SrcPath::kRecipeWizard);
+    QString functions;
+    for (const char* name : {"function selectEquipment(", "function refreshGrindDefault(",
+                             "function requestRecipeGrindDefault(", "function applyGrindDefault("}) {
+        const auto lifted = liftFunction(source, QLatin1String(name));
+        QVERIFY2(!lifted.isEmpty(), name);
+        functions += lifted + QLatin1Char('\n');
+    }
+    QJSEngine engine;
+    const auto result = engine.evaluate(QStringLiteral(R"JS(
+        var mode = "create", promoteShotId = 0, _grindUserEdited = false, hasBean = true;
+        var activeTemplate = {grind: true}, visible = true;
+        var fBeanBaseId = "A", fRoaster = "R", fCoffee = "C", fProfileTitle = "P";
+        var fEquipmentId = 1, fEquipmentName = "", fEquipmentGrinderBrand = "", fEquipmentGrinderModel = "";
+        var _equipmentChoiceMade = false, _selectedPackage = {};
+        var _grindDefaultRequestId = "", _grindDefaultWaiting = false;
+        var _grindDefaultResult = {grinderSetting: "30", profileName: "P"};
+        var _grindDefaultSource = "", _grindDefaultContext = "P", _hasGrindSuggestion = false;
+        var grindSuggestion = {}, fGrind = "30", fRpmPinned = 900, sent = [];
+        var RecipeContext = {historyReady: true, newRequestId: function() { return "r" + sent.length; },
+                             requestHistory: function(id, op, fields) { sent.push(fields); }};
+        function equipmentName(pkg) { return pkg.name; }
+        function requestGrindHint() {}
+        %1
+        selectEquipment({id: 2, name: "Niche"});
+        var refreshed = fGrind === "" && fRpmPinned === 0 && _grindDefaultContext === ""
+            && sent.length === 1 && sent[0].equipmentId === 2 && sent[0].profileName === "P";
+        // No grinder, no grind, and nothing asked.
+        fGrind = "15";
+        selectEquipment({isNone: true});
+        refreshed && fGrind === "" && sent.length === 1;
+    )JS").arg(functions));
     QVERIFY2(!result.isError(), qPrintable(result.toString()));
     QVERIFY(result.toBool());
 }
@@ -1577,7 +1660,8 @@ void TestCustomWidgetHtml::sharedPresetDraftUsesCapturedRevisionAndExplicitReloa
                                 QStringLiteral("function reload("),
                                 QStringLiteral("function setValue("),
                                 QStringLiteral("function submit("),
-                                QStringLiteral("function commit(")}) {
+                                QStringLiteral("function commit("),
+                                QStringLiteral("function onPresetEditCompleted(")}) {
         const QString function = liftFunction(src, name);
         QVERIFY2(!function.isEmpty(), qPrintable(name + " missing from SharedPresetDraft.qml"));
         methods += function + QLatin1Char('\n');
@@ -1602,7 +1686,7 @@ void TestCustomWidgetHtml::sharedPresetDraftUsesCapturedRevisionAndExplicitReloa
         var root = {
             domain: "waterVessel", waterVessel: true, presets: RecipeContext.preferences.waterVesselPresets,
             selectedIndex: 0, draftIndex: -1, draftRevision: 0, expectedName: "", values: {},
-            dirty: false, pending: false, stale: false, pendingRequestId: "",
+            laterValues: {}, commitAgain: false, savedPresetResult: {}, dirty: false, pending: false, stale: false, pendingRequestId: "",
             pendingOperation: "", errorMessage: "", completed: function() {}
         };
         %1
@@ -1635,14 +1719,39 @@ void TestCustomWidgetHtml::sharedPresetDraftUsesCapturedRevisionAndExplicitReloa
             // Only the explicit reload replaces the user's draft and captures revision 13.
             root.reload();
             var reloadedHostValue = root.values.volume;
+            var reloadedRevision = root.draftRevision;
             root.setValue("volume", 225);
             root.commit();
             var second = RecipeContext.lastRequest;
+
+            // Two more taps before the host answers: one follow-up, with the latest number,
+            // against the revision the first save made.
+            root.setValue("volume", 235);
+            root.commit();
+            root.setValue("volume", 245);
+            root.commit();
+            var heldWhilePending = RecipeContext.lastRequest === second;
+            RecipeContext.revision = 14;
+            root.presets = [
+                { name: "Small cup", volume: 225, mode: "weight", flowRate: 45, temperature: 93 }
+            ];
+            onPresetEditCompleted(second.id, "waterVessel", "commit", true, 14, {}, "");
+            var third = RecipeContext.lastRequest;
+
+            // A refused save sends nothing after it, and the edit stays in the draft.
+            root.setValue("volume", 255);
+            root.commit();
+            onPresetEditCompleted(third.id, "waterVessel", "commit", false, 14, {}, "stalePreferences");
             return {
+                heldWhilePending: heldWhilePending,
+                thirdRevision: third.expectedRevision,
+                thirdVolume: third.fields.volume,
+                refusedSendsNothing: RecipeContext.lastRequest === third && !root.pending,
+                refusedKeepsEdit: root.dirty && root.values.volume === 255,
                 firstRevision: first.expectedRevision,
                 firstVolume: first.fields.volume,
                 staleDraftKept: staleDraftKept,
-                reloadedRevision: root.draftRevision,
+                reloadedRevision: reloadedRevision,
                 reloadedHostValue: reloadedHostValue,
                 secondRevision: second.expectedRevision,
                 secondVolume: second.fields.volume
@@ -1658,6 +1767,11 @@ void TestCustomWidgetHtml::sharedPresetDraftUsesCapturedRevisionAndExplicitReloa
     QCOMPARE(result.property(QStringLiteral("reloadedHostValue")).toInt(), 210);
     QCOMPARE(result.property(QStringLiteral("secondRevision")).toInt(), 13);
     QCOMPARE(result.property(QStringLiteral("secondVolume")).toInt(), 225);
+    QVERIFY(result.property(QStringLiteral("heldWhilePending")).toBool());
+    QCOMPARE(result.property(QStringLiteral("thirdRevision")).toInt(), 14);
+    QCOMPARE(result.property(QStringLiteral("thirdVolume")).toInt(), 245);
+    QVERIFY(result.property(QStringLiteral("refusedSendsNothing")).toBool());
+    QVERIFY(result.property(QStringLiteral("refusedKeepsEdit")).toBool());
 }
 
 void TestCustomWidgetHtml::bagCardShippingActionsKeepBagAndDateIdentity()
@@ -2042,15 +2156,37 @@ void TestCustomWidgetHtml::brewDialogOwnSaveRebasesOnlyAcknowledgedFields()
             concurrentTemperatureWrite.doseG = 19;
             root.updateFromBrewSnapshot(concurrentTemperatureWrite, false,
                                         "recipe-temperature", {tempOffsetC: 2});
+            var rejectedTemperature = root.staleBrewSettings
+                                      && root.brewRevision === "own-temp-write"
+                                      && root.doseValue === 19.5;
+
+            // #2463: a dose captured while the dialog is open.
+            root.brewSnapshot = ownTemperatureWrite;
+            root.brewRevision = "own-temp-write";
+            root.staleBrewSettings = false;
+            var captured = JSON.parse(JSON.stringify(ownTemperatureWrite));
+            captured.revision = "captured-dose";
+            captured.doseG = 18.4;
+            captured.activeRecipeDoseG = 18.4;
+            captured.doseLadderResolved = true;
+            root.updateFromBrewSnapshot(captured, false, "dose", {doseG: 18.4});
+            var rebasedDose = !root.staleBrewSettings && root.brewRevision === "captured-dose";
+
+            var doseAndGrind = JSON.parse(JSON.stringify(captured));
+            doseAndGrind.revision = "dose-and-grind";
+            doseAndGrind.doseG = 18.6;
+            doseAndGrind.grindSetting = "5.0";
+            root.updateFromBrewSnapshot(doseAndGrind, false, "dose", {doseG: 18.6});
             return {
+                rebasedDose: rebasedDose,
+                doseWithOtherChangeRejected: root.staleBrewSettings
+                                             && root.brewRevision === "captured-dose",
                 rebasedOwnWrite: rebased,
                 unrelatedWriteRejected: unrelatedYieldWriteRejected
                                          && root.doseValue === 19.5,
                 unrelatedWriteError: root.recipeErrorText.length > 0,
                 rebasedTemperatureWrite: rebasedTemperature,
-                unrelatedTemperatureWriteRejected: root.staleBrewSettings
-                                                    && root.brewRevision === "own-temp-write"
-                                                    && root.doseValue === 19.5
+                unrelatedTemperatureWriteRejected: rejectedTemperature
             };
         })()
     )JS").arg(methods);
@@ -2061,6 +2197,30 @@ void TestCustomWidgetHtml::brewDialogOwnSaveRebasesOnlyAcknowledgedFields()
     QVERIFY(result.property(QStringLiteral("unrelatedWriteError")).toBool());
     QVERIFY(result.property(QStringLiteral("rebasedTemperatureWrite")).toBool());
     QVERIFY(result.property(QStringLiteral("unrelatedTemperatureWriteRejected")).toBool());
+    QVERIFY(result.property(QStringLiteral("rebasedDose")).toBool());
+    QVERIFY(result.property(QStringLiteral("doseWithOtherChangeRejected")).toBool());
+
+    // The handler that starts a dose rebase, and leaves an open-time seed alone.
+    const QString onPreferences = liftFunction(src, QStringLiteral("function onPreferencesChanged("));
+    QVERIFY2(!onPreferences.isEmpty(), "onPreferencesChanged missing from BrewDialog.qml");
+    QJSEngine triggerEngine;
+    const QJSValue trigger = triggerEngine.evaluate(QString::fromUtf8(R"JS(
+        var requests = [];
+        var RecipeContext = {preferences: {dyeBeanWeight: 18.4}};
+        var root = {visible: true, _observedBeanWeight: 18.0, doseValue: 18.0,
+                    _snapshotRequestId: "", staleBrewSettings: false,
+                    requestBrewSnapshot: function(seed, kind, expected) {
+                        requests.push([seed, kind, expected.doseG]);
+                    }};
+        %1
+        onPreferencesChanged();
+        root._snapshotRequestId = "seed";
+        RecipeContext.preferences.dyeBeanWeight = 18.6;
+        onPreferencesChanged();
+        JSON.stringify({requests: requests, dose: root.doseValue});
+    )JS").arg(onPreferences));
+    QVERIFY2(!trigger.isError(), qPrintable(trigger.toString()));
+    QCOMPARE(trigger.toString(), QStringLiteral(R"({"requests":[[false,"dose",18.4]],"dose":18.6})"));
 }
 
 void TestCustomWidgetHtml::hotWaterAndFlushInputsStayBoundToSharedDrafts()
@@ -2099,7 +2259,7 @@ void TestCustomWidgetHtml::hotWaterAndFlushInputsStayBoundToSharedDrafts()
              "Flush must update its draft source, not imperatively assign ValueInput.value");
 
     for (const QString& binding : {
-             QStringLiteral("value: page.liveFlowRateDraft"),
+             QStringLiteral("value: Number(RecipeContext.preferences.hotWaterFlowRate"),
              QStringLiteral("value: page.getCurrentVesselVolume()"),
              QStringLiteral("value: Theme.cToDisplay(page.vesselTemperature)"),
              QStringLiteral("value: Number(presetDraft.values.flowRate")}) {
@@ -2166,46 +2326,42 @@ void TestCustomWidgetHtml::grindDialInUsesOneCombinedPreferenceRequest()
 
 void TestCustomWidgetHtml::profileEditorsRetainDraftsAcrossActivation()
 {
-    for (const QString& page : {QStringLiteral("ProfileEditorPage"),
-                               QStringLiteral("SimpleProfileEditorPage"),
-                               QStringLiteral("DFlowEditorPage")}) {
-        const QString source = readSource(QStringLiteral("/qml/pages/%1.qml").arg(page));
-        const QString load = liftFunction(source, QStringLiteral("function loadCurrentProfile("));
-        QVERIFY2(!load.isEmpty(), qPrintable(page));
-        QJSEngine engine;
-        const QJSValue result = engine.evaluate(QStringLiteral(R"JS(
-            var profile = null, detailRequestId = "", sourceRouteFilename = "";
-            var sourceRevision = "", originalProfileName = "", selectedStepIndex = -1;
-            var editorEntryFilename = "", editorEntryIsNew = true;
-            var editorEntryType = "advanced", editorEntryTitle = "Draft", isFlow = false, params = {};
-            var creates = 0, requests = 0;
-            var TranslationManager = {translate: function(_key, fallback) { return fallback; }};
-            var editorDraft = {
-                createNewProfile: function() { ++creates; this.profile = {title: "Draft", steps: []}; },
-                getOrConvertProfileParams: function() { return {}; }
-            };
-            var ProfileService = {
-                requestCurrentProfile: function() { return "load-" + (++requests); },
-                requestProfileDetail: function() { return "load-" + (++requests); }
-            };
-            function updateGraph() {}
-            %1
-            loadCurrentProfile();
-            var retained = profile;
-            profile.title = "Unsaved local edit";
-            loadCurrentProfile();
-            var kept = profile === retained && profile.title === "Unsaved local edit";
-            profile = null;
-            editorEntryIsNew = false;
-            loadCurrentProfile();
-            loadCurrentProfile();
-            ({kept: kept, creates: creates, requests: requests})
-        )JS").arg(load));
-        QVERIFY2(!result.isError(), qPrintable(page + QStringLiteral(": ") + result.toString()));
-        QVERIFY(result.property(QStringLiteral("kept")).toBool());
-        QCOMPARE(result.property(QStringLiteral("creates")).toInt(), 1);
-        QCOMPARE(result.property(QStringLiteral("requests")).toInt(), 1);
-    }
+    // All three profile editors load through ProfileEditorSession.
+    const QString source = readSource(QStringLiteral("/qml/components/ProfileEditorSession.qml"));
+    const QString load = liftFunction(source, QStringLiteral("function loadCurrentProfile("));
+    QVERIFY(!load.isEmpty());
+    QJSEngine engine;
+    const QJSValue result = engine.evaluate(QStringLiteral(R"JS(
+        var profile = null, detailRequestId = "", sourceRouteFilename = "";
+        var editorEntryFilename = "", editorEntryIsNew = true;
+        var editorType = "advanced", editorEntryTitle = "Draft";
+        var creates = 0, requests = 0, loads = 0;
+        var TranslationManager = {translate: function(_key, fallback) { return fallback; }};
+        var draft = {
+            createNewProfile: function() { ++creates; this.profile = {title: "Draft", steps: []}; }
+        };
+        var ProfileService = {
+            requestCurrentProfile: function() { return "load-" + (++requests); },
+            requestProfileDetail: function() { return "load-" + (++requests); }
+        };
+        function loaded() { ++loads; }
+        %1
+        loadCurrentProfile();
+        var retained = profile;
+        profile.title = "Unsaved local edit";
+        loadCurrentProfile();
+        var kept = profile === retained && profile.title === "Unsaved local edit";
+        profile = null;
+        editorEntryIsNew = false;
+        loadCurrentProfile();
+        loadCurrentProfile();
+        ({kept: kept, creates: creates, requests: requests, loads: loads})
+    )JS").arg(load));
+    QVERIFY2(!result.isError(), qPrintable(result.toString()));
+    QVERIFY(result.property(QStringLiteral("kept")).toBool());
+    QCOMPARE(result.property(QStringLiteral("creates")).toInt(), 1);
+    QCOMPARE(result.property(QStringLiteral("requests")).toInt(), 1);
+    QCOMPARE(result.property(QStringLiteral("loads")).toInt(), 1);
 }
 
 void TestCustomWidgetHtml::qtSequenceSnapshotsRemainUsable()
@@ -2293,6 +2449,9 @@ void TestCustomWidgetHtml::steamBusyEditorReportsRefusal()
     QVERIFY(!begin.isEmpty());
     QVERIFY(!finish.isEmpty());
     QVERIFY(!completed.isEmpty());
+    // Turned off during a save, the column would swallow the taps its number boxes hold.
+    QVERIFY(QRegularExpression(QStringLiteral(
+        R"(id: editorColumn\n(?:\s*//[^\n]*\n)*\s*enabled: SteamService\.ready\n)")).match(source).hasMatch());
     QJSEngine engine;
     const QJSValue result = engine.evaluate(QStringLiteral(R"JS(
         var pendingEditorRequestId = "", pendingEditorOperation = "", pendingEditorPresetName = "";
@@ -2967,6 +3126,220 @@ void TestCustomWidgetHtml::sharedEscapeWaitsForPageReleaseGuard()
     item->setParentItem(nullptr);
 }
 
+// Drives the shipping zone editor with the mouse; only its services and controls are stand-ins.
+void TestCustomWidgetHtml::layoutChipsMoveOnlyWhereTheyAreDropped()
+{
+    // The offscreen platform warns about the default font's name.
+    QLoggingCategory::setFilterRules(QStringLiteral("qt.qpa.fonts.warning=false"));
+    const auto restoreLogging = qScopeGuard([] { QLoggingCategory::setFilterRules({}); });
+    QTemporaryDir imports;
+    QVERIFY(imports.isValid() && QDir(imports.path()).mkdir(QStringLiteral("Decenza")));
+    const QString module = imports.filePath(QStringLiteral("Decenza/"));
+    const auto write = [&](const QString& name, const QByteArray& text) {
+        QFile file(module + name);
+        return file.open(QIODevice::WriteOnly) && file.write(text) == text.size();
+    };
+    const QByteArray singleton = "pragma Singleton\nimport QtQuick\nQtObject { ";
+    QVERIFY(write(QStringLiteral("Theme.qml"), singleton + R"QML(
+        property font bodyFont; property font labelFont; property font captionFont; property font subtitleFont
+        property color primaryColor; property color primaryContentColor; property color primaryTextColor
+        property color textColor; property color textSecondaryColor; property color surfaceColor
+        property color backgroundColor; property color borderColor; property color errorColor; property color iconColor
+        property color sourceBadgeOrangeColor; property color sourceBadgeBlueColor
+        property int spacingSmall: 8; property int spacingMedium: 12; property int cardRadius: 8
+        function scaled(v) { return v }
+        function emojiToImage(v) { return "" }
+    })QML"));
+    QVERIFY(write(QStringLiteral("TranslationManager.qml"), singleton + "function translate(k, f) { return f } }"));
+    QVERIFY(write(QStringLiteral("AccessibilityManager.qml"), singleton + "property bool enabled: false }"));
+    QVERIFY(write(QStringLiteral("LayoutService.qml"), singleton
+        + "function typeHasOptions(t) { return false } function widgetChipNames() { return ({}) }"
+          " function widgetCategoryNames() { return [] } function widgetCatalog() { return [] } }"));
+    QVERIFY(write(QStringLiteral("StyledIconButton.qml"), R"QML(import QtQuick
+        Item {
+            component Icon: QtObject { property string source; property int width; property int height }
+            property Icon icon: Icon {}
+            property bool active; property color activeColor; property color inactiveColor
+            property string accessibleName
+            signal clicked()
+        })QML"));
+    QVERIFY(write(QStringLiteral("ThemedIcon.qml"),
+                  "import QtQuick\nItem { property string source; property int iconSize; property color color }"));
+    QVERIFY(write(QStringLiteral("OnDemandLoader.qml"),
+                  "import QtQuick\nLoader { active: false; function ensure() { return null } }"));
+    QVERIFY(write(QStringLiteral("DecenzaDialog.qml"), "import QtQuick.Controls.Basic\nDialog {}"));
+    QVERIFY(write(QStringLiteral("StyledTextField.qml"), "import QtQuick.Controls.Basic\nTextField {}"));
+    QVERIFY(QFile::copy(QStringLiteral(DECENZA_SOURCE_DIR) + QStringLiteral("/qml/components/RepeaterDelegateItem.qml"),
+                        module + QStringLiteral("RepeaterDelegateItem.qml")));
+    QByteArray qmldir = "module Decenza\n";
+    for (const char* name : {"Theme", "TranslationManager", "AccessibilityManager", "LayoutService"})
+        qmldir += QByteArray("singleton ") + name + " 1.0 " + name + ".qml\n";
+    for (const char* name : {"StyledIconButton", "ThemedIcon", "OnDemandLoader", "DecenzaDialog",
+                             "StyledTextField", "RepeaterDelegateItem"})
+        qmldir += QByteArray(name) + " 1.0 " + name + ".qml\n";
+    QVERIFY(write(QStringLiteral("qmldir"), qmldir));
+
+    QQuickView view;
+    view.engine()->addImportPath(imports.path());
+    QQmlComponent component(view.engine());
+    component.setData(QStringLiteral(R"QML(
+        import QtQuick
+        import "%1"
+        Item {
+            id: page
+            width: 600; height: 400
+            property string result
+            component Zone: LayoutEditorZone {
+                width: 600
+                dragLayer: dragHost
+                onReorder: (from, to) => page.result += zoneName + " " + from + ">" + to
+                onMovedToZone: (id, zone, index) => page.result += id + " to " + zone + " " + index
+            }
+            Zone { objectName: "a"; zoneName: "topLeft"; items: [{id: "a0", type: "time"}, {id: "a1", type: "time"}] }
+            Zone { objectName: "b"; zoneName: "statusBar"; y: 150
+                   items: [{id: "b0", type: "time"}, {id: "b1", type: "time"}, {id: "b2", type: "time"}] }
+            Item { id: dragHost; anchors.fill: parent; z: 100 }
+        }
+    )QML").arg(QUrl::fromLocalFile(QStringLiteral(DECENZA_SOURCE_DIR) + QStringLiteral("/qml/pages/settings")).toString())
+        .toUtf8(), QUrl(QStringLiteral("qrc:/layoutzones.qml")));
+    auto* page = qobject_cast<QQuickItem*>(component.create());
+    QVERIFY2(page, qPrintable(component.errorString()));
+    view.setContent(QUrl(), &component, page);
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+
+    const auto chips = [&](const char* zone) {
+        QMap<int, QQuickItem*> found;
+        QList<QQuickItem*> open{page->findChild<QQuickItem*>(QLatin1String(zone))};
+        while (!open.isEmpty()) {
+            QQuickItem* item = open.takeFirst();
+            if (item->property("itemIndex").isValid()) found.insert(item->property("itemIndex").toInt(), item);
+            else open += item->childItems();
+        }
+        return found;
+    };
+    const auto order = [&](const char* zone) {
+        QStringList ids;
+        for (QQuickItem* chip : chips(zone)) ids << chip->property("modelData").toMap().value(QStringLiteral("id")).toString();
+        return ids.join(QLatin1Char(','));
+    };
+    const auto at = [&](const char* zone, int index, qreal across) {
+        QQuickItem* chip = chips(zone).value(index);
+        return chip->mapToScene({chip->width() * across, chip->height() / 2}).toPoint();
+    };
+    const auto drag = [&](QPoint from, const QList<QPoint>& stops) {
+        page->setProperty("result", QString());
+        QTest::mousePress(&view, Qt::LeftButton, {}, from);
+        for (const QPoint& to : stops) {
+            for (int step = 1; step <= 10; ++step) {
+                QTest::mouseMove(&view, from + (to - from) * step / 10);
+                QCoreApplication::processEvents();
+            }
+            from = to;
+        }
+        QTest::mouseRelease(&view, Qt::LeftButton, {}, from);
+        return page->property("result").toString();
+    };
+    // A chip is aimed by its centre, so hold it there; its remove button is at the right.
+    const QPoint a0 = at("a", 0, 0.5);
+    const QPoint a1 = at("a", 1, 0.5);
+
+    QCOMPARE(drag(a0, {at("b", 1, 0.3)}), QStringLiteral("a0 to statusBar 1"));
+    QCOMPARE(drag(a0, {at("b", 2, 1.5)}), QStringLiteral("a0 to statusBar 3"));
+    // Past its neighbour, across the other bar and dropped below it: both keep their order.
+    QCOMPARE(drag(a0, {a1, at("b", 1, 0.5), QPoint(a1.x(), 380)}), QString());
+    QCOMPARE(order("a"), QStringLiteral("a0,a1"));
+    QCOMPARE(order("b"), QStringLiteral("b0,b1,b2"));
+    // Dropped in its own bar's empty space, past its neighbour.
+    QCOMPARE(drag(a0, {a1, QPoint(500, a1.y())}), QStringLiteral("topLeft 0>1"));
+}
+
+// Bar items that take a double-tap hold a tap for that window, so two tapped in quick
+// succession both reach open(). Runs the shipping popup handlers against real popups,
+// whose exit outlasts the next one's entry as on the device.
+void TestCustomWidgetHtml::barPopupsOpenOneAtATime()
+{
+    const QString actionsSource = readSource(QStringLiteral("/qml/components/HomePresetActions.qml"));
+    const QString widgetSource = readSource(QStringLiteral("/qml/components/layout/PresetWidgetItem.qml"));
+    const QString opening = liftFunction(actionsSource, QStringLiteral("function barPopupOpening("));
+    const QString closed = liftFunction(actionsSource, QStringLiteral("function barPopupClosed("));
+    QString showHandler = liftHandler(widgetSource, QStringLiteral("id: presetPopup"),
+                                      QStringLiteral("onAboutToShow:"), QStringLiteral("showing"));
+    QString closeHandler = liftHandler(widgetSource, QStringLiteral("id: presetPopup"),
+                                       QStringLiteral("onClosed:"), QStringLiteral("hidden"));
+    QVERIFY(!opening.isEmpty() && !closed.isEmpty());
+    QVERIFY(showHandler.contains(QStringLiteral("barPopupOpening")));
+    QVERIFY(closeHandler.contains(QStringLiteral("barPopupClosed")));
+    for (QString* handler : {&showHandler, &closeHandler}) {
+        handler->replace(QStringLiteral("HomePresetActions"), QStringLiteral("actions"));
+        handler->replace(QStringLiteral("root."), QStringLiteral("host."));
+    }
+    auto popup = [&](const QString& id) {
+        return QStringLiteral("T.Popup { id: %1; width: 40; height: 40; %2\n%3\n"
+                              "enter: Transition { NumberAnimation { property: \"opacity\"; to: 1; duration: 20 } }\n"
+                              "exit: Transition { NumberAnimation { property: \"opacity\"; to: 0; duration: 150 } }\n"
+                              "onAboutToShow: showing()\nonClosed: hidden() }")
+            .arg(id, QString(showHandler).replace(QStringLiteral("presetPopup"), id),
+                 QString(closeHandler).replace(QStringLiteral("presetPopup"), id));
+    };
+    QQmlEngine engine;
+    QQmlComponent component(&engine);
+    QQuickWindow window;
+    component.setData(QStringLiteral(R"QML(
+        import QtQuick
+        import QtQuick.Templates as T
+        Item {
+            width: 200; height: 200
+            property alias first: popupA
+            property alias second: popupB
+            property alias releases: idlePage.releases
+            QtObject {
+                id: host
+                property QtObject pager: QtObject { property int pageIndex: 0 }
+                property QtObject idlePage: QtObject {
+                    id: idlePage
+                    property int releases: 0
+                    function releasePanelClearance() { ++releases }
+                }
+                function popupClosed() {}
+            }
+            QtObject {
+                id: actions
+                property var _openBarPopup: null
+                %1
+                %2
+            }
+            %3
+            %4
+        }
+    )QML").arg(opening, closed, popup(QStringLiteral("popupA")), popup(QStringLiteral("popupB")))
+              .toUtf8(), QUrl());
+    std::unique_ptr<QObject> object(component.create());
+    QVERIFY2(object, qPrintable(component.errorString()));
+    auto* item = qobject_cast<QQuickItem*>(object.get());
+    auto* first = object->property("first").value<QObject*>();
+    auto* second = object->property("second").value<QObject*>();
+    QVERIFY(item && first && second);
+    window.resize(200, 200);
+    item->setParentItem(window.contentItem());
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+
+    QVERIFY(QMetaObject::invokeMethod(first, "open"));
+    QTRY_VERIFY(first->property("opened").toBool());
+    QVERIFY(QMetaObject::invokeMethod(second, "open"));
+    QVERIFY(!first->property("opened").toBool());
+    QTRY_VERIFY(second->property("opened").toBool());
+    // The replaced popup's exit ends now, and must not clear what the open one holds.
+    QTRY_VERIFY(!first->property("visible").toBool());
+    QCOMPARE(object->property("releases").toInt(), 0);
+
+    QVERIFY(QMetaObject::invokeMethod(second, "close"));
+    QTRY_VERIFY(!second->property("visible").toBool());
+    QCOMPARE(object->property("releases").toInt(), 1);
+    item->setParentItem(nullptr);
+}
+
 void TestCustomWidgetHtml::homePlanModeFollowsRouteAndHostPreparation()
 {
     const QString theme = readSource(QStringLiteral("/qml/Theme.qml"));
@@ -3217,7 +3590,7 @@ void TestCustomWidgetHtml::compactWorkflowPickerSelectsTheHostMode()
                 %1
                 %2
             }
-            property QtObject picker: QtObject {
+            property QtObject popup: QtObject {
                 id: presetPopup
                 property bool visible: false
                 function open() { root.events = root.events.concat(["open"]); visible = true }
@@ -3314,6 +3687,7 @@ void TestCustomWidgetHtml::reviewBeanPickerFollowsTheShotAndAcknowledgedSelectio
             property QtObject reviewPage: QtObject {
                 id: postShotReviewPage
                 property var editShotData: ({bagId:42, notes:"Persisted notes", equipmentId:73, recoveryToken:"keep"})
+                property var _draftDetails: ({frozenDate:"2025-01-03"})
                 property string editBeanBrand: "Old roaster"
                 property string editBeanType: "Old coffee"
                 property string editRoastDate: ""
@@ -3357,6 +3731,7 @@ void TestCustomWidgetHtml::reviewBeanPickerFollowsTheShotAndAcknowledgedSelectio
     QVERIFY(QMetaObject::invokeMethod(object.get(), "selected",
         Q_ARG(QVariant, QVariant(44)), Q_ARG(QVariant, QVariant(bag))));
     QCOMPARE(object->property("selectedBagId").toInt(), 44);
+    QVERIFY(engine.newQObject(page).property(QStringLiteral("_draftDetails")).isNull());
     QCOMPARE(service->property("activeBagId").toInt(), 99);
     QVERIFY(object->setProperty("rowBagId", 44));
     QVERIFY(object->property("isActiveBag").toBool());
@@ -3404,7 +3779,7 @@ void TestCustomWidgetHtml::screensaverDimmingFollowsRetainedModeAndReadiness()
 {
     const QString source = readSource(QStringLiteral("/qml/pages/ScreensaverPage.qml"));
     const qsizetype modesStart = source.indexOf(QStringLiteral("property string screensaverType:"));
-    const qsizetype modesEnd = source.indexOf(QStringLiteral("// Anti-burn-in:"), modesStart);
+    const qsizetype modesEnd = source.indexOf(QStringLiteral("    property real driftX: 0"), modesStart);
     QVERIFY(modesStart >= 0 && modesEnd > modesStart);
     QString modes = source.mid(modesStart, modesEnd - modesStart);
     const QStringList signatures{QStringLiteral("function refreshDimming("),

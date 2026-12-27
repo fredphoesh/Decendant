@@ -17,7 +17,6 @@ DecenzaDialog {
     property string crashLog: ""
     property string debugLogTail: ""
 
-    // State management
     property string dialogState: "prompt"  // prompt, submitting, success, error
     property string issueUrl: ""
     property string errorMessage: ""
@@ -133,7 +132,7 @@ DecenzaDialog {
                             text: "!"
                             font.pixelSize: Theme.scaled(20)
                             font.bold: true
-                            color: Theme.primaryContrastColor
+                            color: Theme.textOnFill(Theme.errorColor)
                         }
                     }
 
@@ -207,7 +206,7 @@ DecenzaDialog {
                                   ? TranslationManager.translate("crashReport.hide", "Hide")
                                   : TranslationManager.translate("crashReport.show", "Show")
                             font: Theme.labelFont
-                            color: Theme.primaryColor
+                            color: Theme.primaryTextColor
 
                             Accessible.role: Accessible.Button
                             Accessible.name: crashDetailsPreview.detailsExpanded
@@ -357,7 +356,7 @@ DecenzaDialog {
                     contentItem: Text {
                         text: sendReportButton.text
                         font: Theme.bodyFont
-                        color: Theme.primaryContrastColor
+                        color: Theme.primaryContentColor
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -409,11 +408,11 @@ DecenzaDialog {
                         radius: Theme.scaled(16)
                         color: Theme.primaryColor
 
-                        Image {
+                        ThemedIcon {
                             anchors.centerIn: parent
                             source: "qrc:/icons/tick.svg"
-                            sourceSize.width: Theme.scaled(18)
-                            sourceSize.height: Theme.scaled(18)
+                            iconSize: Theme.scaled(18)
+                            color: Theme.primaryContentColor
                         }
                     }
 
@@ -446,7 +445,7 @@ DecenzaDialog {
                 visible: root.issueUrl !== ""
                 text: TranslationManager.translate("crashReport.viewOnGithub", "View issue on GitHub")
                 font: Theme.bodyFont
-                color: Theme.primaryColor
+                color: Theme.primaryTextColor
                 Layout.leftMargin: Theme.scaled(20)
                 Layout.bottomMargin: Theme.scaled(10)
 
@@ -487,7 +486,7 @@ DecenzaDialog {
                     contentItem: Text {
                         text: okButton.text
                         font: Theme.bodyFont
-                        color: Theme.primaryContrastColor
+                        color: Theme.primaryContentColor
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }
@@ -524,7 +523,7 @@ DecenzaDialog {
                             text: "X"
                             font.pixelSize: Theme.scaled(16)
                             font.bold: true
-                            color: Theme.primaryContrastColor
+                            color: Theme.textOnFill(Theme.errorColor)
                         }
                     }
 
@@ -610,7 +609,7 @@ DecenzaDialog {
                     contentItem: Text {
                         text: retryButton.text
                         font: Theme.bodyFont
-                        color: Theme.primaryContrastColor
+                        color: Theme.primaryContentColor
                         horizontalAlignment: Text.AlignHCenter
                         verticalAlignment: Text.AlignVCenter
                     }

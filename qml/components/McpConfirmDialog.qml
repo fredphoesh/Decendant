@@ -14,9 +14,8 @@ DecenzaDialog {
     browserBackDismissible: false
 
     property string toolDescription: ""
-    // Opaque handle for the pending confirmation, echoed back untouched. NOT a
-    // session id — the gate stopped borrowing one so a stateless MCP caller can
-    // hold a confirmation too.
+    // Opaque, echoed back untouched. Not a session id: a stateless MCP caller
+    // can hold a confirmation too.
     property string confirmationId: ""
     property double deadlineEpochMs: 0
     property bool userResponded: false
@@ -93,7 +92,7 @@ DecenzaDialog {
                         text: "!"
                         font.pixelSize: Theme.scaled(18)
                         font.bold: true
-                        color: Theme.primaryContrastColor
+                        color: Theme.textOnFill(Theme.warningButtonColor)
                         Accessible.ignored: true
                     }
                 }
@@ -171,7 +170,7 @@ DecenzaDialog {
                 contentItem: Text {
                     text: denyButton.text
                     font: Theme.bodyFont
-                    color: Theme.primaryContrastColor
+                    color: Theme.textOnFill(Theme.errorColor)
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     Accessible.ignored: true
@@ -199,7 +198,7 @@ DecenzaDialog {
                 contentItem: Text {
                     text: allowButton.text
                     font: Theme.bodyFont
-                    color: Theme.primaryContrastColor
+                    color: Theme.primaryContentColor
                     horizontalAlignment: Text.AlignHCenter
                     verticalAlignment: Text.AlignVCenter
                     Accessible.ignored: true

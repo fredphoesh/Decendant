@@ -17,9 +17,7 @@ DecenzaDialog {
     title: TranslationManager.translate("graph.options.title", "Graph Options")
     modal: true
     anchors.centerIn: parent
-    // parent is Overlay.overlay, assigned by GraphOptionsButton — null until the
-    // declaring item is in a window, so this is guarded like SelectionDialog,
-    // EquipmentInfoDialog and ChangeBeansDialog all guard theirs.
+    // parent (Overlay.overlay, from GraphOptionsButton) is null until the button is in a window.
     width: parent ? Math.min(parent.width * 0.85, Theme.scaled(360)) : Theme.scaled(360)
     padding: 0
 
@@ -42,7 +40,7 @@ DecenzaDialog {
             text: optionsDialog.title
             color: Theme.textColor
             font: Theme.subtitleFont
-            Accessible.ignored: true  // Dialog.title already announces this
+            Accessible.ignored: true  // Dialog.title announces it
         }
 
         GraphOptionToggleCard {
@@ -58,6 +56,16 @@ DecenzaDialog {
             checked: graphPreferenceWrite.displayedValue("advancedMode",
                 SettingsPreferencesService.preferences["graph.advancedMode"] === true)
             onToggled: (enabled) => graphPreferenceWrite.submit("advancedMode", enabled)
+        }
+
+        GraphStepEndingsCard {
+            SettingsSearch.route: "graphOptions"
+            SettingsSearch.title: TranslationManager.translate("graph.options.stepEndings", "Step Endings")
+            SettingsSearch.keywords: ["graph", "chart", "step", "phase", "frame", "exit", "pressure", "flow", "weight", "time"]
+            Layout.leftMargin: Theme.spacingMedium
+            Layout.rightMargin: Theme.spacingMedium
+            Layout.topMargin: Theme.spacingSmall
+            writer: graphPreferenceWrite
         }
 
         GraphFlowScaleCard {

@@ -1,8 +1,8 @@
 # Qt workarounds
 
-Every place Decenza works around a Qt defect or missing Qt feature, with the Qt issue that tracks it. CLAUDE.md's rule: no new row without a verified defect and a QTBUG (a missing feature or a build-speed workaround says why instead), and on each Qt upgrade check every issue's status and remove what the new release fixes. Line numbers drift; search for the cited QTBUG.
+Every place Decenza works around a Qt defect or missing Qt feature, with the Qt issue that tracks it, plus the open or unshipped Qt bugs we filed or hit and do not work around. CLAUDE.md's rule: no new row without a verified defect and a QTBUG (a missing feature or a build-speed workaround says why instead), and on each Qt upgrade check every issue's status and remove what the new release fixes. Line numbers drift; search for the cited QTBUG.
 
-Last checked against Qt 6.12.1 (2026-11-23); the bugs we filed, and their fixes, rechecked 2026-11-27. A report is filed when we are at least 75% sure it is a Qt bug rather than intended behaviour.
+Last checked against Qt 6.12.1 (2026-12-15); the bugs we filed, and their fixes, rechecked 2026-12-15. A report is filed when we are at least 75% sure it is a Qt bug rather than intended behaviour.
 
 ## Kept
 
@@ -13,6 +13,7 @@ Last checked against Qt 6.12.1 (2026-11-23); the bugs we filed, and their fixes,
 | `resources/webclient/index.html` (`touch-action`) | Wasm: `.qt-screen div { touch-action: none }` blocks browser pinch-zoom, with no opt-out | None: feature request, not filed | |
 | `resources/webclient/index.html` (16px inputs) | Wasm: shadow inputs use a small default font, so iPhone Safari zooms on focus | None: not filed (Qt's own page disables zoom; confirm on iPhone first) | |
 | `resources/webclient/qt-dialog-accessibility.js` | Wasm: `<dialog>` is never `open`, so its content is hidden from assistive technology | QTBUG-144330 | In Progress |
+| `src/remote/browserdisplay.cpp` (`reportInputlessKeyUnhandled`) | Wasm: an accepted key release or lone modifier arms `m_ignoreNextInput`, so the first paste into a Popup's text field is dropped | QTBUG-153576 | Reported |
 | `src/webclient/main.cpp`, `src/remote/browserdisplay.cpp` (wheel) | Wasm: pixel deltas also sent as angle deltas, with no scroll phases | QTBUG-141540 | In Review |
 | `qml/pages/ScreensaverPage.qml` (`emptied` filter) | Wasm: `emptied` reported as EndOfMedia on load | QTBUG-151769 | Fixed (6.13). The 6.12 pick (Gerrit 783944) has conflicts |
 | `qml/pages/ScreensaverPage.qml` (mute order) | Wasm: `AudioOutput.muted` set before the video element is attached is lost | QTBUG-152549 | Reported |
@@ -22,13 +23,14 @@ Last checked against Qt 6.12.1 (2026-11-23); the bugs we filed, and their fixes,
 | `qml/components/SharedSuggestionField.qml` (iOS tap) | iOS: `QIOSTapRecognizer`'s queued block reads a stale `_focusView` and crashes | QTBUG-146020 | Reported |
 | `src/remote/systemlogservice.cpp` | QtRO: a second in-process replica of a live source gets no signals | QTBUG-152550 | Reported |
 | `src/remote/remoteservice.h` | QtRO: an in-process replica never reaches `State::Valid` | QTBUG-152555 | Reported |
-| `src/remote/localfileselection.cpp` | Wasm: `weblocalfile:` QFile reads block the main thread (`suspendExclusive`) | None: feature request, not filed | |
+| `src/remote/localfileselection.cpp` | Wasm: `weblocalfile:` QFile reads block the main thread (`suspendExclusive`), and since 6.12.1 `open()` fails without JSPI or asyncify | None: feature request, not filed | |
 | `src/controllers/maincontroller.h` (QML_FOREIGN wrappers) | QML: `new T` is preferred over `T::create()` when T is default-constructible | QTBUG-119369 | Reported |
-| `tests/tst_qmlregistration.cpp` (`noRuntimeRegistrationIntoTheModule`) | QML: a `qmlRegister*` or `qmlTypeId` call into a plugin-less module before its first import drops every `QML_ELEMENT` type in it, silently | QTBUG-152559 | In Progress (6.13). Qt accepts the `qmlTypeId` half only; mixing registration styles stays unsupported, so the guard is permanent |
+| `tests/tst_qmlregistration.cpp` (`noRuntimeRegistrationIntoTheModule`) | QML: a `qmlRegister*` or `qmlTypeId` call into a plugin-less module before its first import drops every `QML_ELEMENT` type in it, silently | QTBUG-152559 | Fixed (6.12.2) for the `qmlTypeId` half only; mixing registration styles stays unsupported, so the guard is permanent |
 | `qml/components/OperationCompletionOverlay.qml` | qmlcachegen segfaults on the call inside the bool binding | QTBUG-152061 | Fixed (6.12.2) |
 | `qml/components/graphs/DecenzaGraphsTheme.qml` | Qt Graphs: no tick-length setting | QTBUG-151286 | Open |
-| `src/history/coffeebagstorage.cpp` | QSQLITE: `numRowsAffected()` reports the connection's latest statement | QTBUG-152551 | Open |
-| `src/network/screencaptureservice.cpp` (`isExposed()` guard) | Android, threaded render loop: `grabWindow()` on a window hidden after its first frame calls `beginFrame()` with a null swapchain and crashes. New in 6.12.1: qtbase `debe8a9a46` releases the swapchain on surface destruction | QTBUG-152982 | Reported |
+| `qml/components/graphs/DecenzaGraphsTheme.qml` (`import QtGraphs2D.impl`), `installer/setup.iss` (file checks) | Qt Graphs: `QtGraphs/qmldir` omits its `QtGraphs2D.impl` dependency, so windeployqt skips the module and any `GraphsView` crashes on Windows. Fixed in 6.12.0, lost in 6.12.1 | QTBUG-153582 | In Review: the 6.12 pick is Gerrit 801087, not merged as of 2026-12-23. Expect it in 6.12.2 only if it lands first. On a fix, drop the import and keep the installer checks |
+| `src/history/coffeebagstorage.cpp` | QSQLITE: `numRowsAffected()` reports the connection's latest statement | QTBUG-152551 | Fixed (6.12.2) |
+| `src/network/screencaptureservice.cpp` (`isExposed()` guard) | Android, threaded render loop: `grabWindow()` on a window hidden after its first frame calls `beginFrame()` with a null swapchain and crashes. New in 6.12.1: qtbase `debe8a9a46` releases the swapchain on surface destruction | QTBUG-152982 | In Review (Gerrit 798239) |
 | `qml/components/GrindPickerDialog.qml` (`wheelDelegate` implicitHeight) | Tumbler: rows created inside its own `currentIndex` assignment are never sized, so a delegate with no implicit height stays at 0 | QTBUG-152903 | Reported |
 | `qml/components/GrindPickerDialog.qml` (`_nudge`) | Tumbler: no accessible role, value or increase/decrease action, so a screen reader cannot turn the wheel | QTBUG-124263 | Reported. On a fix, drop the hand-set role, description and `_nudge` handlers |
 | `src/core/markdownrenderer.h` | Markdown import: an inline `<img>` without `/>` swallows the rest of the document | QTBUG-134796 | Reported |
@@ -49,6 +51,18 @@ Last checked against Qt 6.12.1 (2026-11-23); the bugs we filed, and their fixes,
 | `src/webclient/CMakeLists.txt`, `release.yml` | No Multimedia or Remote Objects package for `wasm_singlethread` | QTBUG-137351 (Multimedia); QTBUG-145598 (RO, out of scope) | Closed, still unshipped |
 | `src/main.cpp`, `CMakeLists.txt` (darwin media backend on Apple) | The FFmpeg backend leaked ~10 MB per video transition on macOS (March 2026) | None: a choice, not re-tested. The darwin backend works and keeps FFmpeg out of the iOS app | |
 | `cmake/webclient_bundle.cmake` (Xcode) | `BIG_RESOURCES` does not work with the Xcode generator | QTBUG-103497 | Documented |
+
+## No workaround
+
+Nothing to remove when these are fixed. Add a row when filing or hitting a bug we will not work around; delete it once we ship the fix.
+
+| Qt problem | Seen in Decenza | QTBUG | Status (fix version) |
+|---|---|---|---|
+| Android, FFmpeg backend: each hardware video decoder leaks a `Surface` JNI global reference, until ART aborts at its 51,200 cap | Crash after a very long run of screensaver videos (#2212, #2288) | QTBUG-152285 | Fixed (6.12.2, Gerrit 789028) |
+| Android: `CursorHandle.setPosition()` throws BadTokenException when a text handle is shown while the activity's window is not attached | Crash on returning from Android Settings with a text field focused (#2086, #2313) | QTBUG-153046 | Reported (6.12.2 targeted) |
+| Android: with an accessibility service active, Qt's accessibility calls block the Android UI thread | Keyboard opens 16-26 s after tapping a field (#2313) | QTBUG-146975 (not ours) | In Review |
+| Wasm: a text field's `Accessible.name` never reaches its HTML input | Web client: screen readers find unnamed text fields | QTBUG-151710 | In Progress |
+| Wasm: a checkbox the user has toggled stays checked for assistive technology after the app resets it | Qt-only repro in `tools/webclient/upstream-accessibility.md` | QTBUG-151799 | Reported, but 6.12.1 sets the live `checked` property (`qwasmaccessibility.cpp:953`). Re-run the repro, then delete this row |
 
 ## Removed for 6.12.1, to confirm in the beta
 

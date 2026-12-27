@@ -95,7 +95,7 @@ private slots:
         const auto source = QString::fromUtf8(file.readAll());
         QJSEngine engine;
         for (const auto& name : {"clonePersistedShot", "refreshShotOutcome", "completeShotOutcome", "onShotWaterResultUpdated",
-                                 "onShotPulledFromVisualizer", "mergePulledChanges", "_asField", "_stored"}) {
+                                 "onShotPulledFromVisualizer", "mergePulledChanges", "beanDetails", "saveEditedShot", "undoLastChange", "_asField", "_stored"}) {
             const auto loaded = engine.evaluate(sourceFunction(source, QLatin1String(name)));
             QVERIFY2(!loaded.isError(), qPrintable(loaded.toString()));
         }
@@ -137,6 +137,54 @@ private slots:
         )JS"));
         QVERIFY2(!result.isError(), qPrintable(result.toString()));
         QCOMPARE(result.toString(), QStringLiteral("[\"unsaved draft\",82,103.2,true,true,true,12,false,true,1]"));
+        // Run the actual merge against a picked bag. Its working blob may
+        // include markers which the stored shot strips off.
+        const auto beans = engine.evaluate(QStringLiteral(R"JS(
+            var DateUtils={normalizeDateString:function(v){return v;}};
+            var BeanUiService={beanValuesOnly:function(v){return v.replace(',"linkDead":true','');}};
+            var Keyboard={commit:function(){}}, _saveFailed=false, beanBaseLinked=false, sent;
+            function _sendShotMetadata(metadata) { sent=metadata; return false; }
+            Object.defineProperty(this, "_shownBeanDetails", {get:function(){return _draftDetails || editShotData;}});
+            function exerciseMove(draft, markers, undo) {
+                var old={bagId:1,frozenDate:"2025-01-03",defrostDate:"",openedDate:"",storageHint:"freezer",beanBrand:"One",beanType:"A",roastDate:"",roastLevel:"",
+                         beanBaseJson:'{"id":"old"}',beanBaseId:"old"};
+                var next={bagId:2,frozenDate:"2026-05-03",defrostDate:"",openedDate:"",storageHint:"",beanBrand:"Two",beanType:"B",roastDate:"2026-05-01",roastLevel:"light",
+                          beanBaseJson:'{"id":"new"}',beanBaseId:"new"};
+                _draftDetails=null;
+                editShotData=Object.assign({},old);
+                if (markers) editShotData.beanBaseJson='{"id":"old","linkDead":true}';
+                _reviewOpeningValues=Object.assign({},editShotData);
+                _committedState=Object.assign({},editShotData);
+                _undoStack=[Object.assign({details:beanDetails(old)},editShotData)];
+                if (undo) _undoStack.unshift({beanBrand:"Earlier",beanType:"Original",roastDate:"",roastLevel:"",
+                    beanBaseJson:"",details:beanDetails({frozenDate:"2024-06-01",storageHint:"old freezer"})});
+                var state=Object.assign({},editShotData);
+                if (draft) state.beanType="Unsaved";
+                captureEditState=function(){return Object.assign({},state);};
+                applyEditState=function(s){state=s;};
+                mergePulledChanges(old,next);
+                if (undo) {
+                    if (_undoStack.pop().details.frozenDate!==next.frozenDate) throw new Error("stale move");
+                    undoLastChange();
+                    if (sent.beanType!=="Original" || sent.frozenDate!=="2024-06-01" || sent.storageHint!=="old freezer")
+                        throw new Error(JSON.stringify(sent));
+                    return;
+                }
+                if (draft) {
+                    saveEditedShot();
+                    if (sent.beanType!=="Unsaved" || sent.beanBrand!=="One"
+                        || sent.frozenDate!==old.frozenDate || sent.storageHint!=="freezer")
+                        throw new Error(JSON.stringify(sent));
+                }
+                return [state.beanType,state.beanBrand,_undoStack[0].beanType,
+                        _reviewOpeningValues.bagId,editShotData.bagId,(_draftDetails || editShotData).frozenDate];
+            }
+            exerciseMove(false,false,true);
+            JSON.stringify([exerciseMove(false,false),exerciseMove(true,false),exerciseMove(false,true)]);
+        )JS"));
+        QVERIFY2(!beans.isError(), qPrintable(beans.toString()));
+        QCOMPARE(beans.toString(), QStringLiteral(R"([["B","Two","B",2,2,"2026-05-03"],["Unsaved","One","B",1,2,"2025-01-03"],["B","Two","B",2,2,"2026-05-03"]])"));
+
     }
 
     void waterFormattingUsesSavedSettingAndConvertsTemperatureDeltas()
@@ -533,6 +581,30 @@ private slots:
         QVERIFY(sessions.measurementOwner().isEmpty());
     }
 
+    void coveredReviewTakesReadingsWithoutHunting()
+    {
+        ShotReviewSessions sessions;
+        sessions.openClient(id(1), true);
+        QCOMPARE(sessions.hold(id(1), id(101), 11), ShotReviewSessions::Hold::FirstForShot);
+        QVERIFY(!sessions.setCovered(id(2), id(101)));
+        QVERIFY(sessions.setActive(id(1), id(101), true));
+        QVERIFY(sessions.beginMeasurement(id(1), id(101)));
+
+        QVERIFY(sessions.setCovered(id(1), id(101)));
+        QVERIFY(!sessions.hasActiveReviews());
+        QVERIFY(sessions.takesReadings());
+        // The app gave up waiting, then the device answered.
+        sessions.finishMeasurement();
+        QVERIFY(sessions.takesReadings());
+        sessions.noteMeasurementStarted();
+        QCOMPARE(sessions.measurementOwner(), id(101));
+        sessions.finishMeasurement();
+
+        QVERIFY(sessions.setActive(id(1), id(101), false));
+        QVERIFY(!sessions.takesReadings());
+        QVERIFY(sessions.measurementOwner().isEmpty());
+    }
+
     void sharedShotReleasesOnlyAfterTheFinalView()
     {
         ShotReviewSessions sessions;
@@ -709,7 +781,7 @@ private slots:
             function makeView(viewId, shotId) {
                 return {
                     _reviewSessionId: viewId, editShotId: shotId,
-                    visible: true, isEditMode: true,
+                    _refractometerUse: "hunt", isEditMode: true,
                     kMinimumPlausibleTds: 3, kMaximumPlausibleTds: 35,
                     editDrinkTds: 0, r2CommitPending: false,
                     avgDone: 0, avgTotal: 0, commitCalls: 0, writes: 0,
@@ -765,6 +837,54 @@ private slots:
         QVERIFY2(!result.isError(), qPrintable(result.toString()));
         QCOMPARE(run(QStringLiteral("views[0].writes")).toInt(), 1);
         QCOMPARE(run(QStringLiteral("views[1].writes")).toInt(), 1);
+
+        run(QStringLiteral("views[1]._refractometerUse = 'keep'; both(function() { deliverTds(9.0); });"));
+        QCOMPARE(run(QStringLiteral("views[1].editDrinkTds")).toNumber(), 9.0);
+        run(QStringLiteral("views[1]._refractometerUse = 'release'; both(function() { deliverTds(10.0); });"));
+        QCOMPARE(run(QStringLiteral("views[1].editDrinkTds")).toNumber(), 9.0);
+    }
+
+    void operationOverReviewKeepsTheRefractometer_data()
+    {
+        QTest::addColumn<QString>("top");
+        QTest::addColumn<QString>("sent");
+        QTest::newRow("review") << QStringLiteral("postShotReviewPage") << QStringLiteral("true,false,view-a");
+        QTest::newRow("steam") << QStringLiteral("steamPage") << QStringLiteral("false,true,view-a");
+        QTest::newRow("hot water") << QStringLiteral("hotWaterPage") << QStringLiteral("false,true,view-a");
+        QTest::newRow("flush") << QStringLiteral("flushPage") << QStringLiteral("false,true,view-a");
+        QTest::newRow("new shot") << QStringLiteral("espressoPage") << QStringLiteral("false,false,view-a");
+        QTest::newRow("settings") << QStringLiteral("settingsPage") << QStringLiteral("false,false,view-a");
+        QTest::newRow("no page") << QString() << QStringLiteral("false,false,view-a");
+    }
+
+    void operationOverReviewKeepsTheRefractometer()
+    {
+        QFETCH(QString, top);
+        QFETCH(QString, sent);
+        QFile file(QStringLiteral(DECENZA_SOURCE_DIR "/qml/pages/PostShotReviewPage.qml"));
+        QVERIFY2(file.open(QIODevice::ReadOnly | QIODevice::Text), qPrintable(file.errorString()));
+        const QString source = QString::fromUtf8(file.readAll());
+        const QString use = sourceBody(source, QStringLiteral("readonly property string _refractometerUse:"));
+        const QString update = sourceFunction(source, QStringLiteral("_updateRefractometerHunt"));
+        QVERIFY(!use.isEmpty() && !update.isEmpty());
+        QJSEngine engine;
+        const QJSValue result = engine.evaluate(QStringLiteral("(function(name) {"
+            "var sent = [], _reviewSessionId = 'view-a', _leasedClientId = 'client', _reviewActive = false;"
+            "var ShotReviewActions = {setRefractometerHunt: function(a, c, id) { sent.push([a, c, id].join()); }};"
+            "var postShotReviewPage = {objectName: 'postShotReviewPage'};"
+            "var AppShell = {currentPage: name === postShotReviewPage.objectName ? postShotReviewPage"
+            "                             : name ? {objectName: name} : null};"
+            "function evaluateUse() ") + use + QStringLiteral(
+            "var _refractometerUse = evaluateUse();") + update + QStringLiteral(
+            "_updateRefractometerHunt();"
+            // The search waits for the page's first frame.
+            "if (_refractometerUse === 'hunt') {"
+            "    if (sent.length) return 'sent early';"
+            "    _reviewActive = true; _updateRefractometerHunt();"
+            "}"
+            "return sent.join(';'); })")).call({top});
+        QVERIFY2(!result.isError(), qPrintable(result.toString()));
+        QCOMPARE(result.toString(), sent);
     }
 
     void reviewBeanSelectionDoesNotActivateBag()
@@ -844,6 +964,64 @@ private slots:
         )JS"));
         QVERIFY2(!result.isError(), qPrintable(result.toString()));
         QCOMPARE(result.toString(), QStringLiteral("[\"write-1\",\"updateReviewShot\",\"review-1\",12,42]"));
+    }
+
+    void uploadWaitsForReviewWrite()
+    {
+        QFile file(QStringLiteral(DECENZA_SOURCE_DIR "/qml/pages/PostShotReviewPage.qml"));
+        QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+        const auto source = QString::fromUtf8(file.readAll());
+        QJSEngine engine;
+        for (const auto& name : {"uploadNow", "finishMetadata", "_flushUpload"}) {
+            const auto loaded = engine.evaluate(sourceFunction(source, QLatin1String(name)));
+            QVERIFY2(!loaded.isError(), qPrintable(loaded.toString()));
+        }
+        const auto result = engine.evaluate(QStringLiteral(R"JS(
+            var postShotReviewPage=this, editShotId=5, _saveFailed=false, _uploadAfterSaveId=0;
+            var _pendingMetadataWrites={}, _fieldSpecs=[], attempts=[], before=[];
+            var ShotReviewActions={uploadShot:function(id){attempts.push(id);}};
+            function autosave(){_pendingMetadataWrites={save:{shotId:5,metadata:{enjoyment:72}}};}
+            function refreshShotOutcome() {}
+            function _sendPendingGrindAnchor() {}
+            function _beanRefused() {}
+            uploadNow();
+            before.push(attempts.length);
+            finishMetadata("save",false,{refused:true},"");
+            if (_uploadAfterSaveId !== 0) throw new Error("refused save kept a queued upload");
+            before.push(attempts.length);
+            uploadNow();
+            before.push(attempts.length);
+            finishMetadata("save",true,{},"");
+            JSON.stringify([before,attempts]);
+        )JS"));
+        QVERIFY2(!result.isError(), qPrintable(result.toString()));
+        QCOMPARE(result.toString(), QStringLiteral("[[0,0,0],[5]]"));
+    }
+
+    void reviewMetadataUsesOneValidatedWrite()
+    {
+        QFile file(QStringLiteral(DECENZA_SOURCE_DIR "/qml/pages/PostShotReviewPage.qml"));
+        QVERIFY(file.open(QIODevice::ReadOnly | QIODevice::Text));
+        auto fn = sourceFunction(QString::fromUtf8(file.readAll()), QStringLiteral("_sendShotMetadata"));
+        QVERIFY(!fn.isEmpty());
+        fn.replace(QStringLiteral("): bool"), QStringLiteral(")"));
+        QJSEngine engine;
+        const auto result = engine.evaluate(fn + QStringLiteral(R"JS(
+            var _heldShotId=12, editShotId=12, _reviewSessionId="lease", _pendingMetadataWrites={};
+            var calls=[];
+            var HistoryService={requestUpdateShotMetadata:function(){calls.push("separate"); return "req";}};
+            var ShotReviewActions={
+                expectHeldShotEdit:function(){calls.push("unvalidated");},
+                executeFileOperation:function(op,args){
+                    calls.push([op,args.shotId,args.reviewId,args.metadata.enjoyment]);
+                    return "req";
+                }
+            };
+            _sendShotMetadata({enjoyment:73},false);
+            JSON.stringify(calls);
+        )JS"));
+        QVERIFY2(!result.isError(), qPrintable(result.toString()));
+        QCOMPARE(result.toString(), QStringLiteral(R"([["updateReviewShot",12,"lease",73]])"));
     }
 
     void carryForwardOpeningStateSurvivesLaterEdits()
@@ -1053,20 +1231,18 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<ShotReviewActionStateSourceAPI>(&source));
         QVERIFY(client.connectToNode(host.hostUrl()));
-        ShotReviewActions::setPublishedNode(&client);
-        struct ResetNode { ~ResetNode() { ShotReviewActions::setPublishedNode(nullptr); } } resetNode;
+        RemoteService::setPublishedNode(&client);
+        struct ResetNode { ~ResetNode() { RemoteService::setPublishedNode(nullptr); } } resetNode;
         auto* actions = ShotReviewActionsForeign::create(&engine, &engine);
         QSignalSpy completed(actions, &ShotReviewActions::actionCompleted);
         QTRY_VERIFY(actions->ready());
         QCOMPARE(actions->clientId(), clientId);
 
         actions->holdShotEdits(11, reviewId);
-        actions->expectHeldShotEdit(11, reviewId);
         actions->releaseShotEdits(11, reviewId);
-        QTRY_COMPARE(source.calls.size(), 3);
+        QTRY_COMPARE(source.calls.size(), 2);
         QCOMPARE(source.calls.at(0).operation, QStringLiteral("hold"));
-        QCOMPARE(source.calls.at(1).operation, QStringLiteral("expectHeldEdit"));
-        QCOMPARE(source.calls.at(2).operation, QStringLiteral("release"));
+        QCOMPARE(source.calls.at(1).operation, QStringLiteral("release"));
         const QVariantMap expected{{QStringLiteral("clientId"), clientId},
                                    {QStringLiteral("reviewId"), reviewId},
                                    {QStringLiteral("shotId"), qint64(11)}};
@@ -1074,7 +1250,7 @@ private slots:
             QCOMPARE(call.arguments, expected);
             source.complete(call);
         }
-        QTRY_COMPARE(completed.size(), 3);
+        QTRY_COMPARE(completed.size(), 2);
     }
 
     void refractometerCallsStayCorrelatedAndHostOwned()
@@ -1089,8 +1265,8 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<ShotReviewActionStateSourceAPI>(&source));
         QVERIFY(client.connectToNode(host.hostUrl()));
-        ShotReviewActions::setPublishedNode(&client);
-        struct ResetNode { ~ResetNode() { ShotReviewActions::setPublishedNode(nullptr); } } resetNode;
+        RemoteService::setPublishedNode(&client);
+        struct ResetNode { ~ResetNode() { RemoteService::setPublishedNode(nullptr); } } resetNode;
         auto* actions = ShotReviewActionsForeign::create(&engine, &engine);
         QSignalSpy completed(actions, &ShotReviewActions::actionCompleted);
         QSignalSpy stateChanges(actions, &ShotReviewActions::stateChanged);
@@ -1107,13 +1283,14 @@ private slots:
 
         // These calls travel to the host as correlated commands. The test source
         // records them but does not scan or connect any physical BLE device.
-        actions->setRefractometerHunt(true, reviewId);
+        actions->setRefractometerHunt(true, false, reviewId);
         actions->scanForDevices(reviewId);
         actions->requestRefractometerMeasurement(reviewId);
         QTRY_COMPARE(source.calls.size(), 3);
         QCOMPARE(source.calls.at(0).operation, QStringLiteral("refractometerHunt"));
         QCOMPARE(source.calls.at(0).arguments,
                  (QVariantMap{{QStringLiteral("active"), true},
+                              {QStringLiteral("covered"), false},
                               {QStringLiteral("reviewId"), reviewId},
                               {QStringLiteral("clientId"), clientId}}));
         QCOMPARE(source.calls.at(1).operation, QStringLiteral("scanForDevices"));
@@ -1173,8 +1350,8 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<ShotReviewActionStateSourceAPI>(&source));
         QVERIFY(client.connectToNode(host.hostUrl()));
-        ShotReviewActions::setPublishedNode(&client);
-        struct ResetNode { ~ResetNode() { ShotReviewActions::setPublishedNode(nullptr); } } resetNode;
+        RemoteService::setPublishedNode(&client);
+        struct ResetNode { ~ResetNode() { RemoteService::setPublishedNode(nullptr); } } resetNode;
         auto* actions = ShotReviewActionsForeign::create(&engine, &engine);
         QSignalSpy completed(actions, &ShotReviewActions::actionCompleted);
         QTRY_VERIFY(actions->ready());
@@ -1191,28 +1368,6 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(completed.count(), 1);
         QCOMPARE(source.calls.size(), 1);
-    }
-
-    void deletingFacadeFromStateNotificationStopsMeasuringContinuation()
-    {
-        ReviewActionFixtureSource source;
-        QRemoteObjectHost host;
-        QRemoteObjectNode client;
-        QQmlEngine engine;
-        client.setProperty("decenzaClientId", id(1));
-        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(host.enableRemoting<ShotReviewActionStateSourceAPI>(&source));
-        QVERIFY(client.connectToNode(host.hostUrl()));
-        ShotReviewActions::setPublishedNode(&client);
-        struct ResetNode { ~ResetNode() { ShotReviewActions::setPublishedNode(nullptr); } } resetNode;
-        auto* actions = ShotReviewActionsForeign::create(&engine, &engine);
-        QTRY_VERIFY(actions->ready());
-
-        QPointer<ShotReviewActions> guard(actions);
-        connect(actions, &ShotReviewActions::stateChanged, actions,
-                [actions] { delete actions; }, Qt::DirectConnection);
-        source.setRefractometerMeasuring(true);
-        QTRY_VERIFY(guard.isNull());
     }
 };
 

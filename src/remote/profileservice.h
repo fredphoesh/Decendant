@@ -64,9 +64,7 @@ public:
     QString operationError() const { return m_operation.error(); }
 
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QString requestProfileDetail(const QString& filename);
     Q_INVOKABLE QString requestCurrentProfile() { return requestProfileDetail({}); }
@@ -76,7 +74,6 @@ public:
     Q_INVOKABLE QString tryDraft(const QString& filename, const QVariantMap& editedMap,
                                  const QString& expectedSourceRevision);
     Q_INVOKABLE QString requestKnowledge(const QString& title, const QString& profileJson = {});
-    Q_INVOKABLE QVariantMap cachedProfileByFilename(const QString& filename) const;
     Q_INVOKABLE QString findProfileByTitle(const QString& title) const;
     Q_INVOKABLE QVariantMap profileCatalogInfoForTitle(const QString& title) const;
     Q_INVOKABLE QString beverageBucketForTitle(const QString& title) const;
@@ -121,8 +118,10 @@ signals:
 
 private:
     friend struct ProfileServiceForeign;
+#ifdef DECENZA_TESTING
+    friend class ProfileServiceTest;
+#endif
     explicit ProfileService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void changed();
     QString send(const QString& operation, const QString& filename,

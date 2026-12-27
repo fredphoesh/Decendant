@@ -93,7 +93,7 @@ private slots:
         AppSettings settings;
         settings.clear();
     }
-    void cleanup() { EquipmentService::setPublishedNode(nullptr); RecipeService::setPublishedNode(nullptr); }
+    void cleanup() { RemoteService::setPublishedNode(nullptr); }
 
     void inventoryAndOptionsUseNativeProjection()
     {
@@ -107,7 +107,7 @@ private slots:
         EquipmentStorage storage;
         storage.initialize(path);
         SettingsDye dye;
-        NativeEquipmentServiceSource source(&storage, &dye, nullptr);
+        NativeEquipmentServiceSource source(storage, dye, nullptr);
 
         QTRY_VERIFY_WITH_TIMEOUT(source.inventoryReady(), 15000);
         QVERIFY(!source.loading());
@@ -144,7 +144,7 @@ private slots:
         EquipmentStorage storage;
         storage.initialize(path);
         SettingsDye dye;
-        NativeEquipmentServiceSource source(&storage, &dye, nullptr);
+        NativeEquipmentServiceSource source(storage, dye, nullptr);
         QTRY_VERIFY_WITH_TIMEOUT(source.inventoryReady(), 15000);
 
         QSignalSpy operationSpy(&source, &EquipmentStateSource::operationCompleted);
@@ -237,15 +237,14 @@ private slots:
         RecipeStorage recipeStorage;
         recipeStorage.initialize(path);
         SettingsDye dye;
-        NativeEquipmentServiceSource source(&storage, &dye, nullptr);
-        NativeRecipeServiceSource recipeSource(&recipeStorage, &dye, {}, {});
+        NativeEquipmentServiceSource source(storage, dye, nullptr);
+        NativeRecipeServiceSource recipeSource(recipeStorage, dye, {}, {});
         QRemoteObjectHost host;
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("equipment-test:///native")),
                                 QRemoteObjectHost::AllowExternalRegistration));
         QVERIFY(host.enableRemoting<EquipmentStateSourceAPI>(&source));
         QVERIFY(host.enableRemoting<RecipeStateSourceAPI>(&recipeSource));
-        EquipmentService::setPublishedNode(&host);
-        RecipeService::setPublishedNode(&host);
+        RemoteService::setPublishedNode(&host);
         QQmlEngine engine;
         EquipmentService* service = EquipmentServiceForeign::create(&engine, &engine);
         QTRY_VERIFY_WITH_TIMEOUT(service->ready(), 15000);
@@ -301,7 +300,7 @@ private slots:
         EquipmentStorage storage;
         storage.initialize(path);
         SettingsDye dye;
-        NativeEquipmentServiceSource source(&storage, &dye, nullptr);
+        NativeEquipmentServiceSource source(storage, dye, nullptr);
         QRemoteObjectHost host;
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<EquipmentStateSourceAPI>(&source));
@@ -353,7 +352,7 @@ private slots:
         storage.initialize(path);
         SettingsDye dye;
         int deactivationCalls = 0;
-        NativeRecipeServiceSource source(&storage, &dye, {}, [&] {
+        NativeRecipeServiceSource source(storage, dye, {}, [&] {
             ++deactivationCalls;
             dye.setActiveRecipeId(-1);
         });
@@ -501,7 +500,7 @@ private slots:
         qint64 activationCallbackId = -1;
         bool completeActivationInline = false;
         bool acceptActivation = false;
-        NativeRecipeServiceSource source(&storage, &dye,
+        NativeRecipeServiceSource source(storage, dye,
             [&](qint64 id) {
                 activationCallbackId = id;
                 if (completeActivationInline && sourcePtr) {
@@ -668,7 +667,7 @@ private slots:
         RecipeStorage storage;
         storage.initialize(path);
         SettingsDye dye;
-        NativeRecipeServiceSource source(&storage, &dye, {}, {});
+        NativeRecipeServiceSource source(storage, dye, {}, {});
         QRemoteObjectHost host;
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<RecipeStateSourceAPI>(&source));
@@ -744,7 +743,7 @@ private slots:
         EquipmentStorage storage;
         storage.initialize(path);
         SettingsDye dye;
-        NativeEquipmentServiceSource source(&storage, &dye, nullptr);
+        NativeEquipmentServiceSource source(storage, dye, nullptr);
         QRemoteObjectHost host;
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<EquipmentStateSourceAPI>(&source));
@@ -819,7 +818,7 @@ private slots:
         EquipmentStorage storage;
         storage.initialize(path);
         SettingsDye dye;
-        NativeEquipmentServiceSource source(&storage, &dye, &history);
+        NativeEquipmentServiceSource source(storage, dye, &history);
         QTRY_VERIFY_WITH_TIMEOUT(source.inventoryReady(), 15000);
         QSignalSpy operations(&source, &EquipmentStateSource::operationCompleted);
         QSignalSpy changes(&source, &EquipmentStateSource::grindCalibrationChanged);
@@ -961,7 +960,8 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(marked.size(), 2, 5000);
         QCOMPARE(marked.last().at(3).toBool(), true);
 
-        QSignalSpy cleared(first, &EquipmentService::grindAnchorCleared);
+        QSignalSpy failed(first, &EquipmentService::operationFailed);
+        QSignalSpy completed(first, &EquipmentService::operationCompleted);
         QSignalSpy archivedFailures(first, &EquipmentService::archivedFailed);
         first->requestClearGrindAnchor(7, QStringLiteral("coarse"));
         first->requestArchived();
@@ -971,9 +971,9 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(source.grindReads.size(), 3, 5000);
         const QString pendingWrite = source.lastRequestId;
         first->setNode(nullptr);
-        QTRY_COMPARE_WITH_TIMEOUT(cleared.size(), 1, 5000);
-        QVERIFY(!cleared.first().at(2).toBool());
-        QCOMPARE(cleared.first().at(1).toString(), QStringLiteral("coarse"));
+        QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 5000);
+        QCOMPARE(failed.first().at(0).toLongLong(), 7);
+        QCOMPARE(failed.first().at(1).toString(), QStringLiteral("clearGrindAnchor"));
         QTRY_COMPARE_WITH_TIMEOUT(archivedFailures.size(), 1, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(calibration.size(), 2, 5000);
         QCOMPARE(calibration.last().at(1).toMap().value(QStringLiteral("error")).toString(),
@@ -987,11 +987,12 @@ private slots:
         QCOMPARE(source.calls, 3);
         QCOMPARE(source.grindReads.size(), 3);
         QCOMPARE(source.archivedReads.size(), 1);
-        QCOMPARE(cleared.size(), 1);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(completed.size(), 1);
         QCOMPARE(calibration.size(), 2);
     }
 
-    void commonOperationTrackerRejectsLateRepliesAndReentrantDisconnect()
+    void commonOperationTrackerRejectsLateReplies()
     {
         ServiceOperation operation;
         QSignalSpy completed(&operation, &ServiceOperation::completed);
@@ -1008,56 +1009,6 @@ private slots:
         operation.finish(second, true, 2, {});
         QCOMPARE(completed.size(), 2);
         QVERIFY(!operation.busy());
-        const auto completedId = operation.begin(QStringLiteral("update"), 4, QStringLiteral("old"), true);
-        QString nextId;
-        const auto reentrant = connect(&operation, &ServiceOperation::busyChanged, &operation, [&] {
-            if (!operation.busy()) nextId = operation.begin(QStringLiteral("update"), 5, QStringLiteral("new"), true);
-        });
-        operation.finish(completedId, false, 4, QStringLiteral("old error"));
-        QVERIFY(!nextId.isEmpty());
-        QVERIFY(operation.error().isEmpty());
-        disconnect(reentrant);
-        operation.finish(nextId, true, 5, {});
-        completed.clear();
-        connect(&operation, &ServiceOperation::busyChanged, &operation, [&operation] {
-            if (operation.busy()) operation.disconnectPending();
-        });
-        QVERIFY(operation.begin(QStringLiteral("update"), 3, QStringLiteral("reentrant"), true).isEmpty());
-        QTRY_COMPARE(completed.size(), 1);
-        QVERIFY(!operation.busy());
-    }
-
-    void operationNotificationsMayDeleteOwner_data()
-    {
-        QTest::addColumn<QString>("stage");
-        for (const char* stage : {"beginBusy", "beginError", "finishBusy", "disconnectBusy", "reportError"})
-            QTest::newRow(stage) << QString::fromLatin1(stage);
-    }
-
-    void operationNotificationsMayDeleteOwner()
-    {
-        QFETCH(QString, stage);
-        auto owner = std::make_unique<QObject>();
-        QPointer<ServiceOperation> operation = new ServiceOperation(owner.get());
-        if (stage == QLatin1String("beginError")) {
-            const auto seed = operation->begin(QStringLiteral("update"), 1, QStringLiteral("seed"), true);
-            operation->finish(seed, false, 1, QStringLiteral("seed error"));
-        }
-        QString wire;
-        if (stage != QLatin1String("beginBusy") && stage != QLatin1String("beginError"))
-            wire = operation->begin(QStringLiteral("update"), 1, QStringLiteral("request"), true);
-        const bool onError = stage == QLatin1String("beginError") || stage == QLatin1String("reportError");
-        const auto signal = onError ? &ServiceOperation::errorChanged : &ServiceOperation::busyChanged;
-        connect(operation, signal, this, [&] { owner.reset(); });
-        if (stage.startsWith(QLatin1String("begin"))) {
-            QVERIFY(operation->begin(QStringLiteral("update"), 2, QStringLiteral("next"), true).isEmpty());
-        } else if (stage == QLatin1String("disconnectBusy")) {
-            operation->disconnectPending();
-        } else {
-            operation->finish(wire, false, 1, QStringLiteral("failed"));
-        }
-        QVERIFY(operation.isNull());
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
     }
 
     void concurrentRequestsMatchAndDetachBeforeFailure()

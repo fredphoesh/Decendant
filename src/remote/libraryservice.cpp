@@ -10,7 +10,6 @@
 #include <QUrlQuery>
 
 namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
 QPointer<WidgetLibrary> s_publishedLocalLibrary;
 }
 
@@ -25,9 +24,7 @@ LibraryService::~LibraryService()
     if (m_state) disconnect(m_state, nullptr, this, nullptr);
 }
 
-void LibraryService::setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
 void LibraryService::setPublishedLocalLibrary(WidgetLibrary* library) { s_publishedLocalLibrary = library; }
-QRemoteObjectNode* LibraryService::publishedNode() { return s_publishedNode; }
 
 LibraryService* LibraryService::create(QQmlEngine* engine)
 {
@@ -36,7 +33,7 @@ LibraryService* LibraryService::create(QQmlEngine* engine)
 
 bool LibraryService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 QVariantList LibraryService::localEntries() const
@@ -90,9 +87,7 @@ void LibraryService::setNode(QRemoteObjectNode* node)
                    const QVariantMap& result, const QString& reason) {
         if (m_state != replica || !m_pending.contains(id) || m_pending.value(id) != operation) return;
         m_pending.remove(id);
-        const QPointer<LibraryService> guard(this);
         emit busyChanged();
-        if (!guard) return;
         emit operationCompleted(id, operation, success, result, reason);
     }, Qt::QueuedConnection);
     changed();
@@ -100,9 +95,8 @@ void LibraryService::setNode(QRemoteObjectNode* node)
 
 void LibraryService::changed()
 {
-    const QPointer<LibraryService> guard(this);
     if (!connected()) failPending(QStringLiteral("disconnected"));
-    if (guard) emit stateChanged();
+    emit stateChanged();
 }
 
 void LibraryService::failPending(const QString& reason)
@@ -110,17 +104,10 @@ void LibraryService::failPending(const QString& reason)
     if (m_pending.isEmpty()) return;
     const auto pending = m_pending;
     m_pending.clear();
-    const QPointer<LibraryService> guard(this);
     emit busyChanged();
     for (auto it = pending.cbegin(); it != pending.cend(); ++it) {
-        if (!guard) return;
         emit operationCompleted(it.key(), it.value(), false, {}, reason);
     }
-}
-
-QString LibraryService::newRequestId() const
-{
-    return ServiceOperation::newId();
 }
 
 void LibraryService::refresh()
@@ -146,21 +133,9 @@ QString LibraryService::execute(const QString& operation, const QVariantMap& arg
         return id;
     }
     const bool wasBusy = busy();
-    const QPointer<LibraryStateReplica> replica = m_state;
     m_pending.insert(id, operation);
-    const QPointer<LibraryService> guard(this);
     if (!wasBusy) emit busyChanged();
-    if (!guard || m_state != replica || !m_pending.contains(id)
-        || m_pending.value(id) != operation) return id;
-    if (!connected()) {
-        m_pending.remove(id);
-        emit busyChanged();
-        if (guard) QMetaObject::invokeMethod(this, [this, id, operation] {
-            emit operationCompleted(id, operation, false, {}, QStringLiteral("disconnected"));
-        }, Qt::QueuedConnection);
-        return id;
-    }
-    replica->execute(id, operation, arguments);
+    m_state->execute(id, operation, arguments);
     return id;
 }
 

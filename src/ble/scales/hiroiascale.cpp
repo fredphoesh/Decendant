@@ -1,7 +1,6 @@
 #include "hiroiascale.h"
 #include "../protocol/de1characteristics.h"
 #include "scalelogging.h"
-#include <QTimer>
 
 #define HIROIA_LOG(msg)  SCALE_LOG("HiroiaScale", msg)
 #define HIROIA_WARN(msg) SCALE_WARN("HiroiaScale", msg)
@@ -27,9 +26,6 @@ HiroiaScale::HiroiaScale(ScaleBleTransport* transport, QObject* parent)
                 this, &HiroiaScale::onCharacteristicsDiscoveryFinished);
         connect(m_transport, &ScaleBleTransport::characteristicChanged,
                 this, &HiroiaScale::onCharacteristicChanged);
-        // Forward transport logs to scale log
-        connect(m_transport, &ScaleBleTransport::logMessage,
-                this, &ScaleDevice::logMessage);
     }
 }
 
@@ -99,30 +95,21 @@ void HiroiaScale::onCharacteristicsDiscoveryFinished(const QBluetoothUuid& servi
     m_characteristicsReady = true;
     setConnected(true);
 
-    // de1app uses 200ms delay before enabling Hiroia notifications
-    HIROIA_LOG(DECENZA_BLE_MSG_NOTIFY_SCHEDULED(200));
-    QTimer::singleShot(200, this, [this]() {
-        if (!m_transport || !m_characteristicsReady) return;
-        HIROIA_LOG("Enabling notifications (200ms)");
-        m_transport->enableNotifications(Scale::HiroiaJimmy::SERVICE, Scale::HiroiaJimmy::STATUS);
-    });
+    HIROIA_LOG("Enabling notifications");
+    m_transport->enableNotifications(Scale::HiroiaJimmy::SERVICE, Scale::HiroiaJimmy::STATUS);
 }
 
 void HiroiaScale::onCharacteristicChanged(const QBluetoothUuid& characteristicUuid,
                                           const QByteArray& value) {
     if (characteristicUuid == Scale::HiroiaJimmy::STATUS) {
-        // Hiroia format: 4 bytes header, then 4 bytes weight (unsigned, tenths of gram)
         if (value.size() >= 7) {
-            // Append a zero byte to make it 8 bytes for easy parsing
             QByteArray padded = value;
             padded.append(static_cast<char>(0));
 
             const uint8_t* d = reinterpret_cast<const uint8_t*>(padded.constData());
 
-            // Weight is in bytes 4-7 as unsigned 32-bit little-endian
             uint32_t weightRaw = d[4] | (d[5] << 8) | (d[6] << 16) | (d[7] << 24);
 
-            // Handle negative values (if >= 8388608, it's negative)
             double weight;
             if (weightRaw >= 8388608) {
                 weight = static_cast<double>(0xFFFFFF - weightRaw) * -1.0;
@@ -130,15 +117,14 @@ void HiroiaScale::onCharacteristicChanged(const QBluetoothUuid& characteristicUu
                 weight = static_cast<double>(weightRaw);
             }
 
-            weight /= 10.0;  // Convert to grams
+            weight /= 10.0;
             setWeight(weight);
         }
     }
 }
 
 void HiroiaScale::sendKeepAlive() {
-    // No keep-alive needed — notifications stay active without periodic CCCD re-writes.
-    // Re-writing the CCCD risks AuthorizationError disconnects.
+    // Rewriting the CCCD risks AuthorizationError disconnects.
 }
 
 void HiroiaScale::tare() {

@@ -1,9 +1,7 @@
 .pragma library
 
-// Pure formatting for the normalized values shown by EquipmentSummary. Hosts
-// provide translated label templates and already translated puck-prep labels,
-// so this module can be shared without importing native application services.
-// Template strings use the same `%1` placeholder as the app translations.
+// Formatting for EquipmentSummary. Hosts pass translated templates (with `%1`
+// placeholders) and labels, so this imports no native services.
 function format(input, labels) {
     input = input || ({})
     labels = labels || ({})
@@ -68,4 +66,12 @@ function format(input, labels) {
         lineageText: lineageText,
         accessibleSummary: accessibleParts.join(", ")
     }
+}
+
+// A package's name, or its grinder when it has none.
+function packageTitle(pkg) {
+    if (!pkg) return ""
+    if (pkg.name && String(pkg.name).length > 0) return String(pkg.name)
+    return [pkg.grinderBrand || "", pkg.grinderModel || ""]
+        .filter(function(value) { return value.length > 0 }).join(" ")
 }

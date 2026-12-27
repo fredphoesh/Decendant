@@ -27,7 +27,7 @@ inline const QStringList& fontSizeRoles()
 inline const QStringList& themeCustomColorKeys()
 {
     static const QStringList keys{
-        QStringLiteral("accentColor"), QStringLiteral("actionButtonContentColor"),
+        QStringLiteral("accentColor"),
         QStringLiteral("backgroundColor"), QStringLiteral("borderColor"),
         QStringLiteral("bottomBarColor"), QStringLiteral("buttonDisabled"),
         QStringLiteral("conductanceColor"), QStringLiteral("conductanceDerivativeColor"),
@@ -44,7 +44,7 @@ inline const QStringList& themeCustomColorKeys()
         QStringLiteral("rowAlternateLightColor"), QStringLiteral("secondaryColor"),
         QStringLiteral("simulationIndicatorColor"), QStringLiteral("sourceBadgeBlueColor"),
         QStringLiteral("sourceBadgeGreenColor"), QStringLiteral("sourceBadgeOrangeColor"),
-        QStringLiteral("stopMarkerColor"), QStringLiteral("successButtonColor"),
+        QStringLiteral("stopMarkerColor"),
         QStringLiteral("successColor"), QStringLiteral("surfaceColor"),
         QStringLiteral("temperatureColor"), QStringLiteral("temperatureGoalColor"),
         QStringLiteral("temperatureMixColor"), QStringLiteral("temperatureMixGoalColor"),
@@ -60,7 +60,7 @@ inline const QStringList& themeCustomColorKeys()
 inline const QStringList& defaultThemeColorKeys()
 {
     static const QStringList keys{
-        QStringLiteral("accentColor"), QStringLiteral("actionButtonContentColor"),
+        QStringLiteral("accentColor"),
         QStringLiteral("backgroundColor"), QStringLiteral("borderColor"),
         QStringLiteral("bottomBarColor"), QStringLiteral("buttonDisabled"),
         QStringLiteral("dyeDoseColor"), QStringLiteral("dyeEyColor"),
@@ -76,7 +76,7 @@ inline const QStringList& defaultThemeColorKeys()
         QStringLiteral("secondaryColor"), QStringLiteral("simulationIndicatorColor"),
         QStringLiteral("sourceBadgeBlueColor"), QStringLiteral("sourceBadgeGreenColor"),
         QStringLiteral("sourceBadgeOrangeColor"), QStringLiteral("stopMarkerColor"),
-        QStringLiteral("successButtonColor"), QStringLiteral("successColor"),
+        QStringLiteral("successColor"),
         QStringLiteral("surfaceColor"), QStringLiteral("temperatureColor"),
         QStringLiteral("temperatureGoalColor"), QStringLiteral("textColor"),
         QStringLiteral("textSecondaryColor"), QStringLiteral("trackDriftingColor"),
@@ -291,7 +291,7 @@ inline bool validate(const QVariantMap& value, QVariantMap* validated = nullptr,
     // SettingsTheme::fontRoles() caps all supported roles at 120 px; its
     // effectiveFontSizes() also preserves positive legacy values, so accept
     // those within the same globally bounded 1..120 range rather than applying
-    // each role's newer slider minimum. See src/core/settings_theme.cpp:949-977.
+    // each role's newer slider minimum. See src/core/settings_theme.cpp:897-905.
     const QVariant fontSizesValue = value.value(QStringLiteral("fontSizes"));
     if (fontSizesValue.metaType().id() != QMetaType::QVariantMap)
         return fail(QStringLiteral("Appearance fontSizes must be an object"));

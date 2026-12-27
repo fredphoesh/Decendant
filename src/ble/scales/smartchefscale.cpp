@@ -1,7 +1,6 @@
 #include "smartchefscale.h"
 #include "../protocol/de1characteristics.h"
 #include "scalelogging.h"
-#include <QTimer>
 
 #define SMARTCHEF_LOG(msg)  SCALE_LOG("SmartChefScale", msg)
 #define SMARTCHEF_WARN(msg) SCALE_WARN("SmartChefScale", msg)
@@ -27,9 +26,6 @@ SmartChefScale::SmartChefScale(ScaleBleTransport* transport, QObject* parent)
                 this, &SmartChefScale::onCharacteristicsDiscoveryFinished);
         connect(m_transport, &ScaleBleTransport::characteristicChanged,
                 this, &SmartChefScale::onCharacteristicChanged);
-        // Forward transport logs to scale log
-        connect(m_transport, &ScaleBleTransport::logMessage,
-                this, &ScaleDevice::logMessage);
     }
 }
 
@@ -99,27 +95,19 @@ void SmartChefScale::onCharacteristicsDiscoveryFinished(const QBluetoothUuid& se
     m_characteristicsReady = true;
     setConnected(true);
 
-    // de1app uses 100ms delay for SmartChef
-    SMARTCHEF_LOG(DECENZA_BLE_MSG_NOTIFY_SCHEDULED(100));
-    QTimer::singleShot(100, this, [this]() {
-        if (!m_transport || !m_characteristicsReady) return;
-        SMARTCHEF_LOG("Enabling notifications (100ms)");
-        m_transport->enableNotifications(Scale::Generic::SERVICE, Scale::Generic::STATUS);
-    });
+    SMARTCHEF_LOG("Enabling notifications");
+    m_transport->enableNotifications(Scale::Generic::SERVICE, Scale::Generic::STATUS);
 }
 
 void SmartChefScale::onCharacteristicChanged(const QBluetoothUuid& characteristicUuid,
                                              const QByteArray& value) {
     if (characteristicUuid == Scale::Generic::STATUS) {
-        // SmartChef format: weight in bytes 5-6 as unsigned short (tenths of gram)
-        // Sign determined by byte 3
         if (value.size() >= 7) {
             const uint8_t* d = reinterpret_cast<const uint8_t*>(value.constData());
 
             int16_t weightRaw = static_cast<int16_t>((d[5] << 8) | d[6]);
             double weight = weightRaw / 10.0;
 
-            // If byte 3 > 10, weight is negative
             if (d[3] > 10) {
                 weight = -weight;
             }
@@ -130,13 +118,10 @@ void SmartChefScale::onCharacteristicChanged(const QBluetoothUuid& characteristi
 }
 
 void SmartChefScale::sendKeepAlive() {
-    // No keep-alive needed — scale streams notifications continuously once subscribed.
-    // Re-writing the CCCD causes AuthorizationError disconnects; de1app writes CCCD only
-    // once at connect time and never again.
+    // The scale streams once subscribed. Rewriting the CCCD causes AuthorizationError
+    // disconnects; de1app writes it once at connect.
 }
 
 void SmartChefScale::tare() {
-    // SmartChef doesn't support software-based taring
-    // User must press the tare button on the scale
     SMARTCHEF_LOG("Tare not supported - press button on scale");
 }

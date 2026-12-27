@@ -6,13 +6,11 @@
 #include <QMetaObject>
 #include <QRemoteObjectNode>
 #include <QQmlEngine>
-#include <QUuid>
 
-namespace { QPointer<QRemoteObjectNode> s_publishedNode; }
 
 GHCSimulatorService* GHCSimulatorService::create(QQmlEngine* engine, QJSEngine*)
 {
-    auto* service = new GHCSimulatorService(s_publishedNode, engine);
+    auto* service = new GHCSimulatorService(publishedNode(), engine);
     QJSEngine::setObjectOwnership(service, QJSEngine::CppOwnership);
     return service;
 }
@@ -28,12 +26,10 @@ GHCSimulatorService::~GHCSimulatorService()
     if (m_state) disconnect(m_state, nullptr, this, nullptr);
 }
 
-void GHCSimulatorService::setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
-QRemoteObjectNode* GHCSimulatorService::publishedNode() { return s_publishedNode; }
 
 bool GHCSimulatorService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 QVariantMap GHCSimulatorService::snapshot() const
@@ -85,23 +81,21 @@ void GHCSimulatorService::setNode(QRemoteObjectNode* node)
 
 void GHCSimulatorService::changed()
 {
-    const QPointer<GHCSimulatorService> guard(this);
     if (!connected()) failPending(QStringLiteral("disconnected"));
-    if (guard) emit stateChanged();
+    emit stateChanged();
 }
 
 void GHCSimulatorService::complete(const QString& requestId, const QString& operation,
                                     bool success, const QString& reason)
 {
     if (!m_pending.finish(requestId, operation)) return;
-    const QPointer<GHCSimulatorService> guard(this);
     emit busyChanged();
-    if (guard) emit operationCompleted(requestId, operation, success, reason);
+    emit operationCompleted(requestId, operation, success, reason);
 }
 
 QString GHCSimulatorService::execute(const QString& operation)
 {
-    const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
+    const QString id = newRequestId();
     const auto rejectLater = [this, id, operation](const QString& reason) {
         QMetaObject::invokeMethod(this, [this, id, operation, reason] {
             emit operationCompleted(id, operation, false, reason);
@@ -126,17 +120,13 @@ QString GHCSimulatorService::execute(const QString& operation)
 
     const QPointer<GHCSimulatorStateReplica> replica = m_state;
     const quint64 ticket = m_pending.insert(id, operation);
-    const QPointer<GHCSimulatorService> guard(this);
     emit busyChanged();
-    if (!guard) return id;
     m_pending.dispatch(this, id, ticket,
                        [this, replica] { return replica && m_state == replica && ready() && available(); },
                        [replica, id, operation] { replica->execute(id, operation); },
                        [this, id, operation] {
-        const QPointer<GHCSimulatorService> alive(this);
         emit busyChanged();
-        if (alive)
-            emit operationCompleted(id, operation, false, QStringLiteral("disconnected"));
+        emit operationCompleted(id, operation, false, QStringLiteral("disconnected"));
     });
     return id;
 }
@@ -160,10 +150,8 @@ void GHCSimulatorService::releaseStop()
 
 void GHCSimulatorService::failPending(const QString& reason)
 {
-    const QPointer<GHCSimulatorService> guard(this);
     m_pending.failAll([this] { emit busyChanged(); },
-                      [this, guard, reason](const QString& id, const QString& operation) {
-        if (!guard) return;
+                      [this, reason](const QString& id, const QString& operation) {
         QMetaObject::invokeMethod(this, [this, id, operation, reason] {
             emit operationCompleted(id, operation, false, reason);
         }, Qt::QueuedConnection);
@@ -179,9 +167,8 @@ void GHCSimulatorService::mainWindowActivated()
 {
     if (m_isRaisingWindows) return;
     m_isRaisingWindows = true;
-    const QPointer<GHCSimulatorService> guard(this);
     emit raiseGhcWindow();
-    if (guard) QMetaObject::invokeMethod(this, [this] { m_isRaisingWindows = false; },
+    QMetaObject::invokeMethod(this, [this] { m_isRaisingWindows = false; },
                               Qt::QueuedConnection);
 }
 
@@ -189,8 +176,7 @@ void GHCSimulatorService::ghcWindowActivated()
 {
     if (m_isRaisingWindows) return;
     m_isRaisingWindows = true;
-    const QPointer<GHCSimulatorService> guard(this);
     emit raiseMainWindow();
-    if (guard) QMetaObject::invokeMethod(this, [this] { m_isRaisingWindows = false; },
+    QMetaObject::invokeMethod(this, [this] { m_isRaisingWindows = false; },
                               Qt::QueuedConnection);
 }

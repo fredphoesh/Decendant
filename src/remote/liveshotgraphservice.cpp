@@ -7,12 +7,10 @@
 #include "servicepayload.h"
 #include <QMetaType>
 #include <QRemoteObjectNode>
-#include <QUuid>
 #include <cmath>
 #include <utility>
 
 namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
 constexpr qsizetype kMaximumGraphPayloadBytes = 1024 * 1024;
 constexpr qsizetype kMaximumBufferedDeltaCount = 64;
 constexpr qsizetype kMaximumBufferedDeltaBytes = 256 * 1024;
@@ -219,12 +217,10 @@ int LiveShotGraphService::portalSampleCount() const { return m_graph.value(QStri
 double LiveShotGraphService::portalEcMin() const { return m_graph.value(QStringLiteral("portalEcMin")).toDouble(); }
 double LiveShotGraphService::portalEcMax() const { return m_graph.value(QStringLiteral("portalEcMax")).toDouble(); }
 
-void LiveShotGraphService::setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
-QRemoteObjectNode* LiveShotGraphService::publishedNode() { return s_publishedNode; }
 
 bool LiveShotGraphService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 void LiveShotGraphService::setNode(QRemoteObjectNode* node)
@@ -232,11 +228,8 @@ void LiveShotGraphService::setNode(QRemoteObjectNode* node)
     if (!RemoteServiceReplica::replace(this, node, m_node, m_state, m_nodeDestroyed,
             [] {}))
         return;
-    const QPointer<LiveShotGraphService> guard(this);
-    const quint64 generation = ++m_snapshotGeneration;
     m_pendingSnapshotId.clear();
     m_snapshotRequested = false;
-    const QPointer<LiveShotGraphStateReplica> requestedState = m_state;
     connect(m_state, &QRemoteObjectReplica::stateChanged, this, &LiveShotGraphService::changed);
     connect(m_state, &QRemoteObjectReplica::notified, this, &LiveShotGraphService::changed);
     connect(m_state, &LiveShotGraphStateReplica::snapshotResult,
@@ -244,47 +237,33 @@ void LiveShotGraphService::setNode(QRemoteObjectNode* node)
     connect(m_state, &LiveShotGraphStateReplica::graphDelta,
             this, &LiveShotGraphService::receiveDelta, Qt::QueuedConnection);
     clearGraph(QStringLiteral("Live graph is disconnected."));
-    if (!guard || guard->m_snapshotGeneration != generation
-        || requestedState != guard->m_state)
-        return;
     changed();
 }
 
 void LiveShotGraphService::changed()
 {
-    const QPointer<LiveShotGraphService> guard(this);
-    const QPointer<LiveShotGraphStateReplica> requestedState = m_state;
-    const quint64 generation = m_snapshotGeneration;
-    if (!guard->connected()) {
-        if (guard->m_ready || !guard->m_graph.isEmpty())
-            guard->clearGraph(QStringLiteral("Live graph is disconnected."));
-        if (!guard || guard->m_snapshotGeneration != generation)
-            return;
-        guard->m_snapshotRequested = false;
+    if (!connected()) {
+        if (m_ready || !m_graph.isEmpty())
+            clearGraph(QStringLiteral("Live graph is disconnected."));
+        m_snapshotRequested = false;
         return;
     }
-    const QString package = requestedState->packageId();
-    const QString host = requestedState->hostId();
-    if (package.isEmpty() || host.isEmpty() || !requestedState->ready()) {
-        guard->clearGraph(QStringLiteral("Live graph is not ready on the paired host."));
+    const QString package = m_state->packageId();
+    const QString host = m_state->hostId();
+    if (package.isEmpty() || host.isEmpty() || !m_state->ready()) {
+        clearGraph(QStringLiteral("Live graph is not ready on the paired host."));
         return;
     }
-    const bool identityChanged = package != guard->m_packageId || host != guard->m_hostId;
-    guard->m_packageId = package;
-    guard->m_hostId = host;
+    const bool identityChanged = package != m_packageId || host != m_hostId;
+    m_packageId = package;
+    m_hostId = host;
     if (identityChanged) {
-        guard->clearGraph();
-        if (!guard || guard->m_snapshotGeneration != generation
-            || requestedState != guard->m_state)
-            return;
-        guard->m_snapshotRequested = false;
+        clearGraph();
+        m_snapshotRequested = false;
     }
-    if (!guard->m_ready && !guard->m_snapshotRequested) {
-        guard->requestSnapshot();
-        if (!guard || requestedState != guard->m_state)
-            return;
-    }
-    guard->publishGraphChanges();
+    if (!m_ready && !m_snapshotRequested)
+        requestSnapshot();
+    publishGraphChanges();
 }
 
 LiveShotGraphService::Collections LiveShotGraphService::collectionState() const
@@ -304,10 +283,8 @@ void LiveShotGraphService::publishGraphChanges()
         &LiveShotGraphService::flowGoalPointsChanged,
         &LiveShotGraphService::temperatureGoalPointsChanged,
         &LiveShotGraphService::temperatureMixGoalPointsChanged};
-    const QPointer<LiveShotGraphService> guard(this);
     for (size_t i = 0; i < before.size(); ++i) {
         if (before[i] != after[i]) (this->*notifiers[i])();
-        if (!guard) return;
     }
     emit graphChanged();
 }
@@ -328,11 +305,6 @@ void LiveShotGraphService::clearGraph(const QString& error)
     publishGraphChanges();
 }
 
-QString LiveShotGraphService::newRequestId() const
-{
-    return QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
-}
-
 void LiveShotGraphService::requestSnapshot()
 {
     if (!connected() || !m_state)
@@ -344,9 +316,6 @@ void LiveShotGraphService::requestSnapshotFor(const QString& requestId)
 {
     if (!connected() || !m_state)
         return;
-    const QPointer<LiveShotGraphService> guard(this);
-    const QPointer<LiveShotGraphStateReplica> requestedState = m_state;
-    const quint64 generation = ++m_snapshotGeneration;
     m_pendingSnapshotId = requestId;
     m_snapshotRequested = true;
     if (m_ready) {
@@ -356,11 +325,7 @@ void LiveShotGraphService::requestSnapshotFor(const QString& requestId)
         m_bufferOverflowed = false;
         publishGraphChanges();
     }
-    if (!guard || guard->m_snapshotGeneration != generation
-        || guard->m_pendingSnapshotId != requestId || !guard->m_snapshotRequested
-        || !requestedState || requestedState != guard->m_state || !guard->connected())
-        return;
-    requestedState->requestSnapshot(requestId);
+    m_state->requestSnapshot(requestId);
 }
 
 bool LiveShotGraphService::parseSnapshot(const QVariantMap& snapshot,

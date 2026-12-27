@@ -7,64 +7,50 @@ Item {
     id: layoutTab
     enabled: !layoutWrite.busy
 
-    // Currently selected item for move operations
     property string selectedItemId: ""
     property string selectedFromZone: ""
 
-    // Currently selected zone for library operations
     property string selectedZoneName: ""
     property string pendingLayoutOperation: ""
     property string pendingLayoutItemId: ""
 
-    // Helper to get zone items from settings
-    // Reading layoutConfiguration establishes a QML binding dependency
-    // so that callers re-evaluate when the layout changes
+    // Reading layoutConfiguration makes callers re-evaluate when the layout changes.
     function getZoneItems(zoneName) {
         var _dep = LayoutService.layoutConfiguration
         return LayoutService.getZoneItems(zoneName)
     }
 
-    // Helper to get zone Y offset (also depends on layoutConfiguration)
     function getZoneYOffset(zoneName) {
         var _dep = LayoutService.layoutConfiguration
         return LayoutService.getZoneYOffset(zoneName)
     }
 
-    // Helper to get zone scale (also depends on layoutConfiguration)
     function getZoneScale(zoneName) {
         var _dep = LayoutService.layoutConfiguration
         return LayoutService.getZoneScale(zoneName)
     }
 
-    // Handle item tap: select or deselect
     function onItemTapped(itemId, zoneName) {
         if (selectedItemId === itemId) {
-            // Deselect
             selectedItemId = ""
             selectedFromZone = ""
         } else {
             selectedItemId = itemId
             selectedFromZone = zoneName
         }
-        // Clear zone selection when an item is selected
         selectedZoneName = ""
     }
 
-    // Handle zone tap: toggle zone selection or clear item selection
     function onZoneTapped(targetZone) {
         selectedItemId = ""
         selectedFromZone = ""
-        // Toggle zone selection
         selectedZoneName = (selectedZoneName === targetZone) ? "" : targetZone
     }
 
-    // Pending removal awaiting confirmation (configured widgets only)
     property string pendingRemoveId: ""
     property string pendingRemoveZone: ""
 
-    // Handle item removal. A configured widget (one with options or non-default
-    // settings) asks for confirmation so an accidental tap can't discard a
-    // set-up widget; a bare widget is removed directly.
+    // A configured widget (options or non-default settings) asks for confirmation first.
     function onItemRemoved(itemId, zoneName) {
         if (LayoutService.itemIsConfigured(itemId)) {
             pendingRemoveId = itemId
@@ -81,7 +67,6 @@ Item {
         layoutWrite.submit("removeItem", { itemId: itemId, zone: zoneName }, -1)
     }
 
-    // Handle move left within zone
     function onMoveLeft(itemId, zoneName) {
         var items = LayoutService.getZoneItems(zoneName)
         for (let i = 0; i < items.length; i++) {
@@ -92,7 +77,6 @@ Item {
         }
     }
 
-    // Handle move right within zone
     function onMoveRight(itemId, zoneName) {
         var items = LayoutService.getZoneItems(zoneName)
         for (let i = 0; i < items.length; i++) {
@@ -103,7 +87,12 @@ Item {
         }
     }
 
-    // Close any open widget-options editor so only one is ever active at a time.
+    function onMovedToZone(itemId, fromZone, toZone, index) {
+        if (selectedItemId === itemId)
+            selectedFromZone = toZone
+        layoutWrite.submit("moveItem", { itemId: itemId, fromZone: fromZone, toZone: toZone, toIndex: index }, -1)
+    }
+
     function closeOptionEditors() {
         customEditorPopup.close()
         screensaverEditorPopup.close()
@@ -114,7 +103,6 @@ Item {
     function openCustomEditor(itemId, zoneName) {
         var props = LayoutService.getItemProperties(itemId)
         var type = props.type || ""
-        // Single source of truth: nothing to open for non-configurable types.
         if (!LayoutService.typeHasOptions(type))
             return
         closeOptionEditors()
@@ -125,8 +113,8 @@ Item {
         } else if (type === "custom") {
             customEditorPopup.openForItem(itemId, zoneName, props)
         } else {
-            // Every other configurable type is a readout: the unified editor
-            // shows exactly the sections its capability schema declares.
+            // Every other configurable type is a readout; the editor shows the sections its
+            // capability schema declares.
             readoutOptionsPopup.openForItem(itemId, props)
         }
     }
@@ -135,11 +123,16 @@ Item {
         zoneOptionsPopup.openForZone(zoneName, zoneLabel)
     }
 
-    // Ensure there's always a way to reach Settings from the home screen.
-    // Delegates to the shared C++ implementation (SettingsNetwork::ensureSettingsAccessible)
-    // so the in-app editor and the web layout editor scan/repair identically.
+    // Keeps Settings reachable from the home screen. Shared with the web layout editor
+    // (SettingsNetwork::ensureSettingsAccessible).
     function ensureSettingsAccessible() {
         layoutWrite.submit("ensureSettingsAccessible", ({}), -1)
+    }
+
+    Item {
+        id: chipDragLayer
+        anchors.fill: parent
+        z: 100
     }
 
     LayoutWrite {
@@ -201,8 +194,6 @@ Item {
         id: sleepEditorPopup
     }
 
-    // Confirm wiping the whole custom layout — a single tap is otherwise
-    // irreversible.
     DecenzaDialog {
         id: resetConfirm
         anchors.centerIn: Overlay.overlay
@@ -250,8 +241,6 @@ Item {
         }
     }
 
-    // Confirm removing a configured widget so a set-up widget isn't lost by an
-    // accidental tap.
     DecenzaDialog {
         id: removeConfirm
         anchors.centerIn: Overlay.overlay
@@ -301,7 +290,6 @@ Item {
         }
     }
 
-    // Two-column layout: zone editors on left, library panel on right
     // The whole tab is the editor: one card, drawn without a card background.
     SettingsCard {
         searchId: "layoutEditor"
@@ -376,7 +364,7 @@ Item {
                     // Instructions
                     Tr {
                         key: "settings.layout.instructions"
-                        fallback: "Tap + to add widgets. Drag a widget to reorder it. Tap a widget to select it, then tap its gear icon (or long-press) to change options."
+                        fallback: "Tap + to add widgets. Drag a widget to reorder it or move it to another zone. Tap a widget to select it, then tap its gear icon (or long-press) to change options."
                         color: Theme.textSecondaryColor
                         font: Theme.captionFont
                         Layout.fillWidth: true
@@ -387,6 +375,7 @@ Item {
                     LayoutEditorZone {
                         Layout.fillWidth: true
                         zoneName: "statusBar"
+                        dragLayer: chipDragLayer
                         zoneLabel: TranslationManager.translate("settings.layout.zone.statusbar", "Status Bar (All Pages)")
                         items: layoutTab.getZoneItems("statusBar")
                         selectedItemId: layoutTab.selectedItemId
@@ -398,6 +387,7 @@ Item {
                         onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "statusBar") }
                         onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "statusBar") }
                         onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "statusBar", fromIndex: from, toIndex: to }, -1) }
+                        onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "statusBar", toZone, index) }
                         onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "statusBar", index: -1 }, -1) }
                         onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -412,6 +402,7 @@ Item {
                         LayoutEditorZone {
                             Layout.fillWidth: true
                             zoneName: "topLeft"
+                            dragLayer: chipDragLayer
                             zoneLabel: TranslationManager.translate("settings.layout.zone.topleft", "Top Bar (Left)")
                             items: layoutTab.getZoneItems("topLeft")
                             selectedItemId: layoutTab.selectedItemId
@@ -423,6 +414,7 @@ Item {
                             onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "topLeft") }
                             onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "topLeft") }
                             onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "topLeft", fromIndex: from, toIndex: to }, -1) }
+                            onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "topLeft", toZone, index) }
                             onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "topLeft", index: -1 }, -1) }
                             onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -432,6 +424,7 @@ Item {
                         LayoutEditorZone {
                             Layout.fillWidth: true
                             zoneName: "topRight"
+                            dragLayer: chipDragLayer
                             zoneLabel: TranslationManager.translate("settings.layout.zone.topright", "Top Bar (Right)")
                             items: layoutTab.getZoneItems("topRight")
                             selectedItemId: layoutTab.selectedItemId
@@ -443,6 +436,7 @@ Item {
                             onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "topRight") }
                             onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "topRight") }
                             onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "topRight", fromIndex: from, toIndex: to }, -1) }
+                            onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "topRight", toZone, index) }
                             onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "topRight", index: -1 }, -1) }
                             onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -454,6 +448,7 @@ Item {
                     LayoutEditorZone {
                         Layout.fillWidth: true
                         zoneName: "centerStatus"
+                        dragLayer: chipDragLayer
                         zoneLabel: TranslationManager.translate("settings.layout.zone.centerstatus", "Center - Top")
                         items: layoutTab.getZoneItems("centerStatus")
                         selectedItemId: layoutTab.selectedItemId
@@ -468,6 +463,7 @@ Item {
                         onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "centerStatus") }
                         onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "centerStatus") }
                         onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "centerStatus", fromIndex: from, toIndex: to }, -1) }
+                        onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "centerStatus", toZone, index) }
                         onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "centerStatus", index: -1 }, -1) }
                         onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -482,6 +478,7 @@ Item {
                     LayoutEditorZone {
                         Layout.fillWidth: true
                         zoneName: "centerTop"
+                        dragLayer: chipDragLayer
                         zoneLabel: TranslationManager.translate("settings.layout.zone.centertop", "Center - Action Buttons")
                         items: layoutTab.getZoneItems("centerTop")
                         selectedItemId: layoutTab.selectedItemId
@@ -496,6 +493,7 @@ Item {
                         onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "centerTop") }
                         onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "centerTop") }
                         onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "centerTop", fromIndex: from, toIndex: to }, -1) }
+                        onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "centerTop", toZone, index) }
                         onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "centerTop", index: -1 }, -1) }
                         onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -510,6 +508,7 @@ Item {
                     LayoutEditorZone {
                         Layout.fillWidth: true
                         zoneName: "centerMiddle"
+                        dragLayer: chipDragLayer
                         zoneLabel: TranslationManager.translate("settings.layout.zone.centermiddle", "Center - Info")
                         items: layoutTab.getZoneItems("centerMiddle")
                         selectedItemId: layoutTab.selectedItemId
@@ -524,6 +523,7 @@ Item {
                         onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "centerMiddle") }
                         onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "centerMiddle") }
                         onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "centerMiddle", fromIndex: from, toIndex: to }, -1) }
+                        onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "centerMiddle", toZone, index) }
                         onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "centerMiddle", index: -1 }, -1) }
                         onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -534,12 +534,11 @@ Item {
                         onScaleDown: layoutWrite.submit("setZoneScale", { zoneName: "centerMiddle", scale: zoneScale - 0.05 }, -1)
                     }
 
-                    // Lower-mid bar (optional full-width band above the bottom bar).
-                    // Listed here, above the bottom-bar zones, to match its on-screen
-                    // position (it renders above the bottom action bar, not below it).
+                    // Lower-mid bar: listed above the bottom-bar zones to match its on-screen position.
                     LayoutEditorZone {
                         Layout.fillWidth: true
                         zoneName: "lowerMidBar"
+                        dragLayer: chipDragLayer
                         zoneLabel: TranslationManager.translate("settings.layout.zone.lowermidbar", "Lower Mid Bar")
                         items: layoutTab.getZoneItems("lowerMidBar")
                         selectedItemId: layoutTab.selectedItemId
@@ -554,6 +553,7 @@ Item {
                         onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "lowerMidBar") }
                         onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "lowerMidBar") }
                         onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "lowerMidBar", fromIndex: from, toIndex: to }, -1) }
+                        onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "lowerMidBar", toZone, index) }
                         onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "lowerMidBar", index: -1 }, -1) }
                         onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -572,6 +572,7 @@ Item {
                         LayoutEditorZone {
                             Layout.fillWidth: true
                             zoneName: "bottomLeft"
+                            dragLayer: chipDragLayer
                             zoneLabel: TranslationManager.translate("settings.layout.zone.bottomleft", "Bottom Bar (Left)")
                             items: layoutTab.getZoneItems("bottomLeft")
                             selectedItemId: layoutTab.selectedItemId
@@ -583,6 +584,7 @@ Item {
                             onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "bottomLeft") }
                             onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "bottomLeft") }
                             onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "bottomLeft", fromIndex: from, toIndex: to }, -1) }
+                            onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "bottomLeft", toZone, index) }
                             onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "bottomLeft", index: -1 }, -1) }
                             onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -592,6 +594,7 @@ Item {
                         LayoutEditorZone {
                             Layout.fillWidth: true
                             zoneName: "bottomRight"
+                            dragLayer: chipDragLayer
                             zoneLabel: TranslationManager.translate("settings.layout.zone.bottomright", "Bottom Bar (Right)")
                             items: layoutTab.getZoneItems("bottomRight")
                             selectedItemId: layoutTab.selectedItemId
@@ -603,6 +606,7 @@ Item {
                             onMoveLeft: function(itemId) { layoutTab.onMoveLeft(itemId, "bottomRight") }
                             onMoveRight: function(itemId) { layoutTab.onMoveRight(itemId, "bottomRight") }
                             onReorder: function(from, to) { layoutWrite.submit("reorderItem", { zoneName: "bottomRight", fromIndex: from, toIndex: to }, -1) }
+                            onMovedToZone: function(itemId, toZone, index) { layoutTab.onMovedToZone(itemId, "bottomRight", toZone, index) }
                             onAddItemRequested: function(type) { layoutWrite.submit("addItem", { type: type, zone: "bottomRight", index: -1 }, -1) }
                             onEditCustomRequested: function(itemId, zoneName) { layoutTab.openCustomEditor(itemId, zoneName) }
                         onZoneOptionsRequested: layoutTab.openZoneOptions(zoneName, zoneLabel)
@@ -659,9 +663,8 @@ Item {
                     LibraryPanel {
                         Layout.fillWidth: true
                         SettingsSearch.title: TranslationManager.translate("settings.search.widgetLibrary", "Widget library")
-                        // Fill the leftover viewport height when there's room; clamp to
-                        // a usable minimum so the whole column scrolls (rather than
-                        // hiding the Library) when the preview is tall.
+                        // Fill the leftover viewport height, clamped to a usable minimum so the column
+                        // scrolls rather than hiding the Library when the preview is tall.
                         Layout.preferredHeight: Math.max(Theme.scaled(340),
                             rightScroll.height - previewBox.height - Theme.scaled(56))
 

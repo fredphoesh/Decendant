@@ -46,7 +46,7 @@ When seeding raw pre-construction settings state in a test, construct an `AppSet
 
 - `tst_settling` — feeds samples at real `qWait` intervals and asserts plateau detection over time windows.
 - `tst_decentscalewifi`.
-- `tst_coffeebags::settingsDyeKeepFieldsStillResolvesTheDoseRung` — observed failing twice in five full runs (July 2026), always this one function, always passing in isolation and on retry. It fails via `failOnWarning`, not an assertion: the `bagReady` handler in `settings_dye.cpp:56` warns "active bag N not found - clearing selection" when the signal arrives with an empty map, which under load can happen because the async bag read races the test's raw-connection seed. **This is a real race in the test setup, not just slowness** — the mechanism is written down here so whoever fixes it does not have to rediscover it. Until then the retry covers it.
+- `tst_coffeebags::settingsDyeKeepFieldsStillResolvesTheDoseRung` — observed failing twice in five full runs (July 2026), always this one function, always passing in isolation and on retry. It fails via `failOnWarning`, not an assertion: the `bagReady` handler in `settings_dye.cpp:113` warns "active bag N not found - clearing selection" when the signal arrives with an empty map, which under load can happen because the async bag read races the test's raw-connection seed. **This is a real race in the test setup, not just slowness** — the mechanism is written down here so whoever fixes it does not have to rediscover it. Until then the retry covers it.
 
 ### Running under UBSan
 
@@ -162,7 +162,7 @@ Test executables compile with `-DDECENZA_TESTING` (set in `tests/CMakeLists.txt`
 Use `QSignalSpy` to verify signal emissions:
 
 ```cpp
-QSignalSpy spy(&machineState, &MachineState::targetVolumeReached);
+QSignalSpy spy(&machineState, &MachineState::targetWeightReached);
 // ... trigger the condition ...
 QCOMPARE(spy.count(), 1);
 ```
@@ -271,7 +271,7 @@ The same limitation covers **which values reach the Home Screen widget's last-sh
 
 ### ShotHistoryStorage async methods
 
-`tst_dbmigration` exercises schema migration and some query paths, but does not cover all async methods. `requestShotsFiltered()` had a missing destroyed-flag guard (use-after-free risk) that was only found by code review, not tests.
+`tst_dbmigration` exercises schema migration and some query paths, but does not cover all async methods. `requestShotsFilteredForRequest()` had a missing destroyed-flag guard (use-after-free risk) that was only found by code review, not tests.
 
 ### Flow calibration delegation
 

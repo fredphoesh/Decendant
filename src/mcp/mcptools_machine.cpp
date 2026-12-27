@@ -2,6 +2,7 @@
 #include "mcptoolregistry.h"
 #include "../ble/de1device.h"
 #include "../machine/machinestate.h"
+#include "../machine/features/cupwarmer.h"
 #include "../machine/steamhealthtracker.h"
 #include "../models/shotdatamodel.h"
 #include "../controllers/maincontroller.h"
@@ -14,9 +15,9 @@
 #include <QSysInfo>
 #include <QScreen>
 #include <QGuiApplication>
+#include <optional>
 #include "version.h"
 
-// Compute steam health progress and status from tracker state
 struct SteamHealthInfo {
     bool hasData = false;
     int sessionCount = 0;
@@ -35,10 +36,8 @@ static SteamHealthInfo computeSteamHealth(SteamHealthTracker* tracker)
     info.hasData = tracker->hasData();
 
     if (!info.hasData) {
-        // Differentiate fresh-install, first-baseline-in-progress, and
-        // post-reset states so an AI agent asking "what's my steam health"
-        // can explain *why* there's no trend yet. Mirrors the QML
-        // settings screen's establishing-baseline messaging.
+        // Distinguish fresh-install, first baseline and post-reset so an agent
+        // can explain why there's no trend yet. Mirrors the QML settings screen.
         const int total = tracker->minSessionsForTrend();
         switch (tracker->baselineState()) {
         case SteamHealthTracker::EstablishingAfterReset:
@@ -96,21 +95,67 @@ static SteamHealthInfo computeSteamHealth(SteamHealthTracker* tracker)
     return info;
 }
 
+static void addMilkTemperature(QJsonObject& result, const DE1Device& device)
+{
+    const std::optional<double> celsius = device.milkTemperature();
+    result["milkProbePresent"] = celsius.has_value();
+    if (celsius) result["milkTemperatureC"] = *celsius;
+}
+
+static QJsonObject cupWarmerJson(const CupWarmer& warmer)
+{
+    // Null where the machine has not reported it, or holds no target.
+    const QVariantMap shown = warmer.snapshot();
+    const auto value = [&shown](const char* key) {
+        return QJsonValue::fromVariant(shown.value(QLatin1String(key)));
+    };
+    return {{"on", value("on")}, {"plateTemperatureC", value("plateC")}, {"fault", value("fault")},
+            {"targetTemperatureC", warmer.state().targetC.value_or(0) > 0
+                                       ? QJsonValue(warmer.targetC()) : QJsonValue(QJsonValue::Null)},
+            {"plateReadSecondsAgo", warmer.plateReadSecondsAgo()
+                                        ? QJsonValue(*warmer.plateReadSecondsAgo()) : QJsonValue(QJsonValue::Null)}};
+}
+
+static McpToolAction cupWarmerAction(CupWarmer* warmer, const QString& action,
+                                     const QString& argument, QJsonValue::Type type,
+                                     const QString& featureArgument)
+{
+    return McpRegistryHelpers::asyncAction(action, "control",
+        [warmer, action, argument, type, featureArgument](
+            const QJsonObject& args, std::function<void(QJsonObject)> respond) {
+            if (!warmer || !warmer->offered()) {
+                respond({{"error", "The connected machine has no cup warmer"}});
+                return;
+            }
+            const QJsonValue value = args.value(argument);
+            if (value.type() != type) {
+                respond({{"error", QStringLiteral("action=%1 needs %2").arg(action, argument)}});
+                return;
+            }
+            warmer->run(action, {{featureArgument, value.toVariant()}},
+                        [warmer, respond](const QString& refused) {
+                QJsonObject result = cupWarmerJson(*warmer);
+                if (refused.isEmpty()) result["success"] = true;
+                else result["error"] = "The machine did not take the change; its values are shown";
+                respond(result);
+            });
+        });
+}
+
 void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
                           MachineState* machineState, MainController* mainController,
-                          ProfileManager* profileManager)
+                          ProfileManager* profileManager, CupWarmer* cupWarmer)
 {
-    // machine_get_state
     registry->registerTool(
         "machine_get_state",
         "Get current machine state: phase, connection status, readiness, heating, water level, "
         "firmware version, and live shot scalars. `phase` is the canonical state field — one of "
         "Disconnected | Sleep | Idle | Heating | Ready | EspressoPreheating | Preinfusion | "
         "Pouring | Ending | Steaming | HotWater | Flushing | Refill | Descaling | Cleaning | "
-        "Transport | SteamPurge. "
+        "Transport | SteamPurge | PistonPurge. "
         "Platform/OS info has moved to app_get_info to keep poll responses small.",
         QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}},
-        [device, machineState, profileManager, mainController](const QJsonObject&) -> QJsonObject {
+        [device, machineState, profileManager, mainController, cupWarmer](const QJsonObject&) -> QJsonObject {
             QJsonObject result;
             auto now = QDateTime::currentDateTime();
             result["currentDateTime"] = now.toOffsetFromUtc(now.offsetFromUtc()).toString(Qt::ISODate);
@@ -137,6 +182,13 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
                 result["pressureBar"] = device->pressure();
                 result["temperatureC"] = device->temperature();
                 result["steamTemperatureC"] = device->steamTemperature();
+                addMilkTemperature(result, *device);
+            }
+
+            if (cupWarmer && cupWarmer->offered()) {
+                // Not announced by the machine, so the next call has it if this one does not.
+                cupWarmer->refresh();
+                result["cupWarmer"] = cupWarmerJson(*cupWarmer);
             }
 
             // Per MCP 2025-06-18: link the result to the canonical resource so
@@ -147,7 +199,6 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
             link["mimeType"] = "application/json";
             result["_resourceLinks"] = QJsonArray{ link };
 
-            // Steam health — only included when status is "monitor" or "warning"
             if (mainController) {
                 auto info = computeSteamHealth(mainController->steamHealthTracker());
                 if (info.hasData && info.status != QStringLiteral("healthy")) {
@@ -165,9 +216,24 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
         },
         "read", McpTierCore);
 
-    // app_get_info — diagnostics block previously embedded in machine_get_state.
-    // Split out so tight polling loops (monitoring a shot) don't re-ship ~10
-    // unchanging fields per response (#988).
+    registry->registerActionTool(
+        "cup_warmer",
+        "The cup warmer on machines that have one: action=switch turns it on or off, action=target "
+        "sets its temperature. It heats only while the machine is awake and idle. "
+        "machine_get_state shows it as cupWarmer, and reads the plate again for the next call: ask "
+        "twice if plateReadSecondsAgo is high.",
+        QJsonObject{{"type", "object"}, {"properties", QJsonObject{
+            {"on", QJsonObject{{"type", "boolean"}, {"description", "switch: true to warm cups"}}},
+            {"temperatureC", QJsonObject{{"type", "number"}, {"minimum", CupWarmer::kMinC},
+                {"maximum", CupWarmer::kMaxC}, {"description", "target: plate temperature"}}},
+            {"confirmed", QJsonObject{{"type", "boolean"}, {"description", "Set to true after user confirms this action in chat"}}}
+        }}},
+        {cupWarmerAction(cupWarmer, "switch", "on", QJsonValue::Bool, "on"),
+         cupWarmerAction(cupWarmer, "target", "temperatureC", QJsonValue::Double, "celsius")},
+        McpTierNiche);
+
+    // Separate from machine_get_state so polling loops don't
+    // re-ship ~10 unchanging fields per response (#988).
     registry->registerTool(
         "app_get_info",
         "Get app and device info: appVersion, buildNumber, qtVersion, OS, kernel, "
@@ -178,11 +244,9 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
         [](const QJsonObject&) -> QJsonObject {
             QJsonObject platform;
             platform["appVersion"] = QString(VERSION_STRING);
-            // appVersion alone does not identify a build. v2.0.4 shipped three times
-            // (3552, 3553, 3554) with materially different code -- pre-releases are
-            // re-cut against a rolling version, and the release notes already carry a
-            // `Build:` line for exactly this reason. Without it, a field diagnosis over
-            // MCP cannot tell whether a fix under investigation is even present.
+            // appVersion alone does not identify a build: v2.0.4 shipped three times
+            // (3552, 3553, 3554) with materially different code, since pre-releases
+            // are re-cut against a rolling version.
             platform["buildNumber"] = versionCode();
             platform["qtVersion"] = QString(qVersion());
             platform["os"] = QSysInfo::prettyProductName().simplified();
@@ -218,7 +282,6 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
         },
         "read", McpTierNiche);
 
-    // machine_get_telemetry
     registry->registerTool(
         "machine_get_telemetry",
         "Get live telemetry: pressure, flow, temperature, weight, goal values. During a shot, also returns time-series data so far.",
@@ -231,6 +294,7 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
                 result["temperatureC"] = device->temperature();
                 result["mixTemperatureC"] = device->mixTemperature();
                 result["steamTemperatureC"] = device->steamTemperature();
+                addMilkTemperature(result, *device);
                 result["goalPressureBar"] = device->goalPressure();
                 result["goalFlowMlPerSec"] = device->goalFlow();
                 result["goalTemperatureC"] = device->goalTemperature();
@@ -247,7 +311,6 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
             link["mimeType"] = "application/json";
             result["_resourceLinks"] = QJsonArray{ link };
 
-            // Include time-series data during active shot
             if (mainController && machineState && machineState->isFlowing()) {
                 auto* model = mainController->shotDataModel();
                 if (model) {
@@ -271,7 +334,6 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
         },
         "read", McpTierCore);
 
-    // steam_get_health
     registry->registerTool(
         "steam_get_health",
         "Get detailed steam system health: baseline and current pressure/temperature, "
@@ -284,12 +346,9 @@ void registerMachineTools(McpToolRegistry* registry, DE1Device* device,
             QJsonObject result;
             auto* tracker = mainController ? mainController->steamHealthTracker() : nullptr;
             if (!tracker) {
-                // Without a tracker every field below is default-constructed, and
-                // `status` comes out as "" — unreadable, and a violation of the
-                // human-readable-enum convention on its own. Distinct from
-                // `hasData: false`, which means the tracker is there and has seen
-                // no steam sessions yet. Keep the two apart: one is "ask again
-                // after you steam", the other is "this app cannot answer".
+                // Distinct from `hasData: false` (tracker present, no sessions
+                // yet): that is "ask again after you steam", this is "this app
+                // cannot answer". Without it `status` would come out as "".
                 result["error"] = "Steam health tracker not available";
                 return result;
             }

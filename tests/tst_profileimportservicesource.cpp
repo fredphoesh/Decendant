@@ -38,7 +38,7 @@ private slots:
     void refreshDoesNotStartAnUnrequestedScan()
     {
         ProfileImporter importer(nullptr, nullptr);
-        NativeProfileImportServiceSource source(&importer, nullptr);
+        NativeProfileImportServiceSource source(importer, nullptr);
         QSignalSpy scanSpy(&importer, &ProfileImporter::scanComplete);
         source.refresh();
         QCOMPARE(scanSpy.size(), 0);
@@ -55,7 +55,7 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<ProfileImportStateSourceAPI>(&source));
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ProfileImportService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         auto* service = ProfileImportServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(!service->ready());
         QVERIFY(service->execute(QStringLiteral("scanProfiles")).isEmpty());
@@ -65,14 +65,14 @@ private slots:
         const QString id = service->execute(QStringLiteral("scanProfiles"));
         QVERIFY(!id.isEmpty());
         QTRY_COMPARE(source.calls, 1);
-        ProfileImportService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
     }
 
     void cancelDuplicateCompletesOriginalRequestAndClearsOwner()
     {
         ProfileImporter importer(nullptr, nullptr);
         NativeImportServiceSource transfer(nullptr, nullptr, nullptr);
-        NativeProfileImportServiceSource source(&importer, &transfer);
+        NativeProfileImportServiceSource source(importer, &transfer);
         QSignalSpy completed(&source, &ProfileImportStateSimpleSource::operationCompleted);
 
         QVERIFY(source.m_requests.begin(QStringLiteral("request-1"))
@@ -98,7 +98,7 @@ private slots:
     {
         ProfileImporter importer(nullptr, nullptr);
         NativeImportServiceSource transfer(nullptr, nullptr, nullptr);
-        NativeProfileImportServiceSource source(&importer, &transfer);
+        NativeProfileImportServiceSource source(importer, &transfer);
         QSignalSpy completed(&source, &ProfileImportStateSimpleSource::operationCompleted);
 
         QVERIFY(source.m_requests.begin(QStringLiteral("batch-1"))
@@ -124,7 +124,7 @@ private slots:
     {
         ProfileImporter importer(nullptr, nullptr);
         NativeImportServiceSource transfer(nullptr, nullptr, nullptr);
-        NativeProfileImportServiceSource source(&importer, &transfer);
+        NativeProfileImportServiceSource source(importer, &transfer);
         QSignalSpy rejected(&source, &ProfileImportStateSimpleSource::requestRejected);
         QSignalSpy completed(&source, &ProfileImportStateSimpleSource::operationCompleted);
 
@@ -258,6 +258,9 @@ private slots:
         QTest::newRow("unsupported-database-backup") << QStringLiteral("backupArchive") << QStringLiteral("backup.db") << false;
         QTest::newRow("bag-photo") << QStringLiteral("bagPhoto") << QStringLiteral("Bag.JPG") << true;
         QTest::newRow("unsupported-bag-photo") << QStringLiteral("bagPhoto") << QStringLiteral("bag.gif") << false;
+        QTest::newRow("widget-image-svg") << QStringLiteral("widgetImage") << QStringLiteral("Logo.SVG") << true;
+        QTest::newRow("widget-image-png") << QStringLiteral("widgetImage") << QStringLiteral("logo.png") << true;
+        QTest::newRow("unsupported-widget-image") << QStringLiteral("widgetImage") << QStringLiteral("logo.gif") << false;
     }
 
     void hostConsumerUploadsRetainOnlyCompleteSingleUseFiles()

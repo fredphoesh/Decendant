@@ -50,7 +50,6 @@ class ShotReviewActions final : public RemoteService
     Q_PROPERTY(QString refractometerOwnerReviewId READ refractometerOwnerReviewId NOTIFY stateChanged FINAL)
 public:
     ~ShotReviewActions() override;
-    static void setPublishedNode(QRemoteObjectNode* node);
     void setNode(QRemoteObjectNode* node) override;
     bool ready() const;
     QString clientId() const { return m_node ? m_clientId : QString(); }
@@ -82,10 +81,8 @@ public:
     QString savedRefractometerName() const;
     QString savedRefractometerModel() const;
     QString refractometerOwnerReviewId() const;
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE QString executeFileOperation(const QString& operation, const QVariantMap& arguments);
     Q_INVOKABLE QString holdShotEdits(qint64 shotId, const QString& reviewId);
-    Q_INVOKABLE void expectHeldShotEdit(qint64 shotId, const QString& reviewId);
     Q_INVOKABLE void releaseShotEdits(qint64 shotId, const QString& reviewId);
     Q_INVOKABLE void uploadShot(qint64 shotId);
     Q_INVOKABLE void refreshVisualizerShot(qint64 shotId);
@@ -93,7 +90,8 @@ public:
     Q_INVOKABLE QString requestShotProse(const QVariantMap& shot);
     Q_INVOKABLE bool copyToClipboard(const QString& text) const;
     Q_INVOKABLE bool openExternalUrl(const QString& url) const;
-    Q_INVOKABLE void setRefractometerHunt(bool active, const QString& reviewId);
+    // covered: not active, but still taking readings (ShotReviewSessions::setCovered).
+    Q_INVOKABLE void setRefractometerHunt(bool active, bool covered, const QString& reviewId);
     Q_INVOKABLE void scanForDevices(const QString& reviewId);
     Q_INVOKABLE void requestRefractometerMeasurement(const QString& reviewId);
 signals:
@@ -112,7 +110,6 @@ signals:
 private:
     friend struct ShotReviewActionsForeign;
     explicit ShotReviewActions(QRemoteObjectNode* node, QObject* parent = nullptr);
-    static QRemoteObjectNode* publishedNode();
     QString send(const QString& operation, const QVariantMap& arguments);
     QPointer<ShotReviewActionStateReplica> m_state;
     QPointer<QRemoteObjectNode> m_node;

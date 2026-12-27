@@ -1,8 +1,5 @@
-// The option-card Repeater delegate reads this file's `selectorDialog` id; Bound makes
-// it statically resolvable. The delegate declares its injected `model` role required in
-// the same edit -- without that, Bound stops role injection and both option cards render
-// blank at RUNTIME, silently. (The four `layer.effect` blocks read only `Theme`, a
-// singleton, so they need nothing from the pragma.)
+// Bound: the option-card delegate reads `selectorDialog`. It declares `model` required, or
+// both cards silently render blank at runtime.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -11,7 +8,7 @@ import QtQuick.Layouts
 import QtQuick.Effects
 import Decenza
 
-// Dialog for selecting espresso extraction view mode: Shot Chart or Cup Fill.
+// Extraction view: Shot Chart or Cup Fill.
 DecenzaDialog {
     id: selectorDialog
 
@@ -33,7 +30,6 @@ DecenzaDialog {
     modal: true
     anchors.centerIn: parent
     width: Math.min(parent.width * 0.85, Theme.scaled(360))
-    // Let the Dialog auto-size vertically from content
     padding: 0
 
     background: Rectangle {
@@ -50,14 +46,14 @@ DecenzaDialog {
         id: contentColumn
         spacing: Theme.spacingSmall
 
-        // Title (moved from header to content so it's part of the measured layout)
+        // Title, in the content so it is part of the measured layout
         Text {
             Layout.alignment: Qt.AlignHCenter
             Layout.topMargin: Theme.spacingMedium
             text: selectorDialog.title
             color: Theme.textColor
             font: Theme.subtitleFont
-            Accessible.ignored: true  // Dialog.title already announces this
+            Accessible.ignored: true  // Dialog.title announces it
         }
 
         Repeater {
@@ -146,7 +142,7 @@ DecenzaDialog {
                         Layout.preferredHeight: Theme.scaled(20)
                         radius: Theme.scaled(10)
                         border.color: selectorDialog.currentMode === optionCard.model.mode
-                            ? Theme.primaryColor : Theme.textSecondaryColor
+                            ? Theme.primaryTextColor : Theme.textSecondaryColor
                         border.width: Theme.scaled(2)
                         color: "transparent"
                         Layout.alignment: Qt.AlignVCenter
@@ -156,7 +152,7 @@ DecenzaDialog {
                             width: Theme.scaled(10)
                             height: Theme.scaled(10)
                             radius: Theme.scaled(5)
-                            color: Theme.primaryColor
+                            color: Theme.primaryTextColor
                             visible: selectorDialog.currentMode === optionCard.model.mode
                         }
                     }
@@ -183,13 +179,11 @@ DecenzaDialog {
             color: Theme.borderColor
         }
 
-        // Display options. These three cards were written out longhand — 200 lines of
-        // near-identical checkbox markup — before GraphOptionToggleCard existed.
+        // Display options
         GraphOptionToggleCard {
             SettingsSearch.route: "extractionView"
             SettingsSearch.title: TranslationManager.translate("espresso.viewSelector.showPhaseIndicator", "Show Phase Indicator")
             SettingsSearch.keywords: ["espresso", "extraction", "phase", "display"]
-            Layout.topMargin: Theme.spacingSmall
             label: TranslationManager.translate("espresso.viewSelector.showPhaseIndicator", "Show Phase Indicator")
             checked: selectorDialog.showPhaseIndicator
             onToggled: (enabled) => selectorDialog.phaseIndicatorToggled(enabled)
@@ -199,16 +193,13 @@ DecenzaDialog {
             SettingsSearch.route: "extractionView"
             SettingsSearch.title: TranslationManager.translate("espresso.viewSelector.showStats", "Show Stats")
             SettingsSearch.keywords: ["espresso", "extraction", "statistics", "display"]
-            Layout.topMargin: Theme.spacingSmall
             label: TranslationManager.translate("espresso.viewSelector.showStats", "Show Stats")
             checked: selectorDialog.showStats
             onToggled: (enabled) => selectorDialog.statsToggled(enabled)
         }
 
-        // Chart-only options. Both write settings every graph binds to, so the live graph
-        // behind the dialog re-renders as they change.
+        // Chart-only options; the live graph behind the dialog re-renders as they change.
         GraphOptionToggleCard {
-            Layout.topMargin: Theme.spacingSmall
             visible: selectorDialog.currentMode === "chart"
             label: TranslationManager.translate("espresso.viewSelector.advancedCurves", "Advanced Curves")
             description: TranslationManager.translate("espresso.viewSelector.advancedCurvesDesc",
@@ -219,8 +210,12 @@ DecenzaDialog {
             onToggled: (enabled) => graphPreferenceWrite.submit("advancedMode", enabled)
         }
 
+        GraphStepEndingsCard {
+            visible: selectorDialog.currentMode === "chart"
+            writer: graphPreferenceWrite
+        }
+
         GraphFlowScaleCard {
-            Layout.topMargin: Theme.spacingSmall
             Layout.bottomMargin: Theme.spacingMedium
             visible: selectorDialog.currentMode === "chart"
         }

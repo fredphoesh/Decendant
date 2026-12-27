@@ -91,7 +91,7 @@ QString WidgetLibrary::addItemFromLayout(const QString& itemId)
         return QString();
     }
 
-    // Strip the layout-specific ID (will be regenerated on apply)
+    // Regenerated on apply.
     QJsonObject itemObj = QJsonObject::fromVariantMap(props);
     itemObj.remove("id");
 
@@ -118,7 +118,7 @@ QString WidgetLibrary::addZoneFromLayout(const QString& zoneName)
     QJsonArray itemsArray;
     for (const QVariant& v : zoneItems) {
         QJsonObject item = QJsonObject::fromVariantMap(v.toMap());
-        item.remove("id");  // Strip layout IDs
+        item.remove("id");
         itemsArray.append(item);
     }
 
@@ -146,7 +146,6 @@ QString WidgetLibrary::addCurrentLayout(bool includeTheme)
         return QString();
     }
 
-    // Strip all item IDs from the layout
     QJsonObject zones = layoutObj["zones"].toObject();
     for (const QString& zoneName : zones.keys()) {
         QJsonArray items = zones[zoneName].toArray();
@@ -181,30 +180,25 @@ QString WidgetLibrary::addCurrentTheme(const QString& name)
 {
     QJsonObject themeObj;
 
-    // Colors
     QVariantMap colors = m_settings->theme()->customThemeColors();
     QJsonObject colorsJson = QJsonObject::fromVariantMap(colors);
     themeObj["colors"] = colorsJson;
 
-    // Font sizes
     QVariantMap fonts = m_settings->theme()->customFontSizes();
     if (!fonts.isEmpty()) {
         themeObj["fonts"] = QJsonObject::fromVariantMap(fonts);
     }
 
-    // Screen effect (CRT, future effects) — always included so enable/disable state is saved
+    // Always included so the enable/disable state is saved.
     themeObj["screenEffect"] = m_settings->theme()->screenEffectJson();
     themeObj["appearance"] = m_settings->theme()->savedAppearance();
 
-    // Theme name
     QString themeName = name.isEmpty() ? m_settings->theme()->activeThemeName() : name;
     themeObj["name"] = themeName;
 
     QJsonObject data;
     data["theme"] = themeObj;
 
-    // Check if an existing library entry has the same name — update it
-    // instead of creating a duplicate (re-saving "Pip-Boy" updates the existing "Pip-Boy")
     for (const QVariant& v : m_index) {
         QVariantMap meta = v.toMap();
         if (meta["type"].toString() != "theme")
@@ -244,19 +238,16 @@ bool WidgetLibrary::applyThemeEntry(const QString& entryId)
     QJsonObject data = entry["data"].toObject();
     QJsonObject themeObj = data["theme"].toObject();
 
-    // Apply colors
     QJsonObject colorsJson = themeObj["colors"].toObject();
     if (!colorsJson.isEmpty()) {
         m_settings->theme()->setCustomThemeColors(colorsJson.toVariantMap());
     }
 
-    // Apply font sizes
     QJsonObject fontsJson = themeObj["fonts"].toObject();
     if (!fontsJson.isEmpty()) {
         m_settings->theme()->setCustomFontSizes(fontsJson.toVariantMap());
     }
 
-    // Apply screen effect (or disable if theme has none)
     if (themeObj.contains("screenEffect")) {
         m_settings->theme()->applyScreenEffect(themeObj["screenEffect"].toObject());
     } else {
@@ -265,7 +256,6 @@ bool WidgetLibrary::applyThemeEntry(const QString& entryId)
 
     m_settings->theme()->applySavedAppearance(themeObj.value(QStringLiteral("appearance")).toObject());
 
-    // Apply theme name and save as preset
     QString themeName = themeObj["name"].toString();
     if (!themeName.isEmpty()) {
         m_settings->theme()->setActiveThemeName(themeName);
@@ -277,7 +267,6 @@ bool WidgetLibrary::applyThemeEntry(const QString& entryId)
 }
 
 // CPU approximation of CRT shader effects for thumbnails.
-// Applies: phosphor tint, scanlines, bloom (self-glow), vignette, glass reflection.
 // Skips temporal effects (noise, flicker, jitter, glitch) — invisible in a static thumbnail.
 static void applyCrtEffect(QImage& img, const QJsonObject& params)
 {
@@ -354,19 +343,17 @@ void WidgetLibrary::generateThemeThumbnail(const QString& entryId)
     QJsonObject themeObj = data["theme"].toObject();
     QJsonObject colors = themeObj["colors"].toObject();
 
-    // Screen effect info (CRT params if active)
     QJsonObject screenEffect = themeObj["screenEffect"].toObject();
     QString activeEffect = screenEffect["active"].toString();
     QJsonObject effectParams = screenEffect["effects"].toObject()[activeEffect].toObject();
 
-    // Key colors to show in the thumbnail grid (3 rows x 4 cols)
+    // 3 rows x 4 cols
     static const QStringList keyColors = {
         "backgroundColor", "surfaceColor", "primaryColor", "accentColor",
         "textColor", "successColor", "warningColor", "errorColor",
         "pressureColor", "flowColor", "temperatureColor", "weightColor"
     };
 
-    // Default fallbacks
     static const QMap<QString, QString> defaults = {
         {"backgroundColor", "#1a1a2e"}, {"surfaceColor", "#303048"},
         {"primaryColor", "#4e85f4"}, {"accentColor", "#e94560"},
@@ -388,7 +375,6 @@ void WidgetLibrary::generateThemeThumbnail(const QString& entryId)
         }
     };
 
-    // Full thumbnail (300x200)
     QImage full(300, 200, QImage::Format_ARGB32);
     full.fill(Qt::transparent);
     paintColorGrid(full);
@@ -396,7 +382,6 @@ void WidgetLibrary::generateThemeThumbnail(const QString& entryId)
         applyCrtEffect(full, effectParams);
     saveThumbnail(entryId, full);
 
-    // Compact thumbnail (128x100)
     QImage compact(128, 100, QImage::Format_ARGB32);
     compact.fill(Qt::transparent);
     paintColorGrid(compact);
@@ -412,7 +397,6 @@ bool WidgetLibrary::removeEntry(const QString& entryId)
     if (!deleteEntryFile(entryId))
         return false;
 
-    // Remove thumbnails if they exist
     m_thumbExists.remove(entryId);
     m_thumbCompactExists.remove(entryId);
     QString thumbPath = thumbnailPath(entryId);
@@ -420,7 +404,6 @@ bool WidgetLibrary::removeEntry(const QString& entryId)
     QString compactThumbPath = thumbnailCompactPath(entryId);
     QFile::remove(compactThumbPath);
 
-    // Remove from index
     for (int i = 0; i < m_index.size(); ++i) {
         if (m_index[i].toMap()["id"].toString() == entryId) {
             m_index.removeAt(i);
@@ -440,7 +423,6 @@ bool WidgetLibrary::removeEntry(const QString& entryId)
 
 QVariantMap WidgetLibrary::getEntry(const QString& entryId) const
 {
-    // Return metadata from index (fast, no file I/O)
     for (const QVariant& v : m_index) {
         QVariantMap meta = v.toMap();
         if (meta["id"].toString() == entryId)
@@ -451,112 +433,104 @@ QVariantMap WidgetLibrary::getEntry(const QString& entryId) const
 
 QVariantMap WidgetLibrary::getEntryData(const QString& entryId) const
 {
-    // Read full entry from file (includes data payload)
     QJsonObject entry = readEntryFile(entryId);
     return entry.toVariantMap();
 }
 
 // --- Apply to layout ---
 
-bool WidgetLibrary::applyItem(const QString& entryId, const QString& targetZone)
+static QJsonObject currentLayout(const SettingsNetwork& network)
+{
+    return QJsonDocument::fromJson(network.layoutConfiguration().toUtf8()).object();
+}
+
+// Adds a saved item to the end of the zone, under a new id.
+static void appendSavedItem(SettingsNetwork& layout, const QJsonObject& item, const QString& zone)
+{
+    layout.addItem(item["type"].toString(), zone);
+    QVariantMap properties = item.toVariantMap();
+    properties.remove(QStringLiteral("type"));
+    properties.remove(QStringLiteral("id"));
+    if (!properties.isEmpty())
+        layout.setItemProperties(layout.getZoneItems(zone).last().toMap()["id"].toString(), properties);
+}
+
+QString WidgetLibrary::commitLayout(const QString& layoutJson)
+{
+    if (layoutJson.toUtf8().size() > SettingsNetwork::MaximumLayoutBytes)
+        return QStringLiteral("tooLarge");
+    m_settings->network()->setLayoutConfiguration(layoutJson);
+    return {};
+}
+
+QString WidgetLibrary::applyItem(const QString& entryId, const QString& targetZone)
 {
     QJsonObject entry = readEntryFile(entryId);
     if (entry.isEmpty() || entry["type"].toString() != "item") {
         DIAG_WARN(APP, "WidgetLibrary") << "Invalid item entry:" << entryId;
-        return false;
+        return QStringLiteral("operationFailed");
     }
 
     QJsonObject data = entry["data"].toObject();
     QJsonObject item = data["item"].toObject();
-    QString type = item["type"].toString();
 
-    // Add new item to the zone
-    m_settings->network()->addItem(type, targetZone);
-
-    // The newly added item gets the last position - find it
-    QVariantList zoneItems = m_settings->network()->getZoneItems(targetZone);
-    if (zoneItems.isEmpty())
-        return false;
-
-    QString newItemId = zoneItems.last().toMap()["id"].toString();
-
-    // Apply all custom properties from the library entry
-    QStringList skipKeys = {"type", "id"};
-    for (auto it = item.begin(); it != item.end(); ++it) {
-        if (!skipKeys.contains(it.key())) {
-            m_settings->network()->setItemProperty(newItemId, it.key(), it.value().toVariant());
-        }
-    }
+    SettingsNetwork layout(currentLayout(*m_settings->network()));
+    appendSavedItem(layout, item, targetZone);
+    const QString reason = commitLayout(layout.layoutConfiguration());
+    if (!reason.isEmpty())
+        return reason;
 
     DIAG_DEBUG(APP, "WidgetLibrary") << "Applied item" << entryId
-             << "to zone" << targetZone << "as" << newItemId;
-    return true;
+             << "to zone" << targetZone;
+    return {};
 }
 
-bool WidgetLibrary::applyZone(const QString& entryId, const QString& targetZone)
+QString WidgetLibrary::applyZone(const QString& entryId, const QString& targetZone)
 {
     QJsonObject entry = readEntryFile(entryId);
     if (entry.isEmpty() || entry["type"].toString() != "zone") {
         DIAG_WARN(APP, "WidgetLibrary") << "Invalid zone entry:" << entryId;
-        return false;
+        return QStringLiteral("operationFailed");
     }
 
     QJsonObject data = entry["data"].toObject();
     QJsonArray items = data["items"].toArray();
 
-    // Clear the target zone first - remove all existing items
-    QVariantList existingItems = m_settings->network()->getZoneItems(targetZone);
-    for (qsizetype i = existingItems.size() - 1; i >= 0; --i) {
-        QString itemId = existingItems[i].toMap()["id"].toString();
-        m_settings->network()->removeItem(itemId, targetZone);
-    }
+    SettingsNetwork layout(currentLayout(*m_settings->network()));
+    const QVariantList existingItems = layout.getZoneItems(targetZone);
+    for (const QVariant& existing : existingItems)
+        layout.removeItem(existing.toMap()["id"].toString(), targetZone);
 
-    // Add each item from the library zone
-    for (const QJsonValue& val : items) {
-        QJsonObject item = val.toObject();
-        QString type = item["type"].toString();
+    for (const QJsonValue& val : items)
+        appendSavedItem(layout, val.toObject(), targetZone);
 
-        m_settings->network()->addItem(type, targetZone);
-
-        // Find the newly added item
-        QVariantList zoneItems = m_settings->network()->getZoneItems(targetZone);
-        if (zoneItems.isEmpty()) continue;
-        QString newItemId = zoneItems.last().toMap()["id"].toString();
-
-        // Apply properties
-        QStringList skipKeys = {"type", "id"};
-        for (auto it = item.begin(); it != item.end(); ++it) {
-            if (!skipKeys.contains(it.key())) {
-                m_settings->network()->setItemProperty(newItemId, it.key(), it.value().toVariant());
-            }
-        }
-    }
-
-    // Apply Y offset if available
     if (data.contains("yOffset")) {
-        m_settings->network()->setZoneYOffset(targetZone, data["yOffset"].toInt());
+        layout.setZoneYOffset(targetZone, data["yOffset"].toInt());
     }
+
+    const QString reason = commitLayout(layout.layoutConfiguration());
+    if (!reason.isEmpty())
+        return reason;
 
     DIAG_DEBUG(APP, "WidgetLibrary") << "Applied zone" << entryId
              << "to" << targetZone << "with" << items.size() << "items";
-    return true;
+    return {};
 }
 
-bool WidgetLibrary::applyLayout(const QString& entryId, bool applyTheme)
+QString WidgetLibrary::applyLayout(const QString& entryId, bool applyTheme)
 {
     QJsonObject entry = readEntryFile(entryId);
     if (entry.isEmpty() || entry["type"].toString() != "layout") {
         DIAG_WARN(APP, "WidgetLibrary") << "Invalid layout entry:" << entryId;
-        return false;
+        return QStringLiteral("operationFailed");
     }
 
     QJsonObject data = entry["data"].toObject();
     QJsonObject layoutObj = data["layout"].toObject();
 
     if (layoutObj.isEmpty())
-        return false;
+        return QStringLiteral("operationFailed");
 
-    // Regenerate IDs for all items in the layout
     QJsonObject zones = layoutObj["zones"].toObject();
     int counter = 1;
     for (const QString& zoneName : zones.keys()) {
@@ -571,11 +545,11 @@ bool WidgetLibrary::applyLayout(const QString& entryId, bool applyTheme)
     }
     layoutObj["zones"] = zones;
 
-    // Apply the full layout
     QString layoutJson = QString::fromUtf8(QJsonDocument(layoutObj).toJson(QJsonDocument::Compact));
-    m_settings->network()->setLayoutConfiguration(layoutJson);
+    const QString reason = commitLayout(layoutJson);
+    if (!reason.isEmpty())
+        return reason;
 
-    // Apply theme if requested and available
     if (applyTheme && !data["theme"].isNull()) {
         QVariantMap themeColors = data["theme"].toObject().toVariantMap();
         if (!themeColors.isEmpty()) {
@@ -585,7 +559,7 @@ bool WidgetLibrary::applyLayout(const QString& entryId, bool applyTheme)
 
     DIAG_DEBUG(APP, "WidgetLibrary") << "Applied layout" << entryId
              << "(theme:" << applyTheme << ")";
-    return true;
+    return {};
 }
 
 // --- Thumbnails ---
@@ -657,7 +631,6 @@ void WidgetLibrary::loadIndex()
     QString indexPath = libraryPath() + "/index.json";
     QFile file(indexPath);
     if (!file.open(QIODevice::ReadOnly)) {
-        // No index yet - try to rebuild from files
         rebuildIndex();
         return;
     }
@@ -683,7 +656,7 @@ void WidgetLibrary::loadIndex()
         QString id = obj["id"].toString();
         if (seenIds.contains(id)) {
             duplicates++;
-            continue;  // Skip duplicate
+            continue;
         }
         seenIds.insert(id);
         m_index.append(obj.toVariantMap());
@@ -691,7 +664,7 @@ void WidgetLibrary::loadIndex()
 
     if (duplicates > 0) {
         DIAG_DEBUG(APP, "WidgetLibrary") << "Removed" << duplicates << "duplicate entries from index";
-        saveIndex();  // Persist the cleaned-up index
+        saveIndex();
     }
 
     if (needsRebuild && !arr.isEmpty()) {
@@ -747,7 +720,7 @@ void WidgetLibrary::rebuildIndex()
         if (entry["id"].toString().isEmpty() || entry["type"].toString().isEmpty())
             continue;
 
-        // Build metadata for index (includes data for preview rendering)
+        // Includes data for preview rendering.
         QVariantMap meta;
         meta["id"] = entry["id"].toString();
         meta["type"] = entry["type"].toString();
@@ -779,14 +752,13 @@ QString WidgetLibrary::saveEntryFile(const QJsonObject& entry)
     file.write(QJsonDocument(entry).toJson(QJsonDocument::Compact));
     file.close();
 
-    // Build metadata for index (includes data for preview rendering in QML)
+    // Includes data for preview rendering in QML.
     QVariantMap meta;
     meta["id"] = entryId;
     meta["type"] = entry["type"].toString();
     meta["createdAt"] = entry["createdAt"].toString();
     meta["data"] = entry["data"].toObject().toVariantMap();
 
-    // Replace existing entry with same ID, or append if new
     bool replaced = false;
     for (int i = 0; i < m_index.size(); ++i) {
         if (m_index[i].toMap()["id"].toString() == entryId) {
@@ -841,9 +813,9 @@ void WidgetLibrary::populateThumbnailCache()
     const QStringList pngs = dir.entryList({"*.png"}, QDir::Files);
     for (const QString& filename : pngs) {
         // filename is e.g. "abc-123.png" or "abc-123_compact.png"
-        QString base = filename.chopped(4);  // strip ".png"
+        QString base = filename.chopped(4);
         if (base.endsWith("_compact")) {
-            m_thumbCompactExists.insert(base.chopped(8));  // strip "_compact"
+            m_thumbCompactExists.insert(base.chopped(8));
         } else {
             m_thumbExists.insert(base);
         }

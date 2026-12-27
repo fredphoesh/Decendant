@@ -185,12 +185,12 @@ private:
             QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
             QVERIFY(host.enableRemoting<RecipeContextStateSourceAPI>(&source));
             QVERIFY(client.connectToNode(host.hostUrl()));
-            RecipeContextService::setPublishedNode(&client);
+            RemoteService::setPublishedNode(&client);
             service = RecipeContextServiceForeign::create(&engine, &engine);
             QTRY_VERIFY(service->ready());
         }
 
-        ~Fixture() { RecipeContextService::setPublishedNode(nullptr); }
+        ~Fixture() { RemoteService::setPublishedNode(nullptr); }
     };
 
 private slots:
@@ -278,7 +278,7 @@ private slots:
         brew->addWaterVesselPreset("Deleted selected vessel", 200, "weight", 40, 85);
         const int index = static_cast<int>(brew->waterVesselPresets().size()) - 1;
         brew->setSelectedWaterCup(index);
-        NativeRecipeContextSource source(&settings, nullptr);
+        NativeRecipeContextSource source(settings, nullptr);
         QSignalSpy apply(&source, &NativeRecipeContextSource::presetApplyRequested);
         source.executePresetEdit(QUuid::createUuid().toString(QUuid::WithoutBraces),
             "waterVessel", "remove", {{"index", index}, {"expectedName", "Deleted selected vessel"}},
@@ -513,7 +513,7 @@ private slots:
                   brew->waterVolumeMode(), brew->waterTemperature(), hardware->hotWaterFlowRate(),
                   brew->flushFlow(), brew->flushSeconds()};
 
-        NativeRecipeContextSource source(&settings, nullptr);
+        NativeRecipeContextSource source(settings, nullptr);
         QVERIFY(source.ready());
         QSignalSpy completed(&source, &RecipeContextStateSimpleSource::presetEditCompleted);
         const auto request = [] {
@@ -786,7 +786,7 @@ private slots:
         });
         brew->setDoseCupTareWeight(12.5);
         brew->setDoseCaptureSoundEnabled(false);
-        NativeRecipeContextSource source(&settings, nullptr);
+        NativeRecipeContextSource source(settings, nullptr);
         QSignalSpy completed(&source, &RecipeContextStateSimpleSource::preferenceCompleted);
         const auto write = [&](const QString& name, const QVariant& value, quint64 revision) {
             const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
@@ -831,7 +831,7 @@ private slots:
         settings.setValue(QStringLiteral("espresso/showPhaseIndicator"), true);
         settings.setValue(QStringLiteral("espresso/showStats"), true);
 
-        NativeRecipeContextSource source(&settings, nullptr);
+        NativeRecipeContextSource source(settings, nullptr);
         QSignalSpy completed(&source, &RecipeContextStateSimpleSource::preferenceCompleted);
         const auto write = [&](const QString& name, const QVariant& value, quint64 revision) {
             const QString id = QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
@@ -877,7 +877,7 @@ private slots:
         Settings settings;
         settings.setValue(QStringLiteral("postShotReviewTimeout"), 31);
 
-        NativeRecipeContextSource source(&settings, nullptr);
+        NativeRecipeContextSource source(settings, nullptr);
         QSignalSpy completed(&source, &RecipeContextStateSimpleSource::preferenceCompleted);
         QVERIFY(completed.isValid());
         const auto write = [&](const QVariant& value, quint64 expectedRevision) {
@@ -934,7 +934,7 @@ private slots:
 
         dye->setDyeGrinderSetting(QStringLiteral("4.0"));
         dye->setDyeGrinderRpm(1200);
-        NativeRecipeContextSource source(&settings, nullptr);
+        NativeRecipeContextSource source(settings, nullptr);
         QVERIFY(source.ready());
         QSignalSpy completed(&source, &RecipeContextStateSimpleSource::preferenceCompleted);
         QSignalSpy preferencesChanged(&source,
@@ -993,7 +993,7 @@ private slots:
             graph->setRightAxisMode(originalAxis);
         });
 
-        NativeRecipeContextSource source(&settings, nullptr);
+        NativeRecipeContextSource source(settings, nullptr);
         QVERIFY(source.ready());
         QVariantMap preferences = source.preferences();
         QVERIFY(preferences.contains(QStringLiteral("showPressure")));
@@ -1055,6 +1055,7 @@ private slots:
         const QString connectionName = QStringLiteral("recipe-context-test-%1")
                                            .arg(QUuid::createUuid().toString(QUuid::WithoutBraces));
         qint64 firstShotId = 0;
+        qint64 packageId = 0;
         {
             QSqlDatabase db = QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), connectionName);
             db.setDatabaseName(directory.filePath(QStringLiteral("recipe-context.db")));
@@ -1064,16 +1065,21 @@ private slots:
             bean.coffeeName = QStringLiteral("Coffee A");
             const qint64 beanValuesId = CoffeeBagStorage::placeBeanStatic(db, bean, {});
             QVERIFY(beanValuesId > 0);
+            QSqlQuery package(db);
+            QVERIFY2(package.exec(QStringLiteral("INSERT INTO equipment_packages (name) VALUES ('Grinder')")),
+                     qPrintable(package.lastError().text()));
+            packageId = package.lastInsertId().toLongLong();
             QSqlQuery insert(db);
             insert.prepare(QStringLiteral(
-                "INSERT INTO shots (uuid, timestamp, profile_name, duration_seconds, bean_values_id, grinder_setting) "
-                "VALUES (?, ?, ?, ?, ?, ?)"));
+                "INSERT INTO shots (uuid, timestamp, profile_name, duration_seconds, bean_values_id, grinder_setting, "
+                "equipment_id) VALUES (?, ?, ?, ?, ?, ?, ?)"));
             insert.addBindValue(QUuid::createUuid().toString(QUuid::WithoutBraces));
             insert.addBindValue(QDateTime::currentSecsSinceEpoch());
             insert.addBindValue(QStringLiteral("Test profile"));
             insert.addBindValue(30.0);
             insert.addBindValue(beanValuesId);
             insert.addBindValue(QStringLiteral("12"));
+            insert.addBindValue(packageId);
             QVERIFY2(insert.exec(), qPrintable(insert.lastError().text()));
             firstShotId = insert.lastInsertId().toLongLong();
             QVERIFY(firstShotId > 0);
@@ -1083,7 +1089,7 @@ private slots:
         }
         QSqlDatabase::removeDatabase(connectionName);
 
-        NativeRecipeContextSource source(&settings, &history);
+        NativeRecipeContextSource source(settings, &history);
         QVERIFY(source.ready());
         QVERIFY(source.historyReady());
         QRemoteObjectHost host;
@@ -1092,9 +1098,9 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<RecipeContextStateSourceAPI>(&source));
         QVERIFY(client.connectToNode(host.hostUrl()));
-        RecipeContextService::setPublishedNode(&client);
+        RemoteService::setPublishedNode(&client);
         struct ResetPublishedNode {
-            ~ResetPublishedNode() { RecipeContextService::setPublishedNode(nullptr); }
+            ~ResetPublishedNode() { RemoteService::setPublishedNode(nullptr); }
         } resetPublishedNode;
         RecipeContextService* service = RecipeContextServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -1453,7 +1459,9 @@ private slots:
         service->requestHistory(defaultId, QStringLiteral("recipeGrindDefault"),
                                 {{QStringLiteral("beanBaseId"), QString()},
                                  {QStringLiteral("beanBrand"), QStringLiteral("Roaster")},
-                                 {QStringLiteral("beanType"), QStringLiteral("Coffee B")}});
+                                 {QStringLiteral("beanType"), QStringLiteral("Coffee B")},
+                                 {QStringLiteral("equipmentId"), packageId},
+                                 {QStringLiteral("profileName"), QStringLiteral("Test profile")}});
         QTRY_COMPARE(historySpy.count(), 4);
         QCOMPARE(historySpy.last().at(0).toString(), defaultId);
         QVERIFY(historySpy.last().at(2).toBool());
@@ -1462,7 +1470,7 @@ private slots:
 
         // Restore the one preference changed by this integration test.
         settings.brew()->setRatioPreset1(originalRatio);
-        RecipeContextService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
         QTRY_VERIFY(history.isDbWorkIdle());
         history.close();
         QTRY_VERIFY(history.isDbWorkIdle());

@@ -24,6 +24,12 @@ through the list), the last-shot widget or the layout action. Advanced mode
 width, graph full width (side by side made the plot too small, as on the compare
 page). The web `/shot/<id>` page mirrors it, beside-the-graph from 1300 px.
 
+When automatic updates are enabled, opening Review refreshes the linked Visualizer shot,
+including corrections older than the scheduled sync window. A verified move to another bag
+replaces the bean fields together. Review advances untouched undo and carry-forward values
+so closing the page does not apply the remote change to the next brew. A rename of the
+same bag leaves the shot's original bean values intact.
+
 ### Basic mode (default)
 
 - Graph: pressure, flow, temperature, weight, weight flow rate.
@@ -38,13 +44,19 @@ page). The web `/shot/<id>` page mirrors it, beside-the-graph from 1300 px.
   reference shot for the profile, else the previous shot on it
   (`ShotHistoryStorage::requestShotOutcome`), with what was changed.
 - Rating, taste and notes. "Use as reference" is beside Load at the top.
+- **Steps** (`StepsCard`), closed until tapped: one line per step with this shot's averages, weight gained,
+  time and what ended it, from `phaseSummaries`, which every load recomputes so `endedBy` is present.
+  Profile Info shows the same card with the profile's plan.
 
 ### Advanced mode adds
 
 - Resistance (P/F), Darcy resistance (P/F²), conductance (F²/P), dC/dt, mix
   temperature curves (toggleable in the legend).
-- Phase marker label text (frame boundaries with transition reasons —
-  `[W]` weight, `[P]` pressure, `[F]` flow, `[T]` time).
+- Phase marker label text at frame boundaries. The separate **Step Endings** graph option also
+  shows these, plus what ended each step beside its name: its limit
+  (`FrameExit::limitReached`; blank when the readings do not show which one it was), or for the last
+  step whatever stopped the shot (`stoppedBy`). The same option covers every graph that names steps:
+  live, Compare Shots, favorites and the last-shot widget.
 - Phase summary panel — collapsible per-phase metrics table.
 - TDS / EY fields, barista, and the debug log button.
 
@@ -793,8 +805,8 @@ document's gate semantics are unaffected.
 
 ### Residual gap (Issue #894)
 
-`requestShotsFiltered` → `buildFilterQuery()`
-(`shothistorystorage_queries.cpp:242`) builds badge filters against the **stored
+`requestShotsFilteredForRequest` → `buildFilterQuery()`
+(`shothistorystorage_queries.cpp:194`) builds badge filters against the **stored
 columns**, not the recomputed values. The MCP `shots_list` tool reads the
 same stored columns. So a shot whose recomputed badges no longer match the
 stored values is consistent in the detail view (after one open, lazy persist
@@ -829,7 +841,7 @@ require another sweep.
 - `src/history/shothistorystorage.{h,cpp}`:
   - `loadShotRecordStatic` — load + recompute block (the "always recompute
     every quality badge" comment marks the section).
-  - `requestShotsFiltered` + `buildFilterQuery` — history-list filter that
+  - `requestShotsFilteredForRequest` + `buildFilterQuery` — history-list filter that
     reads the stored columns.
   - `convertShotRecord` — runs `analyzeShot` once per shot conversion
     (or reuses `record.cachedAnalysis` populated by `loadShotRecordStatic`);

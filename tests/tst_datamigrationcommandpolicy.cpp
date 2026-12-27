@@ -7,6 +7,7 @@
 #include "core/settings.h"
 #include "core/settings_calibration.h"
 #include "core/translationmanager.h"
+#include "translationtestaccess.h"
 #include "ai/conversationkey.h"
 #include <QJsonArray>
 #include "remote/datamigrationservice.h"
@@ -95,14 +96,14 @@ struct MigrationServiceFixture final
 {
     QNetworkAccessManager network;
     DataMigrationClient client{&network};
-    NativeDataMigrationServiceSource source{&client};
+    NativeDataMigrationServiceSource source{client};
     QRemoteObjectHost host{QUrl(QStringLiteral("tcp://127.0.0.1:0"))};
     QRemoteObjectNode node;
     QQmlEngine engine;
     DataMigrationService* service = nullptr;
     bool initialize()
     {
-        DataMigrationService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
         if (!host.enableRemoting(&source) || !node.connectToNode(host.hostUrl())) return false;
         service = DataMigrationService::create(&engine, nullptr);
         service->setNode(&node);
@@ -261,7 +262,7 @@ private slots:
         manager.registerString(QStringLiteral("fixture.pitcher"), QStringLiteral("Milk pitcher"));
         manager.registerString(QStringLiteral("fixture.local"), QStringLiteral("Local"));
         manager.setCurrentLanguage(language);
-        manager.setTranslation(QStringLiteral("fixture.local"), QStringLiteral("Keep me"));
+        TranslationTestAccess::setTranslation(manager, QStringLiteral("fixture.local"), QStringLiteral("Keep me"));
         manager.setCurrentLanguage(QStringLiteral("en"));
 
         MigrationHttpFixture peer;
@@ -567,7 +568,7 @@ private slots:
             {{QStringLiteral("serverUrl"), peer.url()}});
         QTRY_COMPARE(peer.count("/api/backup/manifest"), 1);
         fixture.service->setNode(nullptr);
-        QCOMPARE(completed.count(), 1);
+        QTRY_COMPARE(completed.count(), 1);
         QCOMPARE(completed.first().at(0).toString(), id);
         QCOMPARE(completed.first().at(4).toString(), QStringLiteral("disconnected"));
         peer.release("/api/backup/manifest", QStringLiteral("{\"deviceName\":\"Late peer\",\"shotSchemaVersion\":%1}")

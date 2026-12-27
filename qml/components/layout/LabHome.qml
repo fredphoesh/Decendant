@@ -99,6 +99,8 @@ Rectangle {
         temperatureMixGoalData: shot.temperatureMixGoal || []
         phaseMarkers: shot.phases || []
         maxTime: shot.durationSec || 60
+        showEndingLetters: false
+        showEndingValues: Settings.graph.showStepEndings
     }
 
     component LabButton: Rectangle {

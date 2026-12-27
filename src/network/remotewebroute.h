@@ -17,7 +17,7 @@ namespace RemoteWebRoute {
 // Secure, Path=/ and no Domain attribute (RFC 6265bis §4.1.3.2).
 inline constexpr char kAdmissionCookie[] = "__Host-decenza_remote";
 inline constexpr char kEntryPrefix[] = "/web/";
-// Admission lifetime; the same as an authenticator session (ShotServer).
+// The same as an authenticator session (ShotServer).
 inline constexpr int kAdmissionLifetimeDays = 90;
 
 inline QString pathOnly(const QString& rawPath)
@@ -29,8 +29,8 @@ inline QString pathOnly(const QString& rawPath)
     return cut >= 0 ? rawPath.left(cut) : rawPath;
 }
 
-// The routes the current web interface calls, taken from its request sites
-// (src/webclient, the shared src/remote facades). Deny by default: a path not
+// The routes the current web interface and Pocket's widgets call, taken from their
+// request sites (src/webclient, the shared src/remote facades, DecenzaPocket's widgets). Deny by default: a path not
 // named here is not served remotely. Checked on the raw path before routing.
 inline bool isAllowedPath(const QString& rawPath)
 {
@@ -44,6 +44,9 @@ inline bool isAllowedPath(const QString& rawPath)
         QLatin1String("/api/auth/login"),
         QLatin1String("/api/session/objects"),
         QLatin1String("/api/library/thumbnail"),
+        // Pocket's home-screen widgets, admitted by the same safe URL.
+        QLatin1String("/api/power/status"),
+        QLatin1String("/api/power/wake"), QLatin1String("/api/power/sleep"),
     };
     for (const QLatin1String& candidate : exact) {
         if (path == candidate)
@@ -64,7 +67,6 @@ inline bool isAllowedPath(const QString& rawPath)
     return !ShotServerWebRoute::iconResource(path).isEmpty();
 }
 
-// The admission cookie's value from a request's header block, or empty.
 inline QString admissionId(const QByteArray& headerBlock)
 {
     const QString name = QLatin1String(kAdmissionCookie) + QLatin1Char('=');

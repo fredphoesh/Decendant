@@ -5,10 +5,8 @@
 #include "../profile/beveragetype.h"
 
 #include <QRemoteObjectNode>
-#include <QUuid>
 #include <utility>
 
-namespace { QPointer<QRemoteObjectNode> s_profileNode; }
 
 ProfileService::ProfileService(QRemoteObjectNode* node, QObject* parent) : RemoteService(parent)
 {
@@ -28,12 +26,10 @@ ProfileService::~ProfileService()
     if (m_state) disconnect(m_state, nullptr, this, nullptr);
 }
 
-void ProfileService::setPublishedNode(QRemoteObjectNode* node) { s_profileNode = node; }
-QRemoteObjectNode* ProfileService::publishedNode() { return s_profileNode; }
 
 bool ProfileService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_profileNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 bool ProfileService::ready() const { return connected() && m_state->ready(); }
 bool ProfileService::loading() const { return connected() && m_state->loading(); }
@@ -118,9 +114,7 @@ void ProfileService::setNode(QRemoteObjectNode* node)
 
 void ProfileService::changed()
 {
-    const QPointer<ProfileService> guard(this);
     if (!connected()) failPending();
-    if (!guard) return;
     const qint64 revision = catalogRevision();
     if (revision != m_cachedRevision) {
         m_cachedRevision = revision;
@@ -131,9 +125,7 @@ void ProfileService::changed()
 
 void ProfileService::failPending()
 {
-    const QPointer<ProfileService> guard(this);
     m_operation.disconnectPending();
-    if (!guard) return;
     const auto details = std::exchange(m_detailRequests, {});
     for (auto it = details.cbegin(); it != details.cend(); ++it) {
         const QString id = it.key();
@@ -153,15 +145,11 @@ void ProfileService::failPending()
     }
 }
 
-QString ProfileService::newRequestId() const { return QUuid::createUuid().toString(QUuid::WithoutBraces); }
-
 void ProfileService::refresh()
 {
     if (connected()) {
-        const QPointer<ProfileService> guard(this);
-        const QPointer<ProfileStateReplica> requested = m_state;
         m_operation.clearError();
-        if (guard && requested == m_state && connected()) requested->refresh();
+        m_state->refresh();
     }
     else emit stateChanged();
 }
@@ -193,9 +181,6 @@ QString ProfileService::requestKnowledge(const QString& title, const QString& pr
     m_state->requestKnowledge(id, title, profileJson);
     return id;
 }
-
-QVariantMap ProfileService::cachedProfileByFilename(const QString& filename) const
-{ return m_detailCache.value(filename); }
 
 QString ProfileService::findProfileByTitle(const QString& title) const
 {

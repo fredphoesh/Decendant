@@ -3,6 +3,7 @@ pragma Singleton
 import QtQuick
 import Decenza
 import "BagName.js" as BagName
+import "EquipmentSummaryFormat.js" as EquipmentSummaryFormat
 
 // One select/second-tap policy for Home rows and compact layout pickers.
 QtObject {
@@ -19,6 +20,22 @@ QtObject {
             if (favorites[i].filename === filename) return i
         }
         return -1
+    }
+
+    // The bar's dropdowns open one at a time. A bar item that takes a double-tap holds
+    // its tap for that window, so two items tapped in quick succession both open.
+    property var _openBarPopup: null
+    function barPopupOpening(popup: var): void {
+        if (_openBarPopup && _openBarPopup !== popup)
+            _openBarPopup.close()
+        _openBarPopup = popup
+    }
+    // False for a popup another one replaced: its exit ends after the new one opens.
+    function barPopupClosed(popup: var): bool {
+        if (_openBarPopup !== popup)
+            return false
+        _openBarPopup = null
+        return true
     }
 
     // With an active GHC the group head starts operations, so a second tap on the
@@ -99,7 +116,6 @@ QtObject {
             loadProfile(filename)
     }
 
-    // One pill per recipe or bag, for the Home rows and the compact pickers.
     // A stale recipe (linked bag finished) dims but still activates.
     function recipePill(recipe: var): var {
         const stale = recipe.stale === true
@@ -109,6 +125,35 @@ QtObject {
                                  recipe.bag && recipe.bag.beanBaseId ? String(recipe.bag.beanBaseId) : ""),
                  dimmed: stale,
                  stateHint: stale ? TranslationManager.translate("recipes.pill.bagFinished", "bag finished") : "" }
+    }
+    // The favourite profiles as pills. The selected one is measured with the modified
+    // marker PresetPillRow adds to it ("*" or " (modified)").
+    readonly property var favoritePills: ProfileService.favoriteProfiles.map((f, i) => {
+        var name = (f && f.name) || ""
+        if (ProfileService.profileModified && i === actions.selectedFavoriteIndex)
+            name = ProfileService.isCurrentProfileReadOnly
+                ? name + " " + TranslationManager.translate("presets.modified", "(modified)")
+                : "*" + name
+        return { name: name }
+    })
+    function equipmentPill(pkg: var): var {
+        return { name: EquipmentSummaryFormat.packageTitle(pkg) }
+    }
+    // Announces a pill list as it opens: "3 bags: A, B, C. B is selected".
+    function announcePills(names: var, selectedName: string, noun: string): void {
+        if (!AccessibilityManager.enabled || names.length === 0)
+            return
+        var text = names.length + " " + noun + ": " + names.join(", ")
+        if (selectedName !== "")
+            text += ". " + selectedName + " " + TranslationManager.translate("idle.accessible.isSelected", "is selected")
+        AccessibilityManager.announce(text)
+    }
+    function announceSteamPitchers(): void {
+        // Resolve the selection through the helper, not by position: the built-in
+        // "Heater off" pitcher is stored as a sentinel, which a `>= 0` index test misses.
+        announcePills(SteamService.state.steamPitcherPresets.map(p => SteamLabels.pitcherName(p)),
+                      SteamLabels.pitcherName(SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher)),
+                      TranslationManager.translate("idle.accessible.presets", "presets"))
     }
     function bagPill(bag: var): var {
         return { name: BagName.shortName(bag),

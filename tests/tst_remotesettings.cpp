@@ -19,6 +19,7 @@ class tst_RemoteSettings final : public QObject
 {
     Q_OBJECT
 private slots:
+    void initTestCase() { HostSessionTest::exportIdentity(); }
     void init() { QTest::failOnWarning(); }
     void fontSizesUseNativeDefaultsBeforeAndAfterAppearance()
     {
@@ -251,12 +252,14 @@ private slots:
         changedValues.insert(QStringLiteral("flowMultiplier"), 3);
         changedValues.insert(QStringLiteral("rightAxisMode"), QStringLiteral("temperature"));
         changedValues.insert(QStringLiteral("advancedMode"), true);
+        changedValues.insert(QStringLiteral("showStepEndings"), true);
         graph.setSnapshot(changedValues);
         QCOMPARE(graph.showWeight(), false);
         QCOMPARE(graph.showTemperatureMix(), true);
         QCOMPARE(graph.flowMultiplier(), 3);
         QCOMPARE(graph.rightAxisMode(), QStringLiteral("temperature"));
         QCOMPARE(graph.advancedMode(), true);
+        QCOMPARE(graph.showStepEndings(), true);
         QCOMPARE(changed.count(), 2);
 
         graph.setSnapshot({});
@@ -283,12 +286,12 @@ private slots:
 
     void accessibilitySettingsFollowFreshHostSnapshots()
     {
-        SteamUiState initialAccessibility;
+        HostSessionTest::Announcements initialAccessibility;
         initialAccessibility.extractionAnnouncementsEnabled = false;
         initialAccessibility.extractionAnnouncementInterval = 10;
         initialAccessibility.extractionAnnouncementMode = QStringLiteral("milestones_only");
         SessionFixture server;
-        server.setSteamUi(initialAccessibility);
+        server.setAnnouncements(initialAccessibility);
         server.send(HostSessionTest::appearance(QString(), false, 0), 0);
         QQmlEngine engine;
         auto* settings = RemoteSettings::create(&engine, nullptr);
@@ -308,11 +311,11 @@ private slots:
         QCOMPARE(accessibility->extractionAnnouncementInterval(), 10);
         QCOMPARE(accessibility->extractionAnnouncementMode(), QStringLiteral("milestones_only"));
 
-        SteamUiState updatedAccessibility;
+        HostSessionTest::Announcements updatedAccessibility;
         updatedAccessibility.extractionAnnouncementsEnabled = true;
         updatedAccessibility.extractionAnnouncementInterval = 5;
         updatedAccessibility.extractionAnnouncementMode = QStringLiteral("both");
-        server.setSteamUi(updatedAccessibility);
+        server.setAnnouncements(updatedAccessibility);
         server.send(HostSessionTest::appearance(QString(), false, 0), 2);
         QTRY_VERIFY_WITH_TIMEOUT(accessibility->extractionAnnouncementsEnabled(), 2000);
         QCOMPARE(accessibility->extractionAnnouncementInterval(), 5);

@@ -2,18 +2,20 @@
 
 #include "core/layoutcatalog.h"
 #include "core/layoutsnapshot.h"
+#include "core/photoscaling.h"
 #include "core/settings_network.h"
+#include "filebundlepolicy.h"
 #include "servicevalue.h"
 
+#include <QDir>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QMetaType>
 #include <QSet>
+#include <QThread>
 
 namespace {
 constexpr qint64 kMaximumSafeRevision = 9007199254740991LL;
-constexpr qsizetype kMaximumConfigurationBytes = 256 * 1024;
-constexpr qsizetype kMaximumOperationBytes = 64 * 1024;
 constexpr qsizetype kMaximumItemsPerZone = 128;
 
 bool boundedString(const QVariant& value, QString* output, qsizetype maxLength = 128)
@@ -73,7 +75,7 @@ bool validFieldsSize(const QVariantMap& fields)
 {
     if (!validJsonValue(QVariant::fromValue(fields))) return false;
     return QJsonDocument(QJsonObject::fromVariantMap(fields)).toJson(QJsonDocument::Compact).size()
-        <= kMaximumOperationBytes;
+        <= SettingsNetwork::MaximumLayoutBytes;
 }
 
 bool validZone(const QVariantMap& fields, const QString& key, QString* value,
@@ -135,14 +137,14 @@ bool idsDoNotCollideOutsideZone(const LayoutSnapshot& snapshot,
     return true;
 }
 
-bool validateAndApply(SettingsNetwork* settings, const QString& operation,
+bool validateAndApply(SettingsNetwork& settings, const QString& operation,
                       const QVariantMap& fields, QString* reason)
 {
-    if (!settings || !validFieldsSize(fields)) {
+    if (!validFieldsSize(fields)) {
         *reason = QStringLiteral("invalidRequest");
         return false;
     }
-    const LayoutSnapshot snapshot(settings->layoutConfiguration());
+    const LayoutSnapshot snapshot(settings.layoutConfiguration());
     QString zone, id, key, value;
     int index = 0, from = 0, to = 0;
     double number = 0.0;
@@ -155,11 +157,11 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
             || !strictInteger(fields.value("index"), -1, kMaximumItemsPerZone, &index)) return reject();
         const auto items = snapshot.zoneItems(zone);
         if (items.size() >= kMaximumItemsPerZone || (index >= 0 && index > items.size())) return reject();
-        settings->addItem(type, zone, index);
+        settings.addItem(type, zone, index);
     } else if (operation == QLatin1String("removeItem")) {
         if (!ServiceValue::hasExactKeys(fields, {"itemId", "zone"}) || !boundedString(fields.value("itemId"), &id)
             || !validZone(fields, "zone", &zone, snapshot) || !itemExists(snapshot, id, zone)) return reject();
-        settings->removeItem(id, zone);
+        settings.removeItem(id, zone);
     } else if (operation == QLatin1String("reorderItem")) {
         if (!ServiceValue::hasExactKeys(fields, {"zoneName", "fromIndex", "toIndex"})
             || !validZone(fields, "zoneName", &zone, snapshot)
@@ -167,7 +169,7 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
             || !strictInteger(fields.value("toIndex"), 0, kMaximumItemsPerZone - 1, &to)) return reject();
         const auto items = snapshot.zoneItems(zone);
         if (from >= items.size() || to >= items.size()) return reject();
-        settings->reorderItem(zone, from, to);
+        settings.reorderItem(zone, from, to);
     } else if (operation == QLatin1String("moveItem")) {
         QString fromZone, toZone;
         if (!ServiceValue::hasExactKeys(fields, {"itemId", "fromZone", "toZone", "toIndex"})
@@ -177,13 +179,13 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
             || !itemExists(snapshot, id, fromZone)) return reject();
         const auto dest = snapshot.zoneItems(toZone);
         if (dest.size() >= kMaximumItemsPerZone || (index >= 0 && index > dest.size())) return reject();
-        settings->moveItem(id, fromZone, toZone, index);
+        settings.moveItem(id, fromZone, toZone, index);
     } else if (operation == QLatin1String("resetLayoutToDefault")) {
         if (!fields.isEmpty()) return reject();
-        settings->resetLayoutToDefault();
+        settings.resetLayoutToDefault();
     } else if (operation == QLatin1String("resetZoneToDefault")) {
         if (!ServiceValue::hasExactKeys(fields, {"zoneName"}) || !validZone(fields, "zoneName", &zone, snapshot)) return reject();
-        settings->resetZoneToDefault(zone);
+        settings.resetZoneToDefault(zone);
     } else if (operation == QLatin1String("setZoneOption")) {
         if (!ServiceValue::hasExactKeys(fields, {"zoneName", "key", "value"})
             || !validZone(fields, "zoneName", &zone, snapshot)
@@ -191,13 +193,13 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
             || !boundedString(fields.value("value"), &value, 64)) return reject();
         const auto allowedValues = LayoutCatalog::zoneOptionValues(key);
         if (allowedValues.isEmpty() || !allowedValues.contains(value)) return reject();
-        settings->setZoneOption(zone, key, value);
+        settings.setZoneOption(zone, key, value);
     } else if (operation == QLatin1String("setZoneItems")) {
         if (!ServiceValue::hasExactKeys(fields, {"zoneName", "items"}) || !validZone(fields, "zoneName", &zone, snapshot)
             || fields.value("items").metaType().id() != QMetaType::QVariantList) return reject();
         const auto items = fields.value("items").toList();
         if (!validItemArray(items) || !idsDoNotCollideOutsideZone(snapshot, zone, items)) return reject();
-        settings->setZoneItems(zone, items);
+        settings.setZoneItems(zone, items);
     } else if (operation == QLatin1String("applyZonePreset")) {
         if (!ServiceValue::hasExactKeys(fields, {"zoneName", "items", "options"})
             || !validZone(fields, "zoneName", &zone, snapshot)
@@ -213,15 +215,15 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
             const auto allowedValues = LayoutCatalog::zoneOptionValues(key);
             if (allowedValues.isEmpty() || !allowedValues.contains(value)) return reject();
         }
-        settings->applyZonePreset(zone, items, options);
+        settings.applyZonePreset(zone, items, options);
     } else if (operation == QLatin1String("setZoneScale")) {
         if (!ServiceValue::hasExactKeys(fields, {"zoneName", "scale"}) || !validZone(fields, "zoneName", &zone, snapshot)
             || !strictFiniteDouble(fields.value("scale"), 0.5, 2.0, &number)) return reject();
-        settings->setZoneScale(zone, number);
+        settings.setZoneScale(zone, number);
     } else if (operation == QLatin1String("setZoneYOffset")) {
         if (!ServiceValue::hasExactKeys(fields, {"zoneName", "offset"}) || !validZone(fields, "zoneName", &zone, snapshot)
             || !strictInteger(fields.value("offset"), -1000, 1000, &index)) return reject();
-        settings->setZoneYOffset(zone, index);
+        settings.setZoneYOffset(zone, index);
     } else if (operation == QLatin1String("setItemProperty")
                || operation == QLatin1String("setItemPropertyList")) {
         if (!ServiceValue::hasExactKeys(fields, {"itemId", "key", "value"})
@@ -231,11 +233,11 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
         const auto property = fields.value("value");
         if (operation == QLatin1String("setItemPropertyList")) {
             if (property.metaType().id() != QMetaType::QVariantList
-                || !settings->setItemPropertyList(id, key, property.toList())) return reject();
+                || !settings.setItemPropertyList(id, key, property.toList())) return reject();
         } else {
             if (property.metaType().id() == QMetaType::QVariantMap
                 || property.metaType().id() == QMetaType::QVariantList
-                || !settings->setItemProperty(id, key, property)) return reject();
+                || !settings.setItemProperty(id, key, property)) return reject();
         }
     } else if (operation == QLatin1String("setItemProperties")) {
         if (!ServiceValue::hasExactKeys(fields, {"itemId", "properties"})
@@ -249,10 +251,10 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
                 || !validJsonValue(it.value())
                 || it.value().metaType().id() == QMetaType::QVariantMap) return reject();
         }
-        if (!settings->setItemProperties(id, properties)) return reject();
+        if (!settings.setItemProperties(id, properties)) return reject();
     } else if (operation == QLatin1String("ensureSettingsAccessible")) {
         if (!fields.isEmpty()) return reject();
-        settings->ensureSettingsAccessible();
+        settings.ensureSettingsAccessible();
     } else {
         *reason = QStringLiteral("unsupportedOperation");
         return false;
@@ -262,30 +264,19 @@ bool validateAndApply(SettingsNetwork* settings, const QString& operation,
 }
 } // namespace
 
-NativeLayoutServiceSource::NativeLayoutServiceSource(SettingsNetwork* settings, QObject* parent)
+NativeLayoutServiceSource::NativeLayoutServiceSource(SettingsNetwork& settings, QObject* parent)
     : LayoutStateSimpleSource(parent), m_settings(settings)
 {
-    if (!settings) {
-        setReady(false);
-        setErrorMessage(QStringLiteral("Layout settings are unavailable."));
-        return;
-    }
-    connect(settings, &SettingsNetwork::layoutConfigurationChanged,
+    connect(&settings, &SettingsNetwork::layoutConfigurationChanged,
             this, [this] { publishSnapshot(true); });
-    connect(settings, &QObject::destroyed, this, [this] {
-        m_settings.clear();
-        setReady(false);
-        setErrorMessage(QStringLiteral("Layout settings are unavailable."));
-    });
     publishSnapshot(false);
 }
 
 void NativeLayoutServiceSource::publishSnapshot(bool advanceRevision)
 {
-    if (!m_settings) return;
     if (advanceRevision && m_revision < kMaximumSafeRevision) ++m_revision;
-    const QString configuration = m_settings->layoutConfiguration();
-    if (configuration.toUtf8().size() > kMaximumConfigurationBytes) {
+    const QString configuration = m_settings.layoutConfiguration();
+    if (configuration.toUtf8().size() > SettingsNetwork::MaximumLayoutBytes) {
         setReady(false);
         setErrorMessage(QStringLiteral("Layout configuration exceeds 256 KiB."));
         setLayoutConfiguration({});
@@ -307,9 +298,9 @@ void NativeLayoutServiceSource::publishSnapshot(bool advanceRevision)
 void NativeLayoutServiceSource::complete(const QString& requestId, const QString& operation,
                                          bool success, const QString& reason)
 {
-    QString configuration = m_settings ? m_settings->layoutConfiguration() : QString();
+    QString configuration = m_settings.layoutConfiguration();
     QString finalReason = reason;
-    if (configuration.toUtf8().size() > kMaximumConfigurationBytes) {
+    if (configuration.toUtf8().size() > SettingsNetwork::MaximumLayoutBytes) {
         configuration.clear();
         success = false;
         finalReason = QStringLiteral("responseTooLarge");
@@ -329,7 +320,7 @@ void NativeLayoutServiceSource::execute(QString requestId, qint64 expectedRevisi
                                 layoutConfiguration(), QStringLiteral("invalidRequest"));
         return;
     }
-    if (!ready() || !m_settings) {
+    if (!ready()) {
         complete(requestId, operation, false, QStringLiteral("unavailable"));
         return;
     }
@@ -339,16 +330,39 @@ void NativeLayoutServiceSource::execute(QString requestId, qint64 expectedRevisi
     }
     SettingsNetwork preview(LayoutSnapshot(layoutConfiguration()).object());
     QString reason;
-    if (!validateAndApply(&preview, operation, fields, &reason)) {
+    if (!validateAndApply(preview, operation, fields, &reason)) {
         complete(requestId, operation, false, reason);
         return;
     }
-    if (preview.layoutConfiguration().toUtf8().size() > kMaximumConfigurationBytes) {
+    if (preview.layoutConfiguration().toUtf8().size() > SettingsNetwork::MaximumLayoutBytes) {
         complete(requestId, operation, false, QStringLiteral("tooLarge"));
         return;
     }
     const bool success = validateAndApply(m_settings, operation, fields, &reason);
-    if (success && layoutConfiguration() != m_settings->layoutConfiguration())
+    if (success && layoutConfiguration() != m_settings.layoutConfiguration())
         publishSnapshot(false);
     complete(requestId, operation, success, reason);
+}
+
+void NativeLayoutServiceSource::prepareImage(QString requestId, QString transferId)
+{
+    // Shared so the upload's files outlive the worker reading them.
+    std::shared_ptr<QTemporaryDir> upload;
+    if (m_takeTransfer) upload = m_takeTransfer(transferId, QStringLiteral("widgetImage"));
+    const QFileInfoList files = upload
+        ? QDir(upload->path()).entryInfoList(QDir::Files | QDir::NoSymLinks) : QFileInfoList();
+    if (files.size() != 1) {
+        emit imagePrepared(requestId, {}, QStringLiteral("unknownTransfer"));
+        return;
+    }
+    auto dataUrl = std::make_shared<QString>();
+    QThread* worker = QThread::create([upload, dataUrl, path = files.first().absoluteFilePath()] {
+        *dataUrl = PhotoScaling::widgetImageDataUrl(path, FileBundlePolicy::MaximumWidgetImageBytes);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    connect(worker, &QThread::finished, this, [this, requestId, dataUrl] {
+        emit imagePrepared(requestId, *dataUrl,
+                           dataUrl->isEmpty() ? QStringLiteral("invalidImage") : QString());
+    });
+    worker->start();
 }

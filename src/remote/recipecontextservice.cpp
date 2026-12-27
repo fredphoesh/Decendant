@@ -52,15 +52,10 @@ QVariantMap RecipeContextService::waterAmountPreview(const QVariantMap& water, d
 #include <QMetaObject>
 #include <QJSEngine>
 #include <QQmlEngine>
-#include <QUuid>
-
-namespace {
-QPointer<QRemoteObjectNode> s_recipeContextNode;
-}
 
 RecipeContextService* RecipeContextService::create(QQmlEngine* engine, QJSEngine*)
 {
-    auto* service = new RecipeContextService(s_recipeContextNode, engine);
+    auto* service = new RecipeContextService(publishedNode(), engine);
     QJSEngine::setObjectOwnership(service, QJSEngine::CppOwnership);
     return service;
 }
@@ -71,10 +66,6 @@ RecipeContextService::RecipeContextService(QRemoteObjectNode* node, QObject* par
     setNode(node);
 }
 
-void RecipeContextService::setPublishedNode(QRemoteObjectNode* node)
-{
-    s_recipeContextNode = node;
-}
 
 void RecipeContextService::setNode(QRemoteObjectNode* node)
 {
@@ -150,7 +141,7 @@ void RecipeContextService::setNode(QRemoteObjectNode* node)
 
 bool RecipeContextService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_recipeContextNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 QVariantMap RecipeContextService::preferences() const
@@ -171,11 +162,6 @@ bool RecipeContextService::ready() const
 bool RecipeContextService::historyReady() const
 {
     return connected() && m_state->historyReady();
-}
-
-QString RecipeContextService::newRequestId() const
-{
-    return QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
 }
 
 void RecipeContextService::refresh()

@@ -1,7 +1,5 @@
-// The zone-item DelegateModel row and the add-item list delegate read this file's ids
-// (`root`, `visualModel`, `addPopup`, `dragLayer`, `addListView`); Bound makes them
-// statically resolvable. Both declare their injected role, `modelData`, required --
-// the zone row already did, and the add-item row does now in the same edit.
+// The zone row and add-item delegates read this file's ids; Bound makes them statically
+// resolvable, so both declare `modelData` required.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -22,20 +20,21 @@ Rectangle {
     property bool showPositionControls: false
     property int yOffset: 0
     property real zoneScale: 1.0
+    // Hosts a chip while it is dragged. Outside the zones, so the chip stays above all of them.
+    required property Item dragLayer
 
     // True while a chip is being dragged for reorder (suppresses selection
     // highlight so it doesn't jump during live swaps).
     property bool _dragging: false
-    // Whether a screen reader is active — gates the accessible-only reorder
-    // fallback buttons (drag has no assistive-tech equivalent).
+    // Gates the accessible-only reorder buttons (drag has no assistive-tech equivalent).
     readonly property bool _a11yEnabled: typeof AccessibilityManager !== "undefined" && AccessibilityManager !== null && AccessibilityManager.enabled
 
     Layout.fillWidth: true
     implicitHeight: zoneContent.implicitHeight + Theme.scaled(20)
     color: Theme.surfaceColor
     radius: Theme.cardRadius
-    border.color: zoneSelected ? Theme.primaryColor : Theme.borderColor
-    border.width: zoneSelected ? 2 : 1
+    border.color: zoneSelected || zoneDrop.containsDrag ? Theme.primaryColor : Theme.borderColor
+    border.width: zoneSelected || zoneDrop.containsDrag ? 2 : 1
 
     ColumnLayout {
         id: zoneContent
@@ -55,7 +54,6 @@ Rectangle {
                 Accessible.role: Accessible.Heading
                 Accessible.name: TranslationManager.translate("layoutEditor.zoneHeading", "%1 zone").arg(root.zoneLabel)
 
-                // Long-press / double-click the zone label opens zone options.
                 MouseArea {
                     anchors.fill: parent
                     onPressAndHold: root.zoneOptionsRequested()
@@ -91,7 +89,7 @@ Rectangle {
                 icon.width: Theme.scaled(14)
                 icon.height: Theme.scaled(14)
                 rotation: 90
-                inactiveColor: Theme.primaryColor
+                inactiveColor: Theme.primaryTextColor
                 accessibleName: TranslationManager.translate("layoutEditor.moveZoneUp", "Move %1 up").arg(root.zoneLabel)
                 onClicked: root.moveUp()
             }
@@ -105,7 +103,7 @@ Rectangle {
                 icon.width: Theme.scaled(14)
                 icon.height: Theme.scaled(14)
                 rotation: 270
-                inactiveColor: Theme.primaryColor
+                inactiveColor: Theme.primaryTextColor
                 accessibleName: TranslationManager.translate("layoutEditor.moveZoneDown", "Move %1 down").arg(root.zoneLabel)
                 onClicked: root.moveDown()
             }
@@ -134,7 +132,7 @@ Rectangle {
                 icon.source: "qrc:/icons/minus.svg"
                 icon.width: Theme.scaled(14)
                 icon.height: Theme.scaled(14)
-                inactiveColor: Theme.primaryColor
+                inactiveColor: Theme.primaryTextColor
                 accessibleName: TranslationManager.translate("layoutEditor.makeZoneSmaller", "Make %1 smaller").arg(root.zoneLabel)
                 onClicked: root.scaleDown()
             }
@@ -147,7 +145,7 @@ Rectangle {
                 icon.source: "qrc:/icons/plus.svg"
                 icon.width: Theme.scaled(14)
                 icon.height: Theme.scaled(14)
-                inactiveColor: Theme.primaryColor
+                inactiveColor: Theme.primaryTextColor
                 accessibleName: TranslationManager.translate("layoutEditor.makeZoneBigger", "Make %1 bigger").arg(root.zoneLabel)
                 onClicked: root.scaleUp()
             }
@@ -155,28 +153,26 @@ Rectangle {
 
         // Items in zone
         Flow {
+            id: chipFlow
             Layout.fillWidth: true
             spacing: Theme.spacingSmall
 
-            // Animate chips sliding out of the way during a drag reorder.
             move: Transition {
                 NumberAnimation { properties: "x,y"; duration: 180; easing.type: Easing.OutQuad }
             }
 
-            // Reorderable widget chips. Drag a chip to a new slot; the
-            // DelegateModel live-swaps and the Flow `move` transition slides the
-            // displaced chips. On release we persist via reorder(from,to).
-            // Pattern adapted from FavoritesListView.qml.
+            // Drag-to-reorder chips: the DelegateModel live-swaps during the drag and
+            // reorder(from,to) persists on release. Pattern from FavoritesListView.qml.
             Repeater {
+                id: chips
                 model: DelegateModel {
                     id: visualModel
                     model: root.items
 
                     delegate: RepeaterDelegateItem {
                         id: chipDelegate
-                        // Required, not injected: RepeaterDelegateItem declares `itemIndex` required, and a delegate
-                        // with ANY required property stops receiving model roles as context properties — bare
-                        // `modelData` becomes undefined. Declaring it required is what puts it back.
+                        // RepeaterDelegateItem declares `itemIndex` required, and a delegate with ANY required property
+                        // loses model roles as context properties, so `modelData` must be required too.
                         required property var modelData
 
                         width: chipBody.width
@@ -196,8 +192,7 @@ Rectangle {
                             height: Theme.scaled(36)
                             radius: Theme.scaled(8)
                             color: chipDelegate.isSelected ? Theme.primaryColor : Theme.backgroundColor
-                            // A coloured border marks chips that carry per-instance
-                            // options (custom orange retained; others use accent).
+                            // A coloured border marks chips that carry per-instance options.
                             border.color: dragMa.drag.active ? Theme.primaryColor
                                 : (chipDelegate.hasOptions && !chipDelegate.isSelected
                                     ? (chipDelegate.modelData.type === "custom" ? Theme.sourceBadgeOrangeColor : Theme.primaryColor)
@@ -211,6 +206,9 @@ Rectangle {
 
                             Drag.active: dragMa.drag.active
                             Drag.source: chipDelegate
+                            // A zone's slots take only its own chips (itemIndex counts within one zone);
+                            // the other zones take the chip whole, through their ZoneDrop.
+                            Drag.keys: [root.zoneName, "layoutChip"]
                             Drag.hotSpot.x: width / 2
                             Drag.hotSpot.y: height / 2
 
@@ -218,7 +216,7 @@ Rectangle {
                             // renders above siblings and moves freely.
                             states: State {
                                 when: dragMa.drag.active
-                                ParentChange { target: chipBody; parent: dragLayer }
+                                ParentChange { target: chipBody; parent: root.dragLayer }
                             }
 
                             RowLayout {
@@ -226,9 +224,8 @@ Rectangle {
                                 anchors.centerIn: parent
                                 spacing: Theme.scaled(4)
 
-                                // Accessible-only reorder fallback (drag has no
-                                // screen-reader equivalent). Built only while shown: the
-                                // chips' buttons cost ~20 ms of opening the Layout tab.
+                                // Screen-reader-only reorder fallback. Built only while shown: the chips' buttons
+                                // cost ~20 ms of opening the Layout tab.
                                 Loader {
                                     active: root._a11yEnabled && chipDelegate.isSelected && chipDelegate.itemIndex > 0
                                     visible: active
@@ -240,7 +237,7 @@ Rectangle {
                                             icon.width: Theme.scaled(14)
                                             icon.height: Theme.scaled(14)
                                             active: chipDelegate.isSelected
-                                            activeColor: Theme.primaryContrastColor
+                                            activeColor: Theme.primaryContentColor
                                             accessibleName: TranslationManager.translate("layoutEditor.moveToStart", "Move toward start")
                                             onClicked: root.moveLeft(chipDelegate.modelData.id)
                                         }
@@ -263,7 +260,7 @@ Rectangle {
                                         visible: chipDelegate.modelData.type !== "custom"
                                         text: root.getItemDisplayName(chipDelegate.modelData.type)
                                         color: chipDelegate.isSelected
-                                            ? Theme.primaryContrastColor
+                                            ? Theme.primaryContentColor
                                             : ((chipDelegate.modelData.type === "spacer" || chipDelegate.modelData.type === "separator" || chipDelegate.modelData.type === "weather") ? Theme.sourceBadgeOrangeColor
                                             : ((chipDelegate.modelData.type.startsWith("screensaver") || chipDelegate.modelData.type === "lastShot") ? Theme.sourceBadgeBlueColor : Theme.textColor))
                                         font: Theme.bodyFont
@@ -275,17 +272,17 @@ Rectangle {
                                         spacing: Theme.scaled(3)
                                         Layout.alignment: Qt.AlignVCenter
 
-                                        Image {
+                                        ThemedIcon {
                                             visible: (chipDelegate.modelData.emoji || "") !== ""
                                             source: visible ? Theme.emojiToImage(chipDelegate.modelData.emoji || "") : ""
-                                            sourceSize.width: Theme.scaled(18)
-                                            sourceSize.height: Theme.scaled(18)
+                                            iconSize: Theme.scaled(18)
+                                            color: chipDelegate.isSelected ? Theme.primaryContentColor : Theme.iconColor
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
 
                                         Text {
                                             text: root.getTextChipLabel(chipDelegate.modelData)
-                                            color: chipDelegate.isSelected ? Theme.primaryContrastColor : Theme.sourceBadgeOrangeColor
+                                            color: chipDelegate.isSelected ? Theme.primaryContentColor : Theme.sourceBadgeOrangeColor
                                             font: Theme.captionFont
                                             anchors.verticalCenter: parent.verticalCenter
                                         }
@@ -305,15 +302,14 @@ Rectangle {
                                             icon.height: Theme.scaled(14)
                                             rotation: 180
                                             active: chipDelegate.isSelected
-                                            activeColor: Theme.primaryContrastColor
+                                            activeColor: Theme.primaryContentColor
                                             accessibleName: TranslationManager.translate("layoutEditor.moveToEnd", "Move toward end")
                                             onClicked: root.moveRight(chipDelegate.modelData.id)
                                         }
                                     }
                                 }
 
-                                // Options button \u2014 persistent has-options indicator
-                                // AND the explicit open-options affordance.
+                                // Both the has-options indicator and the open-options affordance.
                                 Loader {
                                     active: chipDelegate.hasOptions
                                     visible: active
@@ -325,17 +321,15 @@ Rectangle {
                                             icon.width: Theme.scaled(15)
                                             icon.height: Theme.scaled(15)
                                             active: chipDelegate.isSelected
-                                            activeColor: Theme.primaryContrastColor
+                                            activeColor: Theme.primaryContentColor
                                             accessibleName: TranslationManager.translate("layoutEditor.editOptions", "Edit %1 options").arg(root.getItemDisplayName(chipDelegate.modelData.type))
                                             onClicked: root.editCustomRequested(chipDelegate.modelData.id, root.zoneName)
                                         }
                                     }
                                 }
 
-                                // Remove button. Always occupies its slot so
-                                // selecting a chip never resizes it (no jump);
-                                // it's faint by default and brightens on hover or
-                                // selection — so it's discoverable without a click.
+                                // Always occupies its slot so selecting a chip never resizes it; faint until
+                                // hover or selection.
                                 StyledIconButton {
                                     implicitWidth: Theme.scaled(28)
                                     implicitHeight: Theme.scaled(28)
@@ -352,14 +346,11 @@ Rectangle {
                                 }
                             }
 
-                            // Brighten the remove control on mouse hover (desktop);
-                            // on touch the chip's selection state reveals it.
+                            // Hover brightens the remove control; on touch, selection does.
                             HoverHandler { id: chipHover }
 
-                            // Pointer interaction: drag to reorder, tap to select,
-                            // long-press to open options. A small drag threshold
-                            // keeps quick taps as selection. preventStealing keeps
-                            // the surrounding ScrollView from hijacking the drag.
+                            // The drag threshold keeps quick taps as selection; preventStealing stops the
+                            // ScrollView hijacking the drag.
                             MouseArea {
                                 id: dragMa
                                 anchors.fill: parent
@@ -370,6 +361,13 @@ Rectangle {
 
                                 property int _startIndex: -1
                                 property bool _held: false
+
+                                // Undo the live swaps so the DelegateModel order matches the backing list.
+                                function rollBack() {
+                                    let cur = chipDelegate.itemIndex
+                                    if (root._dragging && _startIndex >= 0 && cur !== _startIndex)
+                                        visualModel.items.move(cur, _startIndex, 1)
+                                }
 
                                 onPressed: {
                                     _startIndex = chipDelegate.itemIndex
@@ -387,8 +385,14 @@ Rectangle {
                                         root.editCustomRequested(chipDelegate.modelData.id, root.zoneName)
                                     }
                                 }
-                                onReleased: {
-                                    if (root._dragging) {
+                                onReleased: function(mouse) {
+                                    let target = chipBody.Drag.target as ZoneDrop
+                                    if (target && root._dragging) {
+                                        rollBack()
+                                        root.movedToZone(chipDelegate.modelData.id, target.zoneName, target.dropIndex)
+                                    } else if (!root.contains(dragMa.mapToItem(root, mouse.x, mouse.y))) {
+                                        rollBack()
+                                    } else if (root._dragging) {
                                         let endIndex = chipDelegate.itemIndex
                                         if (_startIndex >= 0 && endIndex !== _startIndex)
                                             root.reorder(_startIndex, endIndex)
@@ -397,23 +401,17 @@ Rectangle {
                                     _startIndex = -1
                                 }
                                 onCanceled: {
-                                    // Roll back any live swaps so the DelegateModel
-                                    // order matches the unchanged backing list.
-                                    if (root._dragging) {
-                                        let cur = chipDelegate.itemIndex
-                                        if (_startIndex >= 0 && cur !== _startIndex)
-                                            visualModel.items.move(cur, _startIndex, 1)
-                                    }
+                                    rollBack()
                                     root._dragging = false
                                     _startIndex = -1
                                 }
                             }
                         }
 
-                        // Live swap: when the dragged chip enters this slot,
-                        // shuffle the DelegateModel so chips animate out of the way.
+                        // Live swap as the dragged chip enters this slot.
                         DropArea {
                             anchors.fill: parent
+                            keys: [root.zoneName]
                             onEntered: function(drag) {
                                 var src = drag.source as RepeaterDelegateItem
                                 if (!src || src === chipDelegate) return
@@ -432,7 +430,7 @@ Rectangle {
                 implicitWidth: Theme.scaled(36)
                 implicitHeight: Theme.scaled(36)
                 icon.source: "qrc:/icons/plus.svg"
-                inactiveColor: Theme.primaryColor
+                inactiveColor: Theme.primaryTextColor
                 accessibleName: TranslationManager.translate("layoutEditor.addWidgetTo", "Add widget to %1").arg(root.zoneLabel)
                 onClicked: (addPopupLoader.ensure() as DecenzaDialog)?.open()
 
@@ -476,30 +474,20 @@ Rectangle {
                                     boundsBehavior: Flickable.StopAtBounds
                                     clip: true
 
-                                    // Category labels and widget catalog from the single
-                                    // C++ table (SettingsNetwork::widgetCatalog /
-                                    // widgetCategoryNames). Reading translationVersion
-                                    // re-resolves labels on a live language switch (the
-                                    // old inline arrays lacked this dependency and stayed
-                                    // stale until the page was recreated).
                                     readonly property var catNames: {
-                                        var _v = TranslationManager.translationVersion
                                         return LayoutService.widgetCategoryNames().map(function(c) {
                                             return TranslationManager.translate(c.key, c.fallback)
                                         })
                                     }
 
                                     readonly property var catalog: {
-                                        var _v = TranslationManager.translationVersion
                                         return LayoutService.widgetCatalog().map(function(e) {
                                             return { type: e.type, cat: e.cat,
                                                      label: TranslationManager.translate(e.labelKey, e.label) }
                                         })
                                     }
 
-                                    // Filtered + sorted (by category, then label) model,
-                                    // with explicit header rows so grouping works with a
-                                    // plain JS-array model (section.property needs roles).
+                                    // Explicit header rows: section.property needs roles, which a JS-array model lacks.
                                     model: {
                                         var f = widgetFilter.text.trim().toLowerCase()
                                         var list = []
@@ -593,22 +581,66 @@ Rectangle {
         onClicked: root.zoneTapped()
     }
 
-    // Overlay that hosts a chip while it is being dragged, so it renders above
-    // its siblings and can move outside the Flow's layout flow.
-    Item {
-        id: dragLayer
-        anchors.fill: parent
-        z: 100
+    component ZoneDrop: DropArea {
+        property string zoneName
+        property int dropIndex: -1
     }
 
-    // Build a short label for a text item chip from its content/action
+    // Takes chips from the other zones. Behind the slots, which refuse those chips.
+    ZoneDrop {
+        id: zoneDrop
+        anchors.fill: parent
+        z: -1
+        keys: ["layoutChip"]
+        zoneName: root.zoneName
+        onEntered: function(drag) {
+            if (drag.keys.includes(root.zoneName))
+                drag.accepted = false
+            else
+                root.updateDrop(drag.x, drag.y)
+        }
+        onPositionChanged: function(drag) { root.updateDrop(drag.x, drag.y) }
+        onExited: dropIndex = -1
+    }
+
+    // Where a chip from another zone would land.
+    Rectangle {
+        id: dropMarker
+        visible: zoneDrop.containsDrag
+        width: Theme.scaled(3)
+        height: Theme.scaled(36)
+        radius: width / 2
+        color: Theme.primaryColor
+    }
+
+    function updateDrop(x: real, y: real): void {
+        let p = chipFlow.mapFromItem(zoneDrop, x, y)
+        // Over the zone's title or margins, aim at the nearest row.
+        let py = Math.max(0, Math.min(p.y, chipFlow.height - 1))
+        let gap = chipFlow.spacing / 2
+        let i = 0
+        let mark = Qt.point(0, 0)
+        for (; i < chips.count; i++) {
+            let chip = chips.itemAt(i)
+            if (py < chip.y - gap)
+                break  // Past the end of the row above: stay there.
+            if (py < chip.y + chip.height + gap && p.x < chip.x + chip.width / 2) {
+                mark = Qt.point(chip.x - gap, chip.y)
+                break
+            }
+            mark = Qt.point(chip.x + chip.width + gap, chip.y)
+        }
+        zoneDrop.dropIndex = i
+        let q = chipFlow.mapToItem(root, mark.x, mark.y)
+        dropMarker.x = q.x - dropMarker.width / 2
+        dropMarker.y = q.y
+    }
+
     function getTextChipLabel(item) {
         var content = item.content || ""
 
-        // Strip HTML tags to get plain text
         var plain = content.replace(/<[^>]*>/g, "").trim()
 
-        // Replace variables with short readable labels
         var varLabels = {
             "%TEMP%": "92\u00B0", "%STEAM_TEMP%": "155\u00B0",
             "%PRESSURE%": "9bar", "%FLOW%": "2.1ml",
@@ -634,7 +666,6 @@ Rectangle {
             return plain.length > 14 ? plain.substring(0, 12) + ".." : plain
         }
 
-        // Fall back to action target if content is just "Text"
         var action = item.action || ""
         if (action) {
             let actionLabels = {
@@ -652,9 +683,7 @@ Rectangle {
         return "Custom"
     }
 
-    // Chip/short names from the single C++ catalog (type → {key, fallback},
-    // includes legacy aliases like connectionStatus). Unknown types fall back
-    // to the raw type string.
+    // type → {key, fallback}, including legacy aliases like connectionStatus.
     readonly property var _chipNames: LayoutService.widgetChipNames()
 
     signal itemTapped(string itemId)
@@ -663,6 +692,7 @@ Rectangle {
     signal moveLeft(string itemId)
     signal moveRight(string itemId)
     signal reorder(int fromIndex, int toIndex)
+    signal movedToZone(string itemId, string toZone, int toIndex)
     signal addItemRequested(string type)
     signal moveUp()
     signal moveDown()

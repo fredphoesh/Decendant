@@ -20,6 +20,7 @@
 #include "ble/de1device.h"
 #include "ble/protocol/de1characteristics.h"
 #include "ble/protocol/firmwarepackets.h"
+#include "machine/models/machinemodels.h"
 #include "mocks/MockTransport.h"
 #include "remote/updateservicesource.h"
 #include "remote/importservicesource.h"
@@ -136,12 +137,12 @@ private:
 
         Fixture(bool useDeviceVersion = false) : updater(&device, &cache) {
             device.setTransport(&transport);
+            transport.answerRegister(DE1::MMR::MACHINE_MODEL, MachineModels::kDe1Pro);
             cache.m_cacheRoot = tmp.path();
 
             // Fast timings so the test runs in milliseconds.
             updater.m_postEraseWaitMs = 0;
             updater.m_chunkPumpIntervalMs = 0;
-            updater.m_postUploadSettleMs = 0;
             updater.m_eraseTimeoutMs = 5000;
             updater.m_verifyTimeoutMs = 5000;
 
@@ -171,7 +172,7 @@ private slots:
     void sharedSourceProjectsCanonicalVersionAndAllowsSimulatedFlash()
     {
         Fixture f;
-        NativeUpdateServiceSource source(nullptr, &f.updater, nullptr, &f.device, {});
+        NativeUpdateServiceSource source(nullptr, f.updater, nullptr, f.device, {});
         // The fixture's provider seeds the canonical updater immediately,
         // even though the transport has no connected-device version.
         QCOMPARE(source.snapshot().value(QStringLiteral("firmware")).toMap()
@@ -209,7 +210,7 @@ private slots:
     void sharedSourceReportsImmediateFlashRefusal()
     {
         Fixture f;
-        NativeUpdateServiceSource source(nullptr, &f.updater, nullptr, &f.device, {});
+        NativeUpdateServiceSource source(nullptr, f.updater, nullptr, f.device, {});
         DE1::Firmware::FirmwareAssetCache::CheckResult available;
         available.kind = DE1::Firmware::FirmwareAssetCache::CheckResult::Newer;
         available.remoteVersion = 1352;
@@ -235,7 +236,7 @@ private slots:
         QNetworkAccessManager network;
         UpdateChecker app(&network, &settings);
         NativeImportServiceSource imports(nullptr, nullptr);
-        NativeUpdateServiceSource source(&app, &f.updater, settings.app(), &f.device, {});
+        NativeUpdateServiceSource source(&app, f.updater, settings.app(), f.device, {});
         source.setImportService(&imports);
         source.setInstallAllowed([] { return true; });
         QVERIFY(source.ready());
@@ -261,7 +262,7 @@ private slots:
         Settings settings;
         QNetworkAccessManager network;
         UpdateChecker app(&network, &settings);
-        NativeUpdateServiceSource source(&app, &f.updater, settings.app(), &f.device, {});
+        NativeUpdateServiceSource source(&app, f.updater, settings.app(), f.device, {});
         DE1::Firmware::FirmwareAssetCache::CheckResult available;
         available.kind = DE1::Firmware::FirmwareAssetCache::CheckResult::Newer;
         available.remoteVersion = 1352;
@@ -271,8 +272,8 @@ private slots:
         QVERIFY(host.enableRemoting<UpdateStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        UpdateService::setPublishedNode(&node);
-        const auto clearNode = qScopeGuard([] { UpdateService::setPublishedNode(nullptr); });
+        RemoteService::setPublishedNode(&node);
+        const auto clearNode = qScopeGuard([] { RemoteService::setPublishedNode(nullptr); });
         QQmlEngine engine;
         std::unique_ptr<UpdateService> service(UpdateServiceForeign::create(&engine, &engine));
         QTRY_VERIFY(service->ready());
@@ -998,7 +999,10 @@ private slots:
     }
 
     void bundledDownloadFailure_surfacesGenericNonRetryableError() {
+        MockTransport transport;
         DE1Device device;
+        device.setTransport(&transport);
+        transport.answerRegister(DE1::MMR::MACHINE_MODEL, MachineModels::kDe1Pro);
         DE1::Firmware::FirmwareAssetCache cache;
         FirmwareUpdater updater(&device, &cache);
         updater.setPreconditionProvider([]{ return true; });
@@ -1038,6 +1042,59 @@ private slots:
         QVERIFY(f.updater.updateAvailable());
         QVERIFY(f.updater.isDowngrade());
         QCOMPARE(f.updater.availableVersion(), 1333);
+    }
+
+    // The bundled builds are the DE1's, and model 128 is a Bengle.
+    void bundledFirmwareIsOnlyForTheMachineItWasBuiltFor() {
+        Fixture f;
+        DE1::Firmware::FirmwareAssetCache::CheckResult r;
+        r.kind = DE1::Firmware::FirmwareAssetCache::CheckResult::Newer;
+        r.remoteVersion = 1352;
+        emit f.cache.checkFinished(r);
+        QVERIFY(f.updater.updateAvailable());
+        const auto state = f.updater.state();
+        const QRegularExpression refused(QStringLiteral("startUpdate refused"));
+
+        QSignalSpy changed(&f.updater, &FirmwareUpdater::availabilityChanged);
+        f.transport.answerRegister(DE1::MMR::MACHINE_MODEL, 128);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(f.updater.unsupportedMachine());
+        QVERIFY(!f.updater.updateAvailable());
+        QCOMPARE(f.updater.availableVersion(), 0);
+        QTest::ignoreMessage(QtWarningMsg, refused);
+        f.updater.startUpdate();
+        QCOMPARE(f.updater.state(), state);
+
+        // Not known yet is not a mismatch, but it is no reason to flash either.
+        f.transport.setConnectedSim(false);
+        QVERIFY(!f.updater.unsupportedMachine());
+        f.transport.setConnectedSim(true);
+        QVERIFY(!f.updater.unsupportedMachine());
+        QCOMPARE(f.updater.availableVersion(), 1352);
+        QVERIFY(!f.updater.updateAvailable());
+        QTest::ignoreMessage(QtWarningMsg, refused);
+        f.updater.startUpdate();
+        QCOMPARE(f.updater.state(), state);
+
+        f.transport.answerRegister(DE1::MMR::MACHINE_MODEL, 3);
+        QVERIFY(!f.updater.unsupportedMachine());
+        QVERIFY(f.updater.updateAvailable());
+    }
+
+    // A failed flash may be the reason the machine no longer says what it is.
+    void aFailedUpdateCanBeRetriedWithTheModelUnread() {
+        Fixture f;
+        writeCachedBlob(&f.updater, &f.cache, makeFirmwareBlob(1352));
+        f.updater.setPreconditionProvider([]{ return false; });
+        f.updater.startUpdate();
+        QCOMPARE(f.updater.state(), FirmwareUpdater::State::Failed);
+
+        f.transport.setConnectedSim(false);
+        f.transport.setConnectedSim(true);
+        QCOMPARE(f.device.machineModel(), 0);
+        f.updater.setPreconditionProvider([]{ return true; });
+        f.updater.retry();
+        QTRY_COMPARE(f.updater.state(), FirmwareUpdater::State::Uploading);
     }
 
     void dismissedBannerReappearsOnNewerVersion() {
@@ -1149,9 +1206,8 @@ private slots:
             firmwareChunkWriteCount(f.transport) >= expectedChunksQueued, 5000);
 
         // Now simulate BLE ACKing each write. The updater counts
-        // WRITE_TO_MMR ACKs with length==16; after the last chunk's ACK
-        // it schedules beginVerifyPhase() after postUploadSettleMs (0 in
-        // test mode).
+        // WRITE_TO_MMR ACKs with length==16; the last chunk's ACK queues
+        // beginVerifyPhase().
         f.transport.ackAllWritesInOrder();
 
         QTRY_COMPARE_WITH_TIMEOUT(f.updater.state(), FirmwareUpdater::State::Verifying, 5000);

@@ -5,8 +5,7 @@ import Decenza
 // The global hide-keyboard button in main.qml is behind the modal overlay
 // and can't be tapped, so modal dialogs with text inputs need their own.
 //
-// Usage: place inside a dialog header or content area, anchored to a right edge.
-// Automatically hides on desktop and when no text input has focus.
+// Place inside a dialog header or content area, anchored to a right edge.
 Rectangle {
     id: root
 
@@ -16,8 +15,7 @@ Rectangle {
     color: Theme.primaryColor
     visible: _hasTextInputFocus && (Qt.platform.os === "android" || Qt.platform.os === "ios")
 
-    // Track whether a text input has focus. Uses Window.window attached property
-    // which is reactive in Qt 6 (windowChanged + activeFocusItemChanged signals).
+    // Window.window is reactive in Qt 6 (windowChanged + activeFocusItemChanged).
     property bool _hasTextInputFocus: {
         var item = root.Window.window ? root.Window.window.activeFocusItem : null
         if (!item) return false
@@ -26,12 +24,11 @@ Rectangle {
 
     Accessible.ignored: true
 
-    Image {
+    ThemedIcon {
         anchors.centerIn: parent
-        width: Theme.scaled(20)
-        height: Theme.scaled(20)
         source: "qrc:/icons/hide-keyboard.svg"
-        sourceSize: Qt.size(width, height)
+        iconSize: Theme.scaled(20)
+        color: Theme.primaryContentColor
         Accessible.ignored: true
     }
 

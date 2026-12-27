@@ -75,7 +75,6 @@ public:
     QString errorMessage() const { return m_errorMessage; }
 
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
 
     Q_INVOKABLE void requestSnapshot();
     Q_INVOKABLE void registerFastSeries(FastLineRenderer* pressure, FastLineRenderer* flow,
@@ -98,8 +97,6 @@ private:
     friend struct LiveShotGraphServiceForeign;
     friend class tst_LiveShotGraphService;
     explicit LiveShotGraphService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
-    QString newRequestId() const;
     bool connected() const;
     void changed();
     void clearGraph(const QString& error = {});
@@ -120,7 +117,6 @@ private:
     QPointer<LiveShotGraphStateReplica> m_state;
     QMetaObject::Connection m_nodeDestroyed;
     QString m_pendingSnapshotId;
-    quint64 m_snapshotGeneration = 0;
     QString m_packageId;
     QString m_hostId;
     QString m_errorMessage;

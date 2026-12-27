@@ -18,19 +18,15 @@ class QNetworkReply;
 class RefractometerProxy;
 
 /**
- * WiFi firmware update for a DiFluid R2 or RS.
+ * WiFi firmware update for a DiFluid R2 or RS. The device does the update itself; this
+ * only gets it as far as reaching the network.
  *
- * DiFluid's cloud answers only a signed-in account. The owner signs in once; the access
- * token (30 days), its sign-in time and a per-install id are kept under difluid/ in this
- * class's own store. If the owner asks Decenza to remember the sign-in, the email and
- * password are kept there too, and a rejected token is replaced by signing in again
- * without asking. Account state, not a preference: QML never sees it and the settings
- * export (named properties only) never carries it. The device does the update itself; this
- * finds out from DiFluid's cloud whether there is one, unlocks the device's update
- * registers through the cloud, hands the device the WiFi details and firmware link, and
- * follows its state until it says it reached the network. Then it has no further part.
+ * DiFluid's cloud answers only a signed-in account. The access token (30 days), its
+ * sign-in time, a per-install id and, if the owner asks, the email and password are kept
+ * under difluid/ in this class's own store. Account state, not a preference: QML never
+ * sees it and the settings export (named properties only) never carries it.
  *
- * Protocol and sources: openspec/changes/add-difluid-firmware-update/design.md.
+ * Protocol and sources: openspec/changes/archive/2026-11-29-add-difluid-firmware-update/design.md.
  */
 class DiFluidFirmwareUpdateController : public QObject {
     Q_OBJECT
@@ -60,25 +56,23 @@ public:
     QString stateName() const;
     QString failureName() const;
     QString serverMessage() const { return m_serverMessage; }
-    // A supported device is connected and there is no token to ask the cloud with.
     bool signInRequired() const;
     bool signingIn() const { return m_signingIn; }
-    QString signInError() const { return m_signInError; }
-    // The last check for this device and version found nothing newer.
+    // "refused" (DiFluid turned the account down), "unreachable", or empty. DiFluid's
+    // own text, often Chinese, goes only to the log.
+    QString signInFailure() const { return m_signInFailure; }
     bool upToDate() const;
     bool deviceReady() const;
     bool checking() const;
-    // The last check for this device could not reach DiFluid or was refused.
     bool checkFailed() const { return m_checkFailed; }
     QString signInRefusal(const QString& email, const QString& password) const;
     bool remembersSignIn() const;
 
-    // Why a start would be refused now, or empty if it would go ahead.
     QString startRefusal(const QString& ssid, const QString& password) const;
 
 public slots:
     void checkForUpdates();
-    // Begins the session; does nothing unless startRefusal() is empty.
+    // Does nothing unless startRefusal() is empty.
     void startUpdate(const QString& ssid, const QString& password);
     void signIn(const QString& email, const QString& password, bool remember);
 
@@ -104,7 +98,6 @@ private:
     void clearAvailability();
     QString reportedVersion() const;
     QJsonObject deviceIdentity() const;
-    // True, after dropping the token, when the cloud refused it.
     bool dropTokenIfUnauthorised(const DiFluidCloudClient::Result& result, const QString& during);
     void setToken(const QString& token);
     // Posts the sign-in; `done` gets the error (empty on success) and whether DiFluid
@@ -124,7 +117,7 @@ private:
     // The token came from a silent renewal; if DiFluid refuses it, the owner signs in
     // rather than renewing again, so a refused fresh token cannot loop.
     bool m_tokenFromRenewal = false;
-    QString m_signInError;
+    QString m_signInFailure;
     QPointer<QNetworkReply> m_signInReply;
     QPointer<RefractometerProxy> m_refractometer;
     QPointer<DiFluidUpdateLink> m_link;

@@ -24,7 +24,6 @@ class SettingsPreferencesService final : public RemoteService
 
 public:
     static SettingsPreferencesService* create(QQmlEngine* engine, QJSEngine* jsEngine);
-    static void setPublishedNode(QRemoteObjectNode* node);
 
     QVariantMap preferences() const;
     QVariantMap revisions() const;
@@ -33,7 +32,6 @@ public:
     QString errorMessage() const { return m_errorMessage; }
     void setNode(QRemoteObjectNode* node) override;
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void refreshShotMapLocation();
     Q_INVOKABLE void openShotMapLocationSettings();
@@ -52,7 +50,6 @@ signals:
 private:
     friend struct SettingsPreferencesServiceForeign;
     explicit SettingsPreferencesService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void finishPending(const QString& requestId, const QString& domain,
                        const QString& name, bool success, quint64 revision,

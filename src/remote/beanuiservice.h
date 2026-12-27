@@ -20,7 +20,6 @@ class BeanUiService final : public RemoteService
     Q_PROPERTY(int imageRevision READ imageRevision NOTIFY imageRevisionChanged FINAL)
 public:
     ~BeanUiService() override;
-    static void setPublishedNode(QRemoteObjectNode* node);
     void setNode(QRemoteObjectNode* node) override;
     bool ready() const;
     bool isConfigured() const;
@@ -56,6 +55,7 @@ public:
     Q_INVOKABLE QString importBagImage(const QString& key, const QString& transferId);
     Q_INVOKABLE QString linkState(const QString& url) const;
     Q_INVOKABLE void probeLinkState(const QString& url);
+    Q_INVOKABLE QString beanValuesOnly(const QString& blob) const;
     Q_INVOKABLE QString mergeEditorDetails(const QString& blob, const QVariantMap& details,
         const QString& roaster, const QString& coffee, const QString& roast) const;
     Q_INVOKABLE QString revertToCanonical(const QString& blob) const;
@@ -108,7 +108,6 @@ private:
     struct Pending { QString operation; QString token; QString parentRequestId; };
     friend struct BeanUiServiceForeign;
     explicit BeanUiService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     QString send(const QString& operation, QVariantMap args = {}, const QString& token = {});
     void finish(const QString& id, const QString& operation, const QVariantMap& values, const QString& reason);
     void failPending();
@@ -117,6 +116,7 @@ private:
     QPointer<BeanUiStateReplica> m_state;
     QMetaObject::Connection m_nodeDestroyed;
     QHash<QString, Pending> m_pending;
+    QList<std::pair<QString, QVariantMap>> m_waiting;
     QHash<QString, QString> m_images, m_links;
     QSet<QString> m_imageLookups;
     int m_imageRevision = 0;

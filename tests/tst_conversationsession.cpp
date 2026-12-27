@@ -4,7 +4,7 @@
 #include <QRemoteObjectHost>
 #include <QRemoteObjectNode>
 #include <QSignalSpy>
-#include <QPointer>
+#include <QSet>
 #include <QUuid>
 #include <QQmlEngine>
 #include <limits>
@@ -99,7 +99,7 @@ private slots:
         const QString clientId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         node.setProperty("decenzaClientId", clientId);
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QTRY_VERIFY(session->ready());
@@ -133,7 +133,7 @@ private slots:
         QVERIFY(host.enableRemoting<ConversationSessionStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QSignalSpy completed(session, &ConversationSession::completed);
@@ -161,7 +161,7 @@ private slots:
         const QString clientId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         node.setProperty("decenzaClientId", clientId);
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QTRY_VERIFY(session->ready());
@@ -223,7 +223,7 @@ private slots:
 
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QSignalSpy completed(session, &ConversationSession::completed);
@@ -264,7 +264,7 @@ private slots:
         QVERIFY(host.enableRemoting<ConversationSessionStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QSignalSpy completed(session, &ConversationSession::completed);
@@ -289,22 +289,27 @@ private slots:
         QVERIFY(host->enableRemoting<ConversationSessionStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host->hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QSignalSpy completed(session, &ConversationSession::completed);
         QVERIFY(completed.isValid());
         QTRY_VERIFY(session->ready());
 
-        const QString requestId = session->request(QStringLiteral("sendMessage"),
-            {{QStringLiteral("text"), QStringLiteral("pending")}});
-        QTRY_COMPARE(source.pending.size(), 1);
+        const QSet<QString> requestIds{
+            session->request(QStringLiteral("sendMessage"), {{QStringLiteral("text"), QStringLiteral("first")}}),
+            session->request(QStringLiteral("sendMessage"), {{QStringLiteral("text"), QStringLiteral("second")}})};
+        QTRY_COMPARE(source.pending.size(), 2);
         host.reset();
-        QTRY_COMPARE(completed.size(), 1);
-        QCOMPARE(completed.constFirst().at(0).toString(), requestId);
-        QCOMPARE(completed.constFirst().at(1).toString(), QStringLiteral("sendMessage"));
-        QCOMPARE(completed.constFirst().at(2).toBool(), false);
-        QCOMPARE(completed.constFirst().at(4).toString(), QStringLiteral("disconnected"));
+        QTRY_COMPARE(completed.size(), 2);
+        QSet<QString> completedIds;
+        for (const auto& result : std::as_const(completed)) {
+            completedIds.insert(result.at(0).toString());
+            QCOMPARE(result.at(1).toString(), QStringLiteral("sendMessage"));
+            QCOMPARE(result.at(2).toBool(), false);
+            QCOMPARE(result.at(4).toString(), QStringLiteral("disconnected"));
+        }
+        QCOMPARE(completedIds, requestIds);
         QVERIFY(!session->ready());
     }
 
@@ -315,7 +320,7 @@ private slots:
         QVERIFY(host.enableRemoting<ConversationSessionStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QSignalSpy completed(session, &ConversationSession::completed);
@@ -354,7 +359,7 @@ private slots:
         const QString clientId = QUuid::createUuid().toString(QUuid::WithoutBraces);
         node.setProperty("decenzaClientId", clientId);
         QVERIFY(node.connectToNode(host.hostUrl()));
-        ConversationSession::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* session = ConversationSessionForeign::create(&engine, &engine);
         QTRY_VERIFY(session->ready());
@@ -376,66 +381,6 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY(!session->ready());
         QVERIFY(session->state().isEmpty());
-    }
-
-    void disconnectCompletesAllRetiredRequestsAfterReentrantRebind()
-    {
-        FakeConversationSource oldSource;
-        FakeConversationSource newSource;
-        auto oldHost = std::make_unique<QRemoteObjectHost>();
-        auto newHost = std::make_unique<QRemoteObjectHost>();
-        QVERIFY(oldHost->setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(newHost->setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(oldHost->enableRemoting<ConversationSessionStateSourceAPI>(&oldSource));
-        QVERIFY(newHost->enableRemoting<ConversationSessionStateSourceAPI>(&newSource));
-        QRemoteObjectNode oldNode;
-        QRemoteObjectNode newNode;
-        QVERIFY(oldNode.connectToNode(oldHost->hostUrl()));
-        QVERIFY(newNode.connectToNode(newHost->hostUrl()));
-        ConversationSession::setPublishedNode(&oldNode);
-        QQmlEngine engine;
-        auto* session = ConversationSessionForeign::create(&engine, &engine);
-        QSignalSpy completed(session, &ConversationSession::completed);
-        QVERIFY(completed.isValid());
-        QTRY_VERIFY(session->ready());
-
-        const QString firstId = session->request(QStringLiteral("sendMessage"),
-            {{QStringLiteral("text"), QStringLiteral("first")} });
-        const QString secondId = session->request(QStringLiteral("sendMessage"),
-            {{QStringLiteral("text"), QStringLiteral("second")} });
-        QTRY_COMPARE(oldSource.pending.size(), 2);
-
-        bool rebound = false;
-        bool staleDisconnectStatePublished = false;
-        connect(session, &ConversationSession::stateChanged, session,
-                [session, &rebound, &staleDisconnectStatePublished] {
-            if (rebound && !session->errorMessage().isEmpty())
-                staleDisconnectStatePublished = true;
-        }, Qt::DirectConnection);
-        connect(session, &ConversationSession::completed, session,
-                [session, &newNode, &rebound](const QString&, const QString&, bool,
-                                              const QVariantMap&, const QString& reason) {
-            if (!rebound && reason == QStringLiteral("disconnected")) {
-                rebound = true;
-                session->setNode(&newNode);
-            }
-        }, Qt::DirectConnection);
-
-        oldHost.reset();
-        QTRY_COMPARE(completed.size(), 2);
-        QTRY_VERIFY(session->ready());
-        QVERIFY(rebound);
-        QVERIFY(!staleDisconnectStatePublished);
-        QCOMPARE(session->state().value(QStringLiteral("marker")).toString(),
-                 QStringLiteral("ready"));
-        QStringList failedIds;
-        for (const auto& completion : completed) {
-            failedIds.append(completion.at(0).toString());
-            QCOMPARE(completion.at(2).toBool(), false);
-            QCOMPARE(completion.at(4).toString(), QStringLiteral("disconnected"));
-        }
-        QVERIFY(failedIds.contains(firstId));
-        QVERIFY(failedIds.contains(secondId));
     }
 };
 

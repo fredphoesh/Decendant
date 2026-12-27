@@ -167,12 +167,12 @@ private:
             QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
             QVERIFY(host.enableRemoting<ProfileStateSourceAPI>(&source));
             QVERIFY(client.connectToNode(host.hostUrl()));
-            ProfileService::setPublishedNode(&client);
+            RemoteService::setPublishedNode(&client);
             service = ProfileServiceForeign::create(&engine, &engine);
             QTRY_VERIFY(service->ready());
         }
 
-        ~Fixture() { ProfileService::setPublishedNode(nullptr); }
+        ~Fixture() { RemoteService::setPublishedNode(nullptr); }
     };
 
 private slots:
@@ -194,7 +194,7 @@ private slots:
         McpTestFixture fixture;
         createSavedProfile(fixture, QStringLiteral("service_source"),
                            QStringLiteral("D-Flow / Service source"));
-        NativeProfileServiceSource source(&fixture.profileManager, fixture.settings.app());
+        NativeProfileServiceSource source(fixture.profileManager, *fixture.settings.app());
         QSignalSpy completed(&source, &ProfileStateSimpleSource::operationCompleted);
         QVERIFY(completed.isValid());
 
@@ -245,15 +245,15 @@ private slots:
         const QByteArray savedBytes = stored.readAll();
         stored.close();
 
-        NativeProfileServiceSource source(&fixture.profileManager, fixture.settings.app());
+        NativeProfileServiceSource source(fixture.profileManager, *fixture.settings.app());
         QRemoteObjectHost host;
         QRemoteObjectNode client;
         QQmlEngine engine;
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<ProfileStateSourceAPI>(&source));
         QVERIFY(client.connectToNode(host.hostUrl()));
-        ProfileService::setPublishedNode(&client);
-        struct ResetNode { ~ResetNode() { ProfileService::setPublishedNode(nullptr); } } resetNode;
+        RemoteService::setPublishedNode(&client);
+        struct ResetNode { ~ResetNode() { RemoteService::setPublishedNode(nullptr); } } resetNode;
         auto* service = ProfileServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
         QTRY_COMPARE(service->currentProfileSummary().value(QStringLiteral("filename")).toString(), filename);
@@ -291,7 +291,7 @@ private slots:
         McpTestFixture fixture;
         createSavedProfile(fixture, QStringLiteral("service_source"),
                            QStringLiteral("D-Flow / Source"));
-        NativeProfileServiceSource source(&fixture.profileManager, fixture.settings.app());
+        NativeProfileServiceSource source(fixture.profileManager, *fixture.settings.app());
         QSignalSpy completed(&source, &ProfileStateSimpleSource::operationCompleted);
         QVERIFY(completed.isValid());
 
@@ -364,7 +364,7 @@ private slots:
         McpTestFixture fixture;
         createSavedProfile(fixture, QStringLiteral("service_source"),
                            QStringLiteral("D-Flow / Try source"));
-        NativeProfileServiceSource source(&fixture.profileManager, fixture.settings.app());
+        NativeProfileServiceSource source(fixture.profileManager, *fixture.settings.app());
         QSignalSpy completed(&source, &ProfileStateSimpleSource::operationCompleted);
         QVERIFY(completed.isValid());
 
@@ -517,14 +517,14 @@ private slots:
                                          {QStringLiteral("steps"), QVariantList{1, 2, 3}}});
         QTRY_COMPARE(detailReady.count(), 2);
         QCOMPARE(detailReady.last().at(0).toString(), requestId);
-        QCOMPARE(f.service->cachedProfileByFilename(QStringLiteral("a.json"))
+        QCOMPARE(f.service->m_detailCache.value(QStringLiteral("a.json"))
                      .value(QStringLiteral("steps")).toList().size(), 3);
-        QCOMPARE(f.service->cachedProfileByFilename(QStringLiteral("b.json"))
+        QCOMPARE(f.service->m_detailCache.value(QStringLiteral("b.json"))
                      .value(QStringLiteral("steps")).toList().size(), 2);
 
         f.source.setCatalogRevision(2);
-        QTRY_VERIFY(f.service->cachedProfileByFilename(QStringLiteral("a.json")).isEmpty());
-        QTRY_VERIFY(f.service->cachedProfileByFilename(QStringLiteral("b.json")).isEmpty());
+        QTRY_VERIFY(f.service->m_detailCache.value(QStringLiteral("a.json")).isEmpty());
+        QTRY_VERIFY(f.service->m_detailCache.value(QStringLiteral("b.json")).isEmpty());
 
         QSignalSpy knowledgeReady(f.service, &ProfileService::knowledgeReady);
         const QString knowledgeId = f.service->requestKnowledge(

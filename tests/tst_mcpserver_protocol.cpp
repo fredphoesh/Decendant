@@ -45,7 +45,8 @@ class CoffeeBagStorage;
 class BLEManager;
 class MemoryMonitor;
 class AIManager;
-void registerMachineTools(McpToolRegistry*, DE1Device*, MachineState*, MainController*, ProfileManager*) {}
+class CupWarmer;
+void registerMachineTools(McpToolRegistry*, DE1Device*, MachineState*, MainController*, ProfileManager*, CupWarmer*) {}
 void registerShotTools(McpToolRegistry*, ShotHistoryStorage*) {}
 void registerProfileTools(McpToolRegistry*, ProfileManager*) {}
 void registerPresetsTools(McpToolRegistry*, Settings*, MainController*) {}
@@ -183,7 +184,7 @@ private:
     // closes the socket (McpServer::sendHttpResponse, mcpserver.cpp), the same
     // property HeldConnection above already depends on. It does not change what
     // the server sees either: callerKeyFor() keys on peerAddress, which was
-    // 127.0.0.1 for every per-call socket too (mcpserver.cpp:1802).
+    // 127.0.0.1 for every per-call socket too (mcpserver.cpp:1505).
     static HeldConnection*& pooledConnection()
     {
         static HeldConnection* pool = nullptr;
@@ -1124,7 +1125,7 @@ private slots:
             "shots_get_detail", "Test tool",
             QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}},
             [](const QJsonObject&) -> QJsonObject { return QJsonObject{}; }, "read");
-        server.resourceRegistry()->registerResource(
+        server.m_resourceRegistry->registerResource(
             "decenza://shots/42", "Shot 42", "A test shot", "application/json",
             []() -> QJsonObject { return QJsonObject{{"id", 42}}; });
 
@@ -1174,7 +1175,7 @@ private slots:
             "decenza://tools/steam", "decenza://beans/current", "decenza://water/vessel",
             "decenza://equipment/grinder", "decenza://ai/knowledge"};
         for (const QString& uri : uris) {
-            server.resourceRegistry()->registerResource(
+            server.m_resourceRegistry->registerResource(
                 uri, "N", "D", "application/json",
                 []() -> QJsonObject { return QJsonObject{}; });
         }
@@ -1290,7 +1291,7 @@ private slots:
     void modernReadResultIsNotCacheable()
     {
         McpServer server;
-        server.resourceRegistry()->registerResource(
+        server.m_resourceRegistry->registerResource(
             "decenza://shots/42", "Shot 42", "A test shot", "application/json",
             []() -> QJsonObject { return QJsonObject{{"id", 42}}; });
 
@@ -1668,7 +1669,7 @@ private slots:
     void subscriptionsListenDeliversOnlyOptedInResources()
     {
         McpServer server;
-        server.resourceRegistry()->registerResource(
+        server.m_resourceRegistry->registerResource(
             "decenza://machine/state", "State", "d", "application/json",
             []() -> QJsonObject { return QJsonObject{}; });
 
@@ -1896,12 +1897,12 @@ private slots:
         McpRateWindow window;
         QVERIFY(!window.recordAndCheckOverLimit(QStringLiteral("10.0.0.1"), 5));
         QVERIFY(!window.recordAndCheckOverLimit(QStringLiteral("10.0.0.2"), 5));
-        QCOMPARE(window.trackedKeyCount(), 2);
+        QCOMPARE(window.m_windows.size(), qsizetype(2));
 
         // Nothing is stale yet, so a prune must not discard live budgets —
         // otherwise a caller could reset its own limit by going quiet briefly.
         window.pruneNow();
-        QCOMPARE(window.trackedKeyCount(), 2);
+        QCOMPARE(window.m_windows.size(), qsizetype(2));
 
         // And the budget still applies: six events against a limit of five.
         for (int i = 0; i < 4; ++i)
@@ -1958,7 +1959,7 @@ private slots:
     void resourcesListAtFloorRevisionOmitsNewerSpecFields()
     {
         McpServer server;
-        server.resourceRegistry()->registerResource(
+        server.m_resourceRegistry->registerResource(
             "decenza://shots/42", "Shot 42", "A test shot", "application/json",
             []() -> QJsonObject { return QJsonObject{{"id", 42}}; });
 
@@ -2020,7 +2021,7 @@ private slots:
     void resourcesListAt2025_11_25EmitsTitleAndIcons()
     {
         McpServer server;
-        server.resourceRegistry()->registerResource(
+        server.m_resourceRegistry->registerResource(
             "decenza://shots/recent", "Recent Shots", "Test resource",
             "application/json", []() -> QJsonObject { return QJsonObject{}; });
 
@@ -2062,7 +2063,7 @@ private slots:
                  "this test needs a different iconless URI, not deleting");
 
         McpServer server;
-        server.resourceRegistry()->registerResource(
+        server.m_resourceRegistry->registerResource(
             "decenza://tools/debug_get_log", "debug_get_log documentation",
             "Long-form documentation for the debug_get_log MCP tool",
             "application/json", []() -> QJsonObject { return QJsonObject{}; });
@@ -2094,7 +2095,7 @@ private slots:
         QFETCH(QString, version);
 
         McpServer server;
-        server.resourceRegistry()->registerResource(
+        server.m_resourceRegistry->registerResource(
             "decenza://shots/42", "Shot 42", "A test shot", "application/json",
             []() -> QJsonObject { return QJsonObject{{"id", 42}, {"label", "ok"}}; });
 
@@ -2533,6 +2534,37 @@ private slots:
                      .contains("needs_confirmation"));
         QVERIFY(confirmationPayloadText(callStubAction(server, sid, QJsonObject{}))
                     .contains("needs_confirmation"));
+    }
+
+    void theCupWarmerIsConfirmedOnlyWhenAllControlIs()
+    {
+        McpServer server;
+        Settings settings;
+        settings.mcp()->setMcpAccessLevel(2);
+        server.setSettings(&settings);
+        int switched = 0;
+        server.toolRegistry()->registerActionTool(
+            "cup_warmer", "stand-in", QJsonObject{{"type", "object"}, {"properties", QJsonObject{}}},
+            {McpRegistryHelpers::syncAction("switch", "control",
+                [&switched](const QJsonObject&) -> QJsonObject { ++switched; return {}; })});
+        const QString sid = openSession(server, "2025-11-25");
+        const auto switchOn = [&](QJsonObject arguments) {
+            arguments["action"] = "switch";
+            return confirmationPayloadText(sendHttp(server, "POST",
+                rpcBody("tools/call", {{"name", "cup_warmer"}, {"arguments", arguments}}, 90), sid));
+        };
+
+        settings.mcp()->setMcpConfirmationLevel(1);
+        QVERIFY(!switchOn({}).contains("needs_confirmation"));
+        QCOMPARE(switched, 1);
+
+        settings.mcp()->setMcpConfirmationLevel(2);
+        const QString asked = switchOn({});
+        QVERIFY2(asked.contains("needs_confirmation") && asked.contains("Change the cup warmer"),
+                 qPrintable(asked));
+        QCOMPARE(switched, 1);
+        switchOn({{"confirmed", true}});
+        QCOMPARE(switched, 2);
     }
 
     // Starting the machine is confirmed on the machine's own screen, and NOT a

@@ -82,6 +82,19 @@ class tst_Settings : public QObject {
 private:
     Settings m_settings;
 
+    static bool layoutHasType(const SettingsNetwork* net, const QString& type)
+    {
+        const QJsonObject zones = QJsonDocument::fromJson(net->layoutConfiguration().toUtf8())
+                                      .object().value(QStringLiteral("zones")).toObject();
+        for (const QJsonValue& zone : zones) {
+            for (const QJsonValue& item : zone.toArray()) {
+                if (item.toObject().value(QStringLiteral("type")).toString() == type)
+                    return true;
+            }
+        }
+        return false;
+    }
+
     // Saved originals — restored in cleanup() regardless of test outcome
     double m_origTargetWeight;
     QVariantMap m_origCustomFontSizes;
@@ -257,6 +270,28 @@ private slots:
         // An unrecognised current mode still advances somewhere reachable rather than
         // sticking, so a corrupt stored value cannot freeze the control.
         QCOMPARE(SettingsGraph::nextRightAxisMode(QStringLiteral("sideways")), weight);
+    }
+
+    void stepEndingsStartFromAdvancedCurvesThenStandAlone()
+    {
+        QSettings raw(Settings::testQSettingsPath(), QSettings::IniFormat);
+        const QString endings = QStringLiteral("graph/showStepEndings");
+        const QString advanced = QStringLiteral("shotReview/advancedMode");
+        const QVariant originalEndings = raw.value(endings);
+        const QVariant originalAdvanced = raw.value(advanced);
+        const auto restore = qScopeGuard([&] {
+            originalEndings.isValid() ? raw.setValue(endings, originalEndings) : raw.remove(endings);
+            originalAdvanced.isValid() ? raw.setValue(advanced, originalAdvanced) : raw.remove(advanced);
+        });
+
+        for (const bool wasAdvanced : {true, false}) {
+            raw.remove(endings);
+            raw.setValue(advanced, wasAdvanced);
+            QCOMPARE(SettingsGraph().showStepEndings(), wasAdvanced);
+
+            SettingsGraph().setAdvancedMode(!wasAdvanced);
+            QCOMPARE(SettingsGraph().showStepEndings(), wasAdvanced);
+        }
     }
 
     void steamGraphVisibilityKeepsItsPersistedKeys()
@@ -574,6 +609,26 @@ private slots:
     void steamTemperatureRoundTrip() {
         m_settings.brew()->setSteamTemperature(155.0);
         QCOMPARE(m_settings.brew()->steamTemperature(), 155.0);
+    }
+
+    void milkTargetIsOffBelowItsRange() {
+        QCOMPARE(m_settings.brew()->milkTargetC(), 60.0);
+        m_settings.brew()->setMilkTargetC(95.0);
+        QCOMPARE(m_settings.brew()->milkTargetC(), 85.0);
+        m_settings.brew()->setMilkTargetC(29.0);
+        QCOMPARE(m_settings.brew()->milkTargetC(), 0.0);
+
+        m_settings.brew()->setMilkTargetC(31.0);
+        m_settings.brew()->stepMilkTargetC(-1.0);
+        m_settings.brew()->stepMilkTargetC(-1.0);
+        QCOMPARE(m_settings.brew()->milkTargetC(), 30.0);
+
+        m_settings.brew()->setMilkTargetC(65.0);
+        const auto steam = SettingsSerializer::exportToJson(&m_settings, false)["steam"].toObject();
+        m_settings.brew()->setMilkTargetC(0.0);
+        SettingsSerializer::importFromJson(&m_settings, QJsonObject{{"steam",
+            QJsonObject{{"milkTargetC", steam["milkTargetC"]}}}});
+        QCOMPARE(m_settings.brew()->milkTargetC(), 65.0);
     }
 
     void scaleAddressRoundTrip() {
@@ -2099,7 +2154,7 @@ private slots:
             "{\"type\":\"temperature\",\"id\":\"t1\"}"
             "],\"bottomRight\":[]}}"));
 
-        QVERIFY(!net->hasItemType("settings"));
+        QVERIFY(!layoutHasType(net, "settings"));
         net->ensureSettingsAccessible();
 
         bool found = false;
@@ -2121,7 +2176,7 @@ private slots:
             "{\"type\":\"custom\",\"id\":\"c1\",\"action\":\"navigate:settings\"}"
             "],\"bottomRight\":[]}}"));
         net->ensureSettingsAccessible();
-        QVERIFY(!net->hasItemType("settings"));
+        QVERIFY(!layoutHasType(net, "settings"));
 
         net->setLayoutConfiguration(orig);
     }
@@ -2261,14 +2316,14 @@ private slots:
         // getLayoutObject() with a cold cache and reads from storage — which
         // under the old code WAS the injection path. These two lines are what
         // fail if the presence-gated inject is ever reinstated.
-        QVERIFY(!net->hasItemType("equipment"));
-        QVERIFY(!net->hasItemType("recipes"));
+        QVERIFY(!layoutHasType(net, "equipment"));
+        QVERIFY(!layoutHasType(net, "recipes"));
 
         // Fresh read from storage (a new app start) must leave them absent.
         Settings reloaded;
         SettingsNetwork* reloadedNet = reloaded.network();
-        QVERIFY(!reloadedNet->hasItemType("equipment"));
-        QVERIFY(!reloadedNet->hasItemType("recipes"));
+        QVERIFY(!layoutHasType(reloadedNet, "equipment"));
+        QVERIFY(!layoutHasType(reloadedNet, "recipes"));
     }
 
     // A layout saved before lowerMidBar existed has no key for it, and no read

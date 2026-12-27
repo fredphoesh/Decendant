@@ -324,6 +324,7 @@ private slots:
         const auto body = text.mid(start, end - start);
         const auto clear = body.lastIndexOf("m_device->clearCommandQueue()");
         QVERIFY(clear >= 0);
+        QVERIFY(body.indexOf("m_timingController->tare()") > clear);
         const auto release = body.indexOf("m_steamHeaterPolicy->espressoStarted()");
         QVERIFY(release > clear);
         const auto retry = body.indexOf("m_device->shotSettingsNeedRetry()", release);
@@ -380,7 +381,7 @@ private slots:
                          + QStringLiteral("/src/remote/steamservicesource.cpp"));
         QVERIFY(sourceFile.open(QIODevice::ReadOnly | QIODevice::Text));
         const QString sourceText = QString::fromUtf8(sourceFile.readAll());
-        QVERIFY2(sourceText.contains(QStringLiteral("setSteamHeaterOn(m_controller->steamHeaterOn())")),
+        QVERIFY2(sourceText.contains(QStringLiteral("setSteamHeaterOn(m_controller.steamHeaterOn())")),
                  "SteamService must project the canonical MainController heater-policy flag");
     }
 

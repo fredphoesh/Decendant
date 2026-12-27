@@ -19,6 +19,7 @@ QString scaleTypeId(ScaleType type) {
         case ScaleType::SoloBarista:     return QStringLiteral("solo_barista");
         case ScaleType::AtomheartEclair: return QStringLiteral("atomheart_eclair");
         case ScaleType::VariaAku:        return QStringLiteral("varia_aku");
+        case ScaleType::Integrated:      return QStringLiteral("integrated");
         case ScaleType::Timemore:        return QStringLiteral("timemore");
         case ScaleType::Unknown:         return QString();
     }
@@ -42,6 +43,7 @@ QString scaleTypeName(ScaleType type) {
         case ScaleType::SoloBarista:     return QStringLiteral("Solo Barista");
         case ScaleType::AtomheartEclair: return QStringLiteral("Atomheart Eclair");
         case ScaleType::VariaAku:        return QStringLiteral("Varia Aku");
+        case ScaleType::Integrated:      return QStringLiteral("Built-in Scale");
         case ScaleType::Timemore:        return QStringLiteral("Timemore");
         case ScaleType::Unknown:         return QStringLiteral("Unknown");
     }
@@ -49,20 +51,14 @@ QString scaleTypeName(ScaleType type) {
 }
 
 namespace {
-// All real (non-Unknown) scale types. Shared by normalizeScaleTypeId(),
-// isCanonicalScaleTypeId() and scaleTypeNameForId() so they cannot drift apart as
-// types are added — duplicating this list is how that would happen.
-//
-// Note the three do NOT accept the same inputs: normalizeScaleTypeId() also maps
-// legacy DISPLAY NAMES to ids, while the other two match ids only. That is
-// deliberate (an id is a key; a display name is not), so "agree on the type list"
-// is the invariant here, not "accept the same strings".
+// The one list of real scale types, so the three lookups below cannot drift apart.
 constexpr ScaleType kAll[] = {
     ScaleType::DecentScale, ScaleType::DecentScaleWifi, ScaleType::DecentScaleUsb,
     ScaleType::Acaia, ScaleType::AcaiaPyxis, ScaleType::Felicita, ScaleType::Skale,
     ScaleType::HiroiaJimmy, ScaleType::Bookoo, ScaleType::SmartChef,
     ScaleType::Difluid, ScaleType::EurekaPrecisa, ScaleType::SoloBarista,
-    ScaleType::AtomheartEclair, ScaleType::VariaAku, ScaleType::Timemore,
+    ScaleType::AtomheartEclair, ScaleType::VariaAku, ScaleType::Integrated,
+    ScaleType::Timemore,
 };
 }  // namespace
 
@@ -70,11 +66,10 @@ QString normalizeScaleTypeId(const QString& typeOrName) {
     if (typeOrName.isEmpty()) return typeOrName;
 
     for (ScaleType t : kAll) {
-        if (typeOrName == scaleTypeId(t)) return typeOrName;        // already a canonical id
-        if (typeOrName == scaleTypeName(t)) return scaleTypeId(t);  // legacy display name -> id
+        if (typeOrName == scaleTypeId(t)) return typeOrName;
+        if (typeOrName == scaleTypeName(t)) return scaleTypeId(t);
     }
 
-    // Unrecognized (e.g. a future custom value) — return unchanged so nothing is destroyed.
     return typeOrName;
 }
 
@@ -83,7 +78,7 @@ bool isCanonicalScaleTypeId(const QString& typeId) {
     for (ScaleType t : kAll) {
         if (typeId == scaleTypeId(t)) return true;
     }
-    return false;  // "flow" (FlowScale), "" (ScaleDevice base), or anything unrecognized
+    return false;
 }
 
 QString scaleTypeNameForId(const QString& typeId) {

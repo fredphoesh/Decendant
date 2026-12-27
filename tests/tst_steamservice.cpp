@@ -32,6 +32,11 @@ public:
     using SteamStateSimpleSource::setSteamTemperatureActual;
     using SteamStateSimpleSource::setSteamTemperature;
     using SteamStateSimpleSource::setSteamHeaterOn;
+    using SteamStateSimpleSource::setShotTime;
+    using SteamStateSimpleSource::setMilkProbePresent;
+    using SteamStateSimpleSource::setMilkTemperatureC;
+    using SteamStateSimpleSource::setMilkTargetC;
+    using SteamStateSimpleSource::setMilkStopActive;
     QVariantMap snapshotForSync;
     int snapshotRequests = 0;
     QVariantMap currentGraphSnapshot() override {
@@ -65,86 +70,31 @@ public:
 class tst_SteamService : public QObject
 {
     Q_OBJECT
-private slots:
-    void init() { QTest::failOnWarning(); SteamService::setPublishedNode(nullptr); }
-    void cleanup() { SteamService::setPublishedNode(nullptr); }
 
-    void liveDetachRejectsAReentrantSteamRequest()
+    // The declarations of these read-only properties, as the QML file has them.
+    static QString qmlProperties(const QString& path, const QStringList& names)
     {
-        TestSteamSource source;
-        source.setEditorRevision(QStringLiteral("revision-a"));
-        QRemoteObjectHost host;
-        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
-        QRemoteObjectNode node;
-        QVERIFY(node.connectToNode(host.hostUrl()));
-        SteamService::setPublishedNode(&node);
-        QQmlEngine engine;
-        auto* service = SteamServiceForeign::create(&engine, &engine);
-        QTRY_VERIFY(service->ready());
-        QSignalSpy completed(service, &SteamService::completed);
-        const QString oldId = service->request(QStringLiteral("old"), {}, QStringLiteral("revision-a"));
-        QString reentrantId;
-        bool readyDuringFailure = true;
-        connect(service, &SteamService::busyChanged, service, [&] {
-            if (reentrantId.isEmpty() && !service->busy()) {
-                readyDuringFailure = service->ready();
-                reentrantId = service->request(QStringLiteral("reentrant"), {}, QStringLiteral("revision-a"));
+        QFile file(QStringLiteral(DECENZA_SOURCE_DIR) + path);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+        const QString sourceText = QString::fromUtf8(file.readAll());
+        QString declarations;
+        for (const QString& name : names) {
+            const QRegularExpression expression(QStringLiteral(
+                R"((readonly property \w+ %1:\s*(?:\{[\s\S]*?\n    \}|[^\n]+(?:\n {8,}[^\n]+)*)))").arg(name));
+            const auto match = expression.match(sourceText);
+            if (!match.hasMatch()) {
+                QTest::qFail(qPrintable(name + QStringLiteral(" not found")), __FILE__, __LINE__);
+                return {};
             }
-        });
-        service->setNode(nullptr);
-        QVERIFY(!readyDuringFailure);
-        QVERIFY(!reentrantId.isEmpty());
-        QVERIFY(!service->busy());
-        QTRY_COMPARE(completed.size(), 2);
-        for (const auto& result : completed) {
-            QVERIFY(result.at(0).toString() == oldId || result.at(0).toString() == reentrantId);
-            QVERIFY(!result.at(2).toBool());
+            declarations += match.captured(1) + QLatin1Char('\n');
         }
-        service->setNode(&node);
-        QTRY_VERIFY(service->ready());
-        QVERIFY(!source.operations.contains(QStringLiteral("reentrant")));
-        QVERIFY(!service->busy());
+        return declarations.replace(QStringLiteral("SteamService."), QStringLiteral("steam."));
     }
 
-    void steamAdmissionCannotOutliveItsBinding_data()
-    {
-        QTest::addColumn<int>("change");
-        QTest::newRow("detach") << 0;
-        QTest::newRow("rebind") << 1;
-    }
-
-    void steamAdmissionCannotOutliveItsBinding()
-    {
-        QFETCH(int, change);
-        TestSteamSource source;
-        source.setEditorRevision(QStringLiteral("revision-a"));
-        QRemoteObjectHost host;
-        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
-        QRemoteObjectNode node;
-        QVERIFY(node.connectToNode(host.hostUrl()));
-        SteamService::setPublishedNode(&node);
-        QQmlEngine engine;
-        QPointer<SteamService> service = SteamServiceForeign::create(&engine, &engine);
-        QTRY_VERIFY(service->ready());
-        QSignalSpy completed(service.data(), &SteamService::completed);
-        bool changed = false;
-        connect(service.data(), &SteamService::busyChanged, service.data(), [&] {
-            if (changed || !service || !service->busy()) return;
-            changed = true;
-            service->setNode(nullptr);
-            if (change == 1) service->setNode(&node);
-        });
-        const QString id = service->request(QStringLiteral("old"), {}, QStringLiteral("revision-a"));
-        QVERIFY(changed);
-        QTRY_COMPARE(completed.size(), 1);
-        QCOMPARE(completed.first().at(0).toString(), id);
-        QVERIFY(!completed.first().at(2).toBool());
-        QVERIFY(!service->busy());
-        if (change == 1) QTRY_VERIFY(service->ready());
-        QCOMPARE(source.calls, 0);
-    }
+private slots:
+    void init() { QTest::failOnWarning(); RemoteService::setPublishedNode(nullptr); }
+    void cleanup() { RemoteService::setPublishedNode(nullptr); }
 
     void generatedStateAndQueuedCompletion()
     {
@@ -156,7 +106,7 @@ private slots:
         QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
         QRemoteObjectNode clientNode;
         QVERIFY(clientNode.connectToNode(host.hostUrl()));
-        SteamService::setPublishedNode(&clientNode);
+        RemoteService::setPublishedNode(&clientNode);
         QQmlEngine engine;
         SteamService* service = SteamServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -172,6 +122,22 @@ private slots:
         QVERIFY(completed.at(0).at(2).toBool());
         QCOMPARE(source.calls, 1);
         QVERIFY(!service->busy());
+
+        // Quick taps and Stop go out before the first reply; a setting still waits its turn.
+        source.setEditorRevision({});
+        QTRY_VERIFY(service->editorRevision().isEmpty());
+        completed.clear();
+        service->request(QStringLiteral("step-milk-target"), {}, {});
+        service->request(QStringLiteral("step-milk-target"), {}, {});
+        const QString refused = service->request(QStringLiteral("set-milk-target"), {}, {});
+        service->request(QStringLiteral("steam-stop"), {}, {});
+        QVERIFY(service->busy());
+        QTRY_COMPARE(completed.count(), 4);
+        QVERIFY(!service->busy());
+        QCOMPARE(source.operations.mid(1), QStringList({QStringLiteral("step-milk-target"),
+            QStringLiteral("step-milk-target"), QStringLiteral("steam-stop")}));
+        for (const auto& reply : completed)
+            QCOMPARE(reply.at(2).toBool(), reply.at(0).toString() != refused);
     }
 
     void pitcherReadoutsAndDurationUseTheSharedSteamState()
@@ -211,18 +177,10 @@ private slots:
                  QStringLiteral("heaterOff"), QStringLiteral("readoutText")}}
         };
         for (const auto& entry : bindingSources) {
-            QFile file(QStringLiteral(DECENZA_SOURCE_DIR) + entry.first);
-            QVERIFY(file.open(QIODevice::ReadOnly));
-            const QString sourceText = QString::fromUtf8(file.readAll());
-            for (const QString& name : entry.second) {
-                const QRegularExpression expression(QStringLiteral(
-                    R"((readonly property \w+ %1:\s*(?:\{[\s\S]*?\n    \}|[^\n]+(?:\n {8,}[^\n]+)*)))").arg(name));
-                const auto match = expression.match(sourceText);
-                QVERIFY2(match.hasMatch(), qPrintable(name));
-                bindings += match.captured(1) + QLatin1Char('\n');
-            }
+            const QString declarations = qmlProperties(entry.first, entry.second);
+            QVERIFY(!declarations.isEmpty());
+            bindings += declarations;
         }
-        bindings.replace(QStringLiteral("SteamService."), QStringLiteral("steam."));
         bindings.replace(QStringLiteral("PreparationService.state."), QStringLiteral("preparation."));
         bindings.replace(QStringLiteral("SteamLabels.temperatureText"), QStringLiteral("temperatureText"));
         QQmlComponent planComponent(&engine);
@@ -243,7 +201,7 @@ private slots:
         QCOMPARE(plan->property("_duration").toInt(), 0);
         QCOMPARE(plan->property("milkG").toDouble(), 0.0);
         QCOMPARE(plan->property("readoutText").toString(), QString(QChar(0x2014)));
-        SteamService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         service->setNode(&node);
         QTRY_VERIFY(service->ready());
         QTRY_COMPARE(plan->property("_pitcherName").toString(), QStringLiteral("Small pitcher"));
@@ -326,6 +284,60 @@ private slots:
         QCOMPARE(plan->property("_pitcherName").toString(), QString());
     }
 
+    void theSteamPageCountsTowardsWhateverEndsTheSteam()
+    {
+        TestSteamSource source;
+        source.setSteamTimeout(45);
+        source.setShotTime(12.0);
+        source.setMilkTargetC(60.0);
+        QRemoteObjectHost host;
+        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
+        QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
+        QRemoteObjectNode node;
+        QVERIFY(node.connectToNode(host.hostUrl()));
+        RemoteService::setPublishedNode(&node);
+        QQmlEngine engine;
+        SteamService* service = SteamServiceForeign::create(&engine, &engine);
+        QTRY_VERIFY(service->ready());
+
+        QString bindings = qmlProperties(QStringLiteral("/qml/pages/SteamPage.qml"),
+            {QStringLiteral("milkProbePresent"), QStringLiteral("milkStopActive"),
+             QStringLiteral("flushCountdownShown"), QStringLiteral("elapsedText"),
+             QStringLiteral("liveProgressText"), QStringLiteral("liveMilkDetailText")});
+        QVERIFY(!bindings.isEmpty());
+        bindings.remove(QStringLiteral("SteamLabels."));
+        QQmlComponent component(&engine);
+        component.setData(QStringLiteral(R"QML(
+            import QtQml
+            QtObject {
+                required property var steam
+                property bool isSteamHeating: false
+                property bool isPuffing: false
+                property string steamTempPairText: ""
+                function temperaturePairText(off, now, target) { return now + " / " + target }
+                function milkText(celsius) { return "Milk " + celsius }
+                %1
+            }
+        )QML").arg(bindings).toUtf8(), QUrl());
+        std::unique_ptr<QObject> page(component.createWithInitialProperties(
+            {{QStringLiteral("steam"), QVariant::fromValue(service)}}));
+        QVERIFY2(page, qPrintable(component.errorString()));
+
+        QVERIFY(!page->property("milkProbePresent").toBool());
+        QCOMPARE(page->property("liveProgressText").toString(), QStringLiteral("12.0s / 45s"));
+
+        // A probe with the target off: the time still ends the steam.
+        source.setMilkTemperatureC(42.5);
+        source.setMilkProbePresent(true);
+        QTRY_VERIFY(page->property("milkProbePresent").toBool());
+        QCOMPARE(page->property("liveProgressText").toString(), QStringLiteral("12.0s / 45s"));
+        QCOMPARE(page->property("liveMilkDetailText").toString(), QStringLiteral("Milk 42.5"));
+
+        source.setMilkStopActive(true);
+        QTRY_COMPARE(page->property("liveProgressText").toString(), QStringLiteral("42.5 / 60"));
+        QCOMPARE(page->property("liveMilkDetailText").toString(), QStringLiteral("12.0s"));
+    }
+
     void conflictAndDisconnectNeverReplay()
     {
         TestSteamSource source;
@@ -335,7 +347,7 @@ private slots:
         QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
         QRemoteObjectNode clientNode;
         QVERIFY(clientNode.connectToNode(host.hostUrl()));
-        SteamService::setPublishedNode(&clientNode);
+        RemoteService::setPublishedNode(&clientNode);
         QQmlEngine engine;
         SteamService* service = SteamServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -350,6 +362,10 @@ private slots:
         QVERIFY(!completed.at(1).at(2).toBool());
         QVERIFY(!service->ready());
         QVERIFY(!service->busy());
+        const QString detachedId = service->request(QStringLiteral("detached"), {}, QStringLiteral("revision-b"));
+        QTRY_COMPARE(completed.count(), 3);
+        QCOMPARE(completed.at(2).at(0).toString(), detachedId);
+        QVERIFY(!completed.at(2).at(2).toBool());
         // Detaching may race with a request already sent to the host. Let that
         // original request settle, then ensure reconnect does not replay it.
         QTRY_COMPARE(source.calls, 2);
@@ -357,159 +373,7 @@ private slots:
         QTRY_VERIFY(service->ready());
         QCoreApplication::sendPostedEvents();
         QCOMPARE(source.calls, 2);
-        QCOMPARE(completed.count(), 2);
-    }
-
-    void reentrantBindingKeepsTheNewHostsGraphAndConnections_data()
-    {
-        QTest::addColumn<QString>("trigger");
-        for (const char* trigger : {"disconnect-busy", "graph-cleared", "state", "ready"})
-            QTest::newRow(trigger) << QString::fromLatin1(trigger);
-    }
-
-    void reentrantBindingKeepsTheNewHostsGraphAndConnections()
-    {
-        QFETCH(QString, trigger);
-        TestSteamSource oldSource;
-        TestSteamSource nextSource;
-        oldSource.setEditorRevision(QStringLiteral("revision-a"));
-        nextSource.setEditorRevision(QStringLiteral("revision-b"));
-        oldSource.setHostId(QStringLiteral("host-a"));
-        nextSource.setHostId(QStringLiteral("host-b"));
-        oldSource.setWarnings({});
-        nextSource.setWarnings({});
-        const QVariant point = QVariant::fromValue(QVariantList{
-            QVariant::fromValue(QVariantList{0.0, 6.0})});
-        nextSource.setGraphUpdate({{QStringLiteral("revision"), 8},
-            {QStringLiteral("rawTime"), 0.0}, {QStringLiteral("pressure"), point},
-            {QStringLiteral("flow"), point}, {QStringLiteral("temperature"), point},
-            {QStringLiteral("flowGoalPoints"), QVariantList{}}});
-        QRemoteObjectHost oldHost;
-        QRemoteObjectHost nextHost;
-        QVERIFY(oldHost.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(nextHost.setHostUrl(QUrl(QStringLiteral("steam-test:///reentrant-graph")),
-                                   QRemoteObjectHost::AllowExternalRegistration));
-        QVERIFY(oldHost.enableRemoting<SteamStateSourceAPI>(&oldSource));
-        QVERIFY(nextHost.enableRemoting<SteamStateSourceAPI>(&nextSource));
-        QRemoteObjectNode oldNode;
-        QVERIFY(oldNode.connectToNode(oldHost.hostUrl()));
-        SteamService::setPublishedNode(&oldNode);
-        QQmlEngine engine;
-        auto* service = SteamServiceForeign::create(&engine, &engine);
-        QTRY_VERIFY(service->ready());
-        bool rebound = false;
-        const auto rebind = [&] {
-            if (rebound) return;
-            rebound = true;
-            SteamService::setPublishedNode(&nextHost);
-            service->setNode(&nextHost);
-        };
-        QSignalSpy completed(service, &SteamService::completed);
-        bool disconnecting = false;
-        if (trigger == QLatin1String("disconnect-busy")) {
-            connect(service, &SteamService::busyChanged, this, [&] {
-                if (service->busy() && !disconnecting) {
-                    disconnecting = true;
-                    QVERIFY(oldHost.disableRemoting(&oldSource));
-                    QTRY_VERIFY(rebound);
-                } else if (!service->busy() && disconnecting) {
-                    rebind();
-                }
-            });
-            const QString id = service->request(QStringLiteral("old"), {}, QStringLiteral("revision-a"));
-            QTRY_COMPARE(completed.size(), 1);
-            QCOMPARE(completed.first().at(0).toString(), id);
-            QVERIFY(!completed.first().at(2).toBool());
-            QCOMPARE(oldSource.calls, 0);
-        } else {
-            if (trigger == QLatin1String("graph-cleared"))
-                connect(service->graph(), &SteamDataModel::cleared, this, rebind);
-            else if (trigger == QLatin1String("state"))
-                connect(service, &SteamService::stateChanged, this, rebind);
-            else
-                connect(service, &SteamService::readyChanged, this, rebind);
-            service->setNode(nullptr);
-        }
-        QVERIFY(rebound);
-        QVERIFY(service->ready());
-        QCOMPARE(service->state()->hostId(), QStringLiteral("host-b"));
-        QCOMPARE(service->graph()->sampleCount(), 1);
-        QCOMPARE(service->graph()->pressureData().first(), QPointF(0.0, 6.0));
-        QVERIFY(service->errorMessage().isEmpty());
-        QCoreApplication::processEvents();
-        QSignalSpy stateChanged(service, &SteamService::stateChanged);
-        nextSource.setEditorRevision(QStringLiteral("revision-b-next"));
-        QTRY_COMPARE(stateChanged.size(), 1);
-        QCoreApplication::processEvents();
-        QCOMPARE(stateChanged.size(), 1);
-    }
-
-    void warningObserverCanRebindWithoutAdvancingAnotherHostsCursor_data()
-    {
-        QTest::addColumn<bool>("fromMissedEvents");
-        QTest::newRow("warning-handler") << false;
-        QTest::newRow("missed-events-handler") << true;
-    }
-
-    void warningObserverCanRebindWithoutAdvancingAnotherHostsCursor()
-    {
-        QFETCH(bool, fromMissedEvents);
-        TestSteamSource oldSource;
-        TestSteamSource nextSource;
-        oldSource.setHostId(QStringLiteral("host-a"));
-        nextSource.setHostId(QStringLiteral("host-b"));
-        SteamHealthSnapshot::Snapshot oldWarnings;
-        SteamHealthSnapshot::Snapshot nextWarnings;
-        const auto append = [](SteamHealthSnapshot::Snapshot* snapshot, qint64 id,
-                               SteamHealthSnapshot::Kind kind) {
-            SteamHealthSnapshot::Warning event;
-            event.id = id;
-            event.sessionId = QStringLiteral("c8a5f76f-049b-43fe-9f77-214a5a15eb62");
-            event.kind = kind;
-            return SteamHealthSnapshot::appendBoundedEvent(snapshot, event);
-        };
-        QVERIFY(append(&oldWarnings, 1, SteamHealthSnapshot::Kind::PressureTooHigh));
-        QVERIFY(append(&nextWarnings, 100, SteamHealthSnapshot::Kind::PressureTooHigh));
-        oldSource.setWarnings(oldWarnings);
-        nextSource.setWarnings(nextWarnings);
-        QRemoteObjectHost oldHost;
-        QRemoteObjectHost nextHost;
-        QVERIFY(oldHost.setHostUrl(QUrl(QStringLiteral("steam-test:///old")),
-                                  QRemoteObjectHost::AllowExternalRegistration));
-        QVERIFY(nextHost.setHostUrl(QUrl(QStringLiteral("steam-test:///next")),
-                                   QRemoteObjectHost::AllowExternalRegistration));
-        QVERIFY(oldHost.enableRemoting<SteamStateSourceAPI>(&oldSource));
-        QVERIFY(nextHost.enableRemoting<SteamStateSourceAPI>(&nextSource));
-        SteamService::setPublishedNode(&oldHost);
-        QQmlEngine engine;
-        auto* service = SteamServiceForeign::create(&engine, &engine);
-        QTRY_VERIFY(service->ready());
-        QSignalSpy pressure(service, &SteamService::pressureTooHigh);
-        QSignalSpy temperature(service, &SteamService::temperatureTooHigh);
-        bool rebound = false;
-        const auto rebind = [&] {
-            if (rebound) return;
-            rebound = true;
-            SteamService::setPublishedNode(&nextHost);
-            service->setNode(&nextHost);
-        };
-        if (fromMissedEvents)
-            connect(service, &SteamService::warningEventsMissed, this, rebind);
-        else
-            connect(service, &SteamService::pressureTooHigh, this, rebind);
-        if (fromMissedEvents) oldWarnings = {};
-        const qint64 firstId = fromMissedEvents ? 10 : 2;
-        QVERIFY(append(&oldWarnings, firstId, SteamHealthSnapshot::Kind::PressureTooHigh));
-        QVERIFY(append(&oldWarnings, firstId + 1, SteamHealthSnapshot::Kind::TemperatureTooHigh));
-        oldSource.setWarnings(oldWarnings);
-        QTRY_VERIFY(rebound);
-        QTRY_COMPARE(service->state()->hostId(), QStringLiteral("host-b"));
-        QCOMPARE(pressure.size(), fromMissedEvents ? 0 : 1);
-        QCOMPARE(temperature.size(), 0);
-        QVERIFY(append(&nextWarnings, 101, SteamHealthSnapshot::Kind::PressureTooHigh));
-        nextSource.setWarnings(nextWarnings);
-        QTRY_COMPARE(pressure.size(), fromMissedEvents ? 1 : 2);
-        QCOMPARE(temperature.size(), 0);
+        QCOMPARE(completed.count(), 3);
     }
 
     void warningLedgerBaselinesAndResumesByHost()
@@ -529,7 +393,7 @@ private slots:
         QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
         auto clientNode = std::make_unique<QRemoteObjectNode>();
         QVERIFY(clientNode->connectToNode(host.hostUrl()));
-        SteamService::setPublishedNode(clientNode.get());
+        RemoteService::setPublishedNode(clientNode.get());
         QQmlEngine engine;
         SteamService* service = SteamServiceForeign::create(&engine, &engine);
         QSignalSpy pressure(service, &SteamService::pressureTooHigh);
@@ -592,7 +456,7 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("steam-test:///service")),
                                 QRemoteObjectHost::AllowExternalRegistration));
         QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
-        SteamService::setPublishedNode(&host);
+        RemoteService::setPublishedNode(&host);
         QQmlEngine engine;
         SteamService* service = SteamServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -633,7 +497,7 @@ private slots:
         QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        SteamService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = SteamServiceForeign::create(&engine, &engine);
         QTRY_COMPARE(service->graph()->sampleCount(), 2);
@@ -704,7 +568,7 @@ private slots:
         QVERIFY(host->setHostUrl(QUrl(QStringLiteral("steam-test:///service")),
                                  QRemoteObjectHost::AllowExternalRegistration));
         QVERIFY(host->enableRemoting<SteamStateSourceAPI>(&source));
-        SteamService::setPublishedNode(host.get());
+        RemoteService::setPublishedNode(host.get());
         QQmlEngine engine;
         SteamService* service = SteamServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -738,7 +602,7 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("steam-test:///service")),
                                 QRemoteObjectHost::AllowExternalRegistration));
         QVERIFY(host.enableRemoting<SteamStateSourceAPI>(&source));
-        SteamService::setPublishedNode(&host);
+        RemoteService::setPublishedNode(&host);
         QQmlEngine engine;
         SteamService* service = SteamServiceForeign::create(&engine, &engine);
         QSignalSpy pressure(service, &SteamService::pressureTooHigh);

@@ -81,18 +81,12 @@ void SteamDataModel::clear() {
     m_rawTime = 0.0;
     m_dirty = false;
     m_rawTimeDirty = false;
-    const QPointer<SteamDataModel> guard(this);
     advanceRevision();
-    if (!guard) return;
 
     emit cleared();
-    if (!guard) return;
     emit maxTimeChanged();
-    if (!guard) return;
     emit rawTimeChanged();
-    if (!guard) return;
     emit flowGoalPointsChanged();
-    if (!guard) return;
 
     m_flushTimer->start();
 }
@@ -149,20 +143,14 @@ bool SteamDataModel::replaceSnapshot(qint64 revision, double rawTime,
     m_rawTimeDirty = false;
     m_dirty = false;
 
-    // This is a complete replacement: attached renderers see either the old
-    // graph or the entire new graph, never partial series from another revision.
+    // Renderers see the old graph or the whole new one, never series from mixed revisions.
     if (m_fastPressure) m_fastPressure->setPoints(m_pressurePoints);
     if (m_fastFlow) m_fastFlow->setPoints(m_flowPoints);
     if (m_fastTemperature) m_fastTemperature->setPoints(m_temperaturePoints);
-    const QPointer<SteamDataModel> guard(this);
     emit revisionChanged();
-    if (!guard) return true;
     if (maxChanged) emit maxTimeChanged();
-    if (!guard) return true;
     emit rawTimeChanged();
-    if (!guard) return true;
     if (goalsChanged) emit flowGoalPointsChanged();
-    if (!guard) return true;
     emit flushed();
     return true;
 }
@@ -205,15 +193,10 @@ bool SteamDataModel::appendSnapshot(qint64 baseRevision, qint64 revision, double
     append(m_fastPressure, pressure);
     append(m_fastFlow, flow);
     append(m_fastTemperature, temperature);
-    const QPointer<SteamDataModel> guard(this);
     emit revisionChanged();
-    if (!guard) return true;
     if (maxChanged) emit maxTimeChanged();
-    if (!guard) return true;
     if (timeChanged) emit rawTimeChanged();
-    if (!guard) return true;
     if (goalsChanged) emit flowGoalPointsChanged();
-    if (!guard) return true;
     emit flushed();
     return true;
 }
@@ -227,9 +210,7 @@ void SteamDataModel::advanceRevision()
 
 void SteamDataModel::onFlushTimerTick() {
     if (!m_dirty) return;
-    const QPointer<SteamDataModel> guard(this);
 
-    // Incrementally append new points to fast renderers
     if (m_fastPressure) {
         for (qsizetype i = m_lastFlushedPressure; i < m_pressurePoints.size(); ++i)
             m_fastPressure->appendPoint(m_pressurePoints[i].x(), m_pressurePoints[i].y());
@@ -246,30 +227,26 @@ void SteamDataModel::onFlushTimerTick() {
         m_lastFlushedTemp = m_temperaturePoints.size();
     }
 
-    // Goal points republished as a QML-bindable property — no series handshake needed.
     if (m_flowGoalDirty) {
         m_flowGoalDirty = false;
         emit flowGoalPointsChanged();
-        if (!guard) return;
     }
 
-    // Emit time change (deferred to flush tick to avoid per-sample signals)
+    // Deferred to the tick to avoid per-sample signals.
     if (m_rawTimeDirty) {
         m_rawTimeDirty = false;
         if (m_rawTime > m_maxTime) {
             m_maxTime = m_rawTime;
             emit maxTimeChanged();
-            if (!guard) return;
         }
         emit rawTimeChanged();
-        if (!guard) return;
     }
 
     m_dirty = false;
     emit flushed();
 }
 
-// --- Session summary accessors (skip first TRIM_SECONDS) ---
+// --- Session summary accessors ---
 
 double SteamDataModel::averagePressure() const {
     double sum = 0.0;

@@ -1,6 +1,5 @@
-// The profile-list delegate reads this file's `profileList` id; Bound makes it
-// statically resolvable. It declares both injected roles it uses, `modelData` and
-// `index`, required in the same edit -- without that, Bound stops role injection and
+// The profile-list delegate reads `profileList` and declares the injected roles it
+// uses (`modelData`, `index`) required: without that, Bound stops role injection and
 // every row renders blank at RUNTIME, silently.
 pragma ComponentBehavior: Bound
 
@@ -206,7 +205,6 @@ T.Page {
                     accessibleName: TranslationManager.translate("profileImport.updateAllChanged", "Update all profiles that have changed")
                     warning: true
                     visible: {
-                        // Only show if there are profiles with "different" status
                         var profiles = profileImportPage.availableProfiles
                         for (let i = 0; i < profiles.length; i++) {
                             if (profiles[i].status === "different") return true
@@ -311,7 +309,7 @@ T.Page {
                                     "qrc:/icons/warning.svg"
                             iconWidth: Theme.scaled(18)
                             iconHeight: Theme.scaled(18)
-                            iconColor: profileDelegate.isNew ? Theme.primaryColor :
+                            iconColor: profileDelegate.isNew ? Theme.primaryTextColor :
                                        profileDelegate.isIdentical ? Theme.successColor :
                                        Theme.warningButtonColor
                         }
@@ -328,7 +326,7 @@ T.Page {
                                 text: profileDelegate.profileData.format || "?"
                                 font.pixelSize: Theme.scaled(10)
                                 font.bold: true
-                                color: Theme.primaryContrastColor
+                                color: Theme.textOnFill(profileDelegate.profileData.format === "TCL" ? Theme.sourceBadgeBlueColor : Theme.sourceBadgeGreenColor)
                             }
                         }
 
@@ -435,7 +433,6 @@ T.Page {
         onAccepted: profileFileTransfer.start([selectedFolder], "profileFiles", {})
     }
 
-    // Duplicate dialog
     DecenzaDialog {
         id: duplicateDialog
         anchors.centerIn: parent
@@ -582,7 +579,6 @@ T.Page {
         }
     }
 
-    // Connections for signals
     Connections {
         target: ProfileImportService
 
@@ -618,7 +614,6 @@ T.Page {
             if (duplicateDialog.visible)
                 duplicateDialog.close()
             if (!profileImportPage.isIOS) {
-                // Refresh the profile status in the list
                 profileImportPage.rescan()
             }
         }
@@ -635,7 +630,6 @@ T.Page {
 
     }
 
-    // Bottom bar
     BottomBar {
         title: profileImportPage.pageTitle
         onBackClicked: AppShell.backRequested()

@@ -20,6 +20,7 @@
 #include "core/grinderaliases.h"
 #include "core/yieldspec.h"
 #include "models/shotdatamodel.h"
+#include "machine/frameexitreason.h"
 #include "profile/profile.h"
 #include "network/visualizeruploader.h"
 #include "network/beanbase_blob.h"
@@ -49,16 +50,11 @@
 #include <cmath>
 #include "core/dbutils.h"
 
-// Internal helpers (use12h, ProfileFrameInfo, AnalysisInputs,
-// profileFrameInfoFromJson, prepareAnalysisInputs) are declared in
-// shothistorystorage_internal.h and shared with shothistorystorage_serialize.cpp
-// and shothistorystorage_queries.cpp.
 using decenza::storage::detail::AnalysisInputs;
 using decenza::storage::detail::prepareAnalysisInputs;
 
 namespace {
 
-// The PORTAL columns shot save and shot-file import write identically.
 void bindPortalColumns(QSqlQuery& query, const PortalTailAnalyzer::PersistedSummary& summary,
                        const QString& mountingMode, const QString& weightSource, bool present)
 {
@@ -116,16 +112,24 @@ const QString ShotHistoryStorage::DB_CONNECTION_NAME = "ShotHistoryConnection";
 ShotHistoryStorage::ShotHistoryStorage(QObject* parent)
     : QObject(parent)
 {
+    // Pending and rejection state commits with the edit, so an open review needs
+    // the notification even when no upload or separate state write follows.
+    connect(this, &ShotHistoryStorage::shotMetadataUpdated, this,
+            [this](qint64 id, bool ok, ShotUploadChange change) {
+        if (ok && change != ShotUploadChange::None) emit decentUploadStateUpdated(id, true);
+    });
+    connect(this, &ShotHistoryStorage::shotPulledFromVisualizer, this,
+            [this](qint64 id, const QVariantMap&, const QVariantMap& written) {
+        if (!written.isEmpty()) emit decentUploadStateUpdated(id, true);
+    });
 }
 
 ShotHistoryStorage::~ShotHistoryStorage()
 {
     *m_destroyed = true;
-    // Stop the CRUD worker before members vanish. reset() runs ~SerialDbWorker,
-    // which quit()s (discarding queued-but-unstarted tasks) and wait()s for the
-    // single in-flight task to finish its DB work — all while `this` is still
-    // alive. The m_destroyed flag, set just above, suppresses that task's result
-    // callback so it can't touch a half-destroyed object.
+    // Stop the CRUD worker while `this` is still alive: ~SerialDbWorker discards
+    // queued tasks and waits for the in-flight one, whose result callback
+    // m_destroyed suppresses.
     m_dbWorker.reset();
     close();
 }
@@ -162,18 +166,8 @@ void ShotHistoryStorage::runDetachedDbThread(std::function<void()> body)
 
 bool ShotHistoryStorage::isDbWorkIdle() const
 {
-    // No worker means nothing was ever posted, which is idle by definition — the
-    // worker is created lazily on first use (runOnDbThread).
-    //
-    // The detached count is the other half, and it used to be missing: the nine
-    // read queries spawn one-shot threads that never go through m_dbWorker, so a
-    // caller that waited on this was told "idle" while a thread was mid-SELECT.
-    // initialize() used to start one itself (the distinct-value cache pre-warm),
-    // so EVERY user of this class had one running; that cache is gone, but the
-    // detached reads it exposed remain. It surfaced as tst_mcptools_write failing
-    // with `disk I/O error Unable to execute statement` — a test's QTemporaryDir
-    // deleting the .db out from under the previous test's still-running pre-warm,
-    // with the warning landing in whichever test happened to be running next.
+    // No worker means nothing was ever posted (it is created lazily). The read
+    // queries' one-shot threads bypass m_dbWorker, hence the detached count.
     return (!m_dbWorker || m_dbWorker->isIdle())
         && m_detachedDbThreads->load(std::memory_order_acquire) == 0;
 }
@@ -188,11 +182,8 @@ void ShotHistoryStorage::close()
     if (m_db.isOpen()) {
         m_db.close();
     }
-    // Drop THIS object's handle to the named connection BEFORE removing it.
-    // removeDatabase() warns ("connection is still in use, all queries will
-    // cease to work") when a live QSqlDatabase still references the connection
-    // — and the member m_db is exactly such a reference. Reset it to an
-    // invalid database first so removeDatabase runs cleanly.
+    // Release m_db's handle first: removeDatabase() warns "connection is still
+    // in use" while a live QSqlDatabase references the connection.
     m_db = QSqlDatabase();
     if (QSqlDatabase::contains(DB_CONNECTION_NAME)) {
         QSqlDatabase::removeDatabase(DB_CONNECTION_NAME);
@@ -256,9 +247,6 @@ bool ShotHistoryStorage::initialize(const QString& dbPath)
 
     DIAG_DEBUG(STORAGE, "ShotHistoryStorage") << "Initializing database at" << m_dbPath;
 
-    // Drop any existing connection (a re-initialize) cleanly first — close()
-    // resets m_db before removing so removeDatabase doesn't warn about a
-    // still-referenced connection.
     close();
 
     m_db = QSqlDatabase::addDatabase("QSQLITE", DB_CONNECTION_NAME);
@@ -270,18 +258,15 @@ bool ShotHistoryStorage::initialize(const QString& dbPath)
         return false;
     }
 
-    // Enable WAL mode for better concurrent access
     QSqlQuery pragma(m_db);
     pragma.exec("PRAGMA journal_mode=WAL");
     pragma.exec("PRAGMA foreign_keys=ON");
-    // No busy_timeout pragma here on purpose: Qt's SQLite driver already calls
-    // sqlite3_busy_timeout(5000) on every connection it opens, overridable only
-    // by a QSQLITE_BUSY_TIMEOUT connect option this app never sets. Setting it
-    // again would be redundant AND harmful — "PRAGMA busy_timeout = N" returns a
-    // row, and Qt leaves a row-returning statement un-reset, so this reused
-    // QSqlQuery would hold a read transaction open across createTables(),
-    // runMigrations() and the startup WAL checkpoint. foreign_keys returns no
-    // row, which is why ending on it leaves the connection clean.
+    // No busy_timeout pragma on purpose: Qt's SQLite driver already sets 5000 ms
+    // on every connection (qsql_sqlite.cpp:751, :828; QSQLITE_BUSY_TIMEOUT, never
+    // set here, overrides it). That pragma returns a row Qt leaves un-reset, so
+    // this reused QSqlQuery would hold a read transaction open across
+    // createTables(), runMigrations() and the startup WAL checkpoint.
+    // foreign_keys returns no row, which is why ending on it leaves it clean.
 
     if (!createTables()) {
         DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Failed to create tables";
@@ -293,8 +278,6 @@ bool ShotHistoryStorage::initialize(const QString& dbPath)
         return false;
     }
 
-    // Checkpoint any existing WAL data from previous sessions
-    // This ensures all data is in the main .db file
     QSqlQuery walQuery(m_db);
     if (walQuery.exec("PRAGMA wal_checkpoint(TRUNCATE)")) {
         DIAG_DEBUG(STORAGE, "ShotHistoryStorage") << "Startup WAL checkpoint completed";
@@ -320,12 +303,8 @@ bool ShotHistoryStorage::initialize(const QString& dbPath)
             DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Failed to count shots at startup:" << countQuery.lastError().text();
     }
 
-    // Seed lastSavedShotId with the newest stored shot so direct readers see
-    // a valid id immediately after an app restart. The review page's
-    // sticky-sync gate DEPENDS on this (it compares synchronously, no
-    // fallback); the Last Shot widget and MCP latest-shot tools keep their
-    // own most-recent-by-timestamp DB fallbacks and merely take the fast
-    // path now. Empty DB -> NULL -> 0 (unchanged).
+    // The review page's sticky-sync gate compares against this synchronously,
+    // with no fallback, right after a restart. Empty DB -> NULL -> 0.
     {
         QSqlQuery maxQuery(m_db);
         if (maxQuery.exec("SELECT MAX(id) FROM shots") && maxQuery.next())
@@ -340,19 +319,14 @@ bool ShotHistoryStorage::initialize(const QString& dbPath)
 
 #ifndef DECENZA_TESTING
     // After m_ready, deliberately: the census reads through its own connection
-    // on the worker, and queueing it earlier would only widen the window in
-    // which a reader could see a half-initialised object.
+    // on the worker, and queueing it earlier would widen the window in which a
+    // reader could see a half-initialised object.
     //
-    // Skipped in test builds, for a sharper reason than "tests don't need it". Posting here CREATES the FIFO
-    // worker and increments its outstanding count, and ~SerialDbWorker warns
-    // "those writes are being discarded" for anything still queued
-    // (core/dbutils.h). A read-only storage never created that worker before,
-    // so the warning was unreachable; arming it on every initialize() would
-    // make a census that writes NOTHING claim a user lost writes, and would
-    // race QTest::failOnWarning() in every test that constructs a storage and
-    // lets it fall out of scope without draining. The failure would surface
-    // named "ShotHistoryStorageWorker", in whichever test happened to be
-    // running — see the same hazard documented in tst_coffeebags.cpp.
+    // Skipped in test builds: posting CREATES the FIFO worker, and
+    // ~SerialDbWorker warns "those writes are being discarded" for anything
+    // still queued (core/dbutils.h). A census that writes nothing would then
+    // trip QTest::failOnWarning() in any test whose storage falls out of scope
+    // undrained — the hazard documented in tst_coffeebags.cpp.
     logGrinderCensus();
     recheckGrindBadgesOnce();
 #endif
@@ -575,8 +549,7 @@ const QStringList& legacyShotBeanColumns()
     return columns;
 }
 
-// A legacy shot row's recorded bean; `valueOf(column)` reads one of
-// legacyShotBeanColumns().
+// `valueOf(column)` reads one of legacyShotBeanColumns().
 CoffeeBag legacyShotBean(const std::function<QVariant(const QString&)>& valueOf, QString* beanNotes)
 {
     QVariantMap shot;
@@ -587,7 +560,6 @@ CoffeeBag legacyShotBean(const std::function<QVariant(const QString&)>& valueOf,
     return CoffeeBag::fromVariantMap(CoffeeBagStorage::bagFieldsFromShotFields(shot));
 }
 
-// A saved or imported shot's typed bean. The Bean Base id follows the blob.
 template <typename Shot>
 CoffeeBag typedShotBean(const Shot& shot, const QString& beanBrand, const QString& beanType,
                         const QString& beverageType)
@@ -691,11 +663,8 @@ bool ShotHistoryStorage::runMigrations()
     if (!query.exec("CREATE TABLE IF NOT EXISTS bag_grind_notice (id INTEGER PRIMARY KEY CHECK(id = 1))"))
         DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Failed to create bag_grind_notice:" << query.lastError().text();
 
-    // Helper: check if a column exists in a table
-    // Returns nullopt when the PRAGMA itself failed — "I could not find out" is
-    // not "the column is absent". Collapsing the two let a busy/locked database
-    // report a present column as missing, which then decided a migration's
-    // behaviour with no way to tell that it had guessed.
+    // nullopt when the PRAGMA failed: "could not find out" (a busy or locked
+    // database) is not "absent".
     auto columnPresent = [&](const QString& table, const QString& column) -> std::optional<bool> {
         QSqlQuery q(m_db);
         if (!q.exec(QString("PRAGMA table_info(%1)").arg(table))) {
@@ -710,7 +679,6 @@ bool ShotHistoryStorage::runMigrations()
         return false;
     };
 
-    // Columns and required schema statements share the version-stamp transaction.
     struct NewColumn { QString table, name, type; };
     auto addColumns = [&](int version, const char* label, const QList<NewColumn>& columns,
                           const char* untilComplete, const QStringList& extraStatements = {}) {
@@ -1238,6 +1206,38 @@ bool ShotHistoryStorage::runMigrations()
         }
     }
 
+    // Migration 57 (limit-visualizer-bag-import): the first bag sync used to
+    // import every bag Visualizer had, putting years of old coffee in the
+    // inventory. Remove those nobody touched. A later arrival was new on
+    // Visualizer and stays, but nothing records when that import ran: ten or
+    // more untouched bags within three days are taken for it (one of 84 bags is
+    // known to have ended within 56 hours), and fewer are left alone. A pull
+    // that changes no field leaves updated_at alone, so it still equals
+    // created_at on these.
+    if (currentVersion == 56) {
+        const QString unused = QStringLiteral(
+            "WITH unused AS (SELECT b.id, b.created_at FROM coffee_bags b "
+            "WHERE IFNULL(b.visualizer_bag_id, '') != '' AND b.in_inventory = 1 "
+            "AND b.last_used IS NULL AND b.updated_at = b.created_at "
+            "AND NOT EXISTS (SELECT 1 FROM recipes r WHERE r.bag_id = b.id) "
+            "AND NOT EXISTS (SELECT 1 FROM bean_values v JOIN shots s ON s.bean_values_id = v.id "
+            "WHERE v.bag_id = b.id)), "
+            "import AS (SELECT id FROM unused WHERE created_at < (SELECT MIN(created_at) FROM unused) + 3 * 86400) "
+            "SELECT id FROM import WHERE (SELECT COUNT(*) FROM import) >= 10");
+        int removed = 0;
+        if (query.exec(QStringLiteral("SELECT COUNT(*) FROM (%1)").arg(unused)) && query.next())
+            removed = query.value(0).toInt();
+        addColumns(57, "migration 57 unused Visualizer bags", {},
+                   "Until it completes, old Visualizer bags stay in the inventory",
+                   {QStringLiteral("CREATE TEMP TABLE unused_bags AS %1").arg(unused),
+                    QStringLiteral("DELETE FROM bean_values WHERE bag_id IN (SELECT id FROM unused_bags)"),
+                    QStringLiteral("DELETE FROM coffee_bags WHERE id IN (SELECT id FROM unused_bags)"),
+                    QStringLiteral("DROP TABLE unused_bags")});
+        if (currentVersion == 57 && removed > 0)
+            DIAG_INFO(STORAGE, "ShotHistoryStorage") << "removed" << removed
+                << "unused bag(s) an earlier version imported from Visualizer; they are unchanged there";
+    }
+
     m_schemaVersion = currentVersion;
     return true;
 }
@@ -1255,7 +1255,8 @@ QJsonObject ShotHistoryStorage::pointsToJsonObject(const QVector<QPointF>& point
     return obj;
 }
 
-QByteArray ShotHistoryStorage::compressSampleData(ShotDataModel* shotData, const QString& phaseSummariesJson)
+QByteArray ShotHistoryStorage::compressSampleData(ShotDataModel* shotData, const QString& phaseSummariesJson,
+                                                  double targetWeightAtStop)
 {
     QJsonObject root;
 
@@ -1278,21 +1279,20 @@ QByteArray ShotHistoryStorage::compressSampleData(ShotDataModel* shotData, const
     root["conductanceDerivative"] = pointsToJsonObject(shotData->conductanceDerivativeData());
     root["waterDispensed"] = pointsToJsonObject(shotData->waterDispensedData());
 
-    // Weight data - store cumulative weight for history
     root["weight"] = pointsToJsonObject(shotData->cumulativeWeightData());
-    // Also store flow rate from scale for future graph display
     root["weightFlow"] = pointsToJsonObject(shotData->weightData());
-    // Weight-based flow rate (g/s) for visualizer export
+    // (g/s) for Visualizer export
     root["weightFlowRate"] = pointsToJsonObject(shotData->weightFlowRateData());
     root["weightFlowRateRaw"] = pointsToJsonObject(shotData->weightFlowRateRawData());
 
-    // Phase summaries for UI display (pre-computed by saveShot() via computePhaseSummaries)
     if (!phaseSummariesJson.isEmpty()) {
         root["phaseSummaries"] = QJsonDocument::fromJson(phaseSummariesJson.toUtf8()).array();
     }
+    if (targetWeightAtStop > 0)
+        root["targetWeightAtStop"] = targetWeightAtStop;
 
     QByteArray json = QJsonDocument(root).toJson(QJsonDocument::Compact);
-    return qCompress(json, 9);  // Max compression
+    return qCompress(json, 9);
 }
 
 void ShotHistoryStorage::decompressSampleData(const QByteArray& blob, ShotRecord* record,
@@ -1357,21 +1357,16 @@ void ShotHistoryStorage::decompressSampleData(const QByteArray& blob, ShotRecord
     if (root.contains("weightFlowRateRaw"))
         record->weightFlowRateRaw = arrayToPoints(root["weightFlowRateRaw"].toObject());
 
-    // Phase summaries (stored as JSON array in the compressed blob)
     if (root.contains("phaseSummaries")) {
         record->phaseSummariesJson = QString::fromUtf8(
             QJsonDocument(root["phaseSummaries"].toArray()).toJson(QJsonDocument::Compact));
     }
+    record->targetWeightAtStop = root["targetWeightAtStop"].toDouble();
 
-    // Resistance, conductance, Darcy resistance and the conductance derivative
-    // are pure functions of pressure/flow — recompute them unconditionally from
-    // this shot's own samples rather than trusting whatever formula produced the
-    // stored values (recompute-shot-curves-on-load). computeDerivedCurves()
-    // no-ops below 3 samples, leaving whatever was just parsed above untouched.
-    //
-    // Table-driven (one row per curve) rather than four parallel snapshot/compare/
-    // write blocks, so a future curve added to this set can't get wired into some
-    // of the three spots (snapshot, compare, JSON-key write) while silently missing another.
+    // These curves are pure functions of pressure/flow, so recompute them rather
+    // than trust the formula that stored them (recompute-shot-curves-on-load).
+    // computeDerivedCurves() no-ops below 3 samples, keeping the parsed values.
+    // One row per curve, so a new curve cannot miss snapshot, compare or write.
     struct DerivedCurve {
         const char* jsonKey;
         QVector<QPointF>* field;
@@ -1476,19 +1471,14 @@ qint64 ShotHistoryStorage::saveShot(ShotDataModel* shotData,
 
     if (profile) {
         // A TITLE resolution only — see KbResolution::persistableId() for why a
-        // shape match must not be written to this column. Nothing regresses
-        // relative to main: a title-unresolvable profile stored an empty id
-        // there too, and the shape facts still reach the shot on load.
+        // shape match must not be written to this column.
         data.profileKbId = resolveProfileKb(*profile).persistableId();
     }
 
-    // Compute conductance derivative (post-shot Gaussian smoothing) before compression
+    // Post-shot Gaussian smoothing; the blob compressed below stores it.
     shotData->computeConductanceDerivative();
 
-    // Compute quality flags and phase summaries. Uses ShotSummarizer::getAnalysisFlags()
-    // for KB flag lookups and ShotAnalysis helpers for detection. Runs on the main
-    // thread before data is handed to the background save thread.
-    // Build a temporary ShotRecord from the live data to reuse the static helpers.
+    // On the main thread, before the data goes to the save thread.
     {
         ShotRecord tmpRecord;
         tmpRecord.pressure = shotData->pressureData();
@@ -1496,7 +1486,6 @@ qint64 ShotHistoryStorage::saveShot(ShotDataModel* shotData,
         tmpRecord.temperature = shotData->temperatureData();
         tmpRecord.weight = shotData->cumulativeWeightData();
 
-        // Extract phase markers into the record
         QVariantList tmpMarkers = shotData->phaseMarkersVariant();
         for (const QVariant& mv : tmpMarkers) {
             QVariantMap m = mv.toMap();
@@ -1509,24 +1498,17 @@ qint64 ShotHistoryStorage::saveShot(ShotDataModel* shotData,
             tmpRecord.phases.append(pm);
         }
 
-        // Compute phase summaries
         computePhaseSummaries(tmpRecord);
         data.phaseSummariesJson = tmpRecord.phaseSummariesJson;
 
-        // Compute all four quality badges via a single ShotAnalysis::analyzeShot
-        // pass and project the booleans from DetectorResults using the
-        // documented mapping. This unifies the save-time, load-time, and
-        // dialog/AI/MCP cascades on one pipeline — the cascade lives in exactly
-        // one place (analyzeShot's body). See docs/SHOT_REVIEW.md §4 for the
-        // full mapping table and decenza::deriveBadgesFromAnalysis (in
-        // history/shotbadgeprojection.h) for the projection rules.
+        // All four quality badges come from one ShotAnalysis::analyzeShot pass,
+        // the pipeline load time and the dialog/AI/MCP share. Mapping:
+        // docs/SHOT_REVIEW.md §4 and decenza::deriveBadgesFromAnalysis
+        // (history/shotbadgeprojection.h).
         const AnalysisInputs inputs = prepareAnalysisInputs(data.profileKbId, data.profileJson);
-        // Read the gate off AnalysisInputs rather than deriving it from the
-        // persisted id. The id is empty for a profile that resolved by SHAPE
-        // (change: resolve-profile-kb-by-shape) — a re-tuned copy of a
-        // documented profile, for which Arm 1's structural question is
-        // answerable. Deriving from the id would gate Arm 1 off for exactly
-        // the profiles this change exists to serve.
+        // The gate comes off AnalysisInputs, not the persisted id: the id is empty
+        // for a profile resolved by SHAPE (a re-tuned copy of a documented profile,
+        // resolve-profile-kb-by-shape), whose Arm 1 structural question is still answerable.
         const bool profileKbResolved = inputs.profileKbResolved;
         const auto analysis = ShotAnalysis::analyzeShot(
             tmpRecord.pressure, shotData->flowData(),
@@ -1548,11 +1530,10 @@ qint64 ShotHistoryStorage::saveShot(ShotDataModel* shotData,
         }
     }
 
-    // Compress sample data on main thread (reads QObject data vectors)
-    data.compressedSamples = compressSampleData(shotData, data.phaseSummariesJson);
+    // Main thread: reads the QObject's data vectors.
+    data.compressedSamples = compressSampleData(shotData, data.phaseSummariesJson, metadata.targetWeightAtStop);
     data.sampleCount = static_cast<int>(shotData->pressureData().size());
 
-    // Extract phase markers on main thread
     QVariantList markers = shotData->phaseMarkersVariant();
     for (const QVariant& markerVar : markers) {
         QVariantMap marker = markerVar.toMap();
@@ -1565,13 +1546,12 @@ qint64 ShotHistoryStorage::saveShot(ShotDataModel* shotData,
         data.phaseMarkers.append(pm);
     }
 
-    // Run DB work on background thread
     const QString dbPath = m_dbPath;
     auto destroyed = m_destroyed;
     runOnDbThread([this, dbPath, ownedData = std::move(data), destroyed]() {
         qint64 shotId = saveShotStatic(dbPath, ownedData);
 
-        // Capture only the fields needed for logging (avoid copying the large compressedSamples blob)
+        // Only what the log needs, not the large compressedSamples blob.
         const QString shotUuid = ownedData.uuid;
         QString profileName = ownedData.profileName;
         double shotDuration = ownedData.duration;
@@ -1618,20 +1598,15 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
     withTempDb(dbPath, "shs_save", [&](QSqlDatabase& db) {
         // A transient SQLITE_BUSY/locked from a concurrent writer (the post-shot
         // bags_update stamp, reconciliation drain, daily backup, WAL checkpoint)
-        // must not drop a real shot. BEGIN IMMEDIATE (below) lets busy_timeout
-        // absorb that contention; the retry loop is a backstop for the rare case a
-        // writer is held past busy_timeout — retry the transaction before giving up.
-        // attemptSave runs one full INSERT transaction. Returns true on commit;
-        // on a lock-induced failure it sets `locked` so the caller retries.
+        // must not drop a real shot; the retry loop below backstops a writer held
+        // past busy_timeout.
         auto attemptSave = [&](bool& locked) -> bool {
             shotId = -1;
             locked = false;
-            // BEGIN IMMEDIATE takes the write lock up front. db.transaction()'s plain
-            // BEGIN is DEFERRED — it acquires a read lock first, so the INSERT then has
-            // to upgrade while a concurrent writer (e.g. the post-shot bags_update bag
-            // stamp) holds the lock, and SQLite returns SQLITE_BUSY immediately without
-            // waiting out busy_timeout (deadlock avoidance). With IMMEDIATE the busy
-            // handler rides out the brief writer, so the lock no longer surfaces.
+            // BEGIN IMMEDIATE takes the write lock up front. db.transaction()'s
+            // DEFERRED BEGIN would have the INSERT upgrade a read lock, which SQLite
+            // refuses with SQLITE_BUSY at once instead of waiting out busy_timeout
+            // (deadlock avoidance).
             QSqlQuery beginQuery(db);
             if (!beginQuery.exec(QStringLiteral("BEGIN IMMEDIATE"))) {
                 locked = isSqliteLockError(beginQuery.lastError());
@@ -1696,9 +1671,8 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
             query.bindValue(":final_weight", data.finalWeight);
             query.bindValue(":dose_weight", data.doseWeight);
             query.bindValue(":bean_values_id", beanValuesId > 0 ? QVariant(beanValuesId) : QVariant());
-            // Grinder identity (brand/model/burrs) is no longer snapshotted on the
-            // shot — it resolves through equipment_id to the package's immutable
-            // grinder item (migration 23). Only the per-shot dial-in is stored.
+            // Grinder identity resolves through equipment_id to the package's
+            // immutable grinder item (migration 23); only the dial-in is stored.
             query.bindValue(":grinder_setting", data.grinderSetting);
             query.bindValue(":equipment_id", data.equipmentId > 0 ? QVariant(data.equipmentId) : QVariant());
             query.bindValue(":rpm", data.rpm > 0 ? QVariant(data.rpm) : QVariant());
@@ -1722,18 +1696,18 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
             // multiplier and 1.0 is, so "unknown" needs its own value.
             query.bindValue(":flow_calibration",
                             data.flowCalibration > 0 ? QVariant(data.flowCalibration) : QVariant());
-            query.bindValue(":profile_kb_id", data.profileKbId.isEmpty() ? QVariant() : data.profileKbId);
+            query.bindValue(":profile_kb_id", nullIfEmpty(data.profileKbId));
             query.bindValue(":channeling_detected", data.channelingDetected ? 1 : 0);
             query.bindValue(":grind_issue_detected", data.grindIssueDetected ? 1 : 0);
             query.bindValue(":skip_first_frame_detected", data.skipFirstFrameDetected ? 1 : 0);
             query.bindValue(":pour_truncated_detected", data.pourTruncatedDetected ? 1 : 0);
             query.bindValue(":stopped_by", data.stoppedBy);
             query.bindValue(":recipe_id", data.recipeId > 0 ? QVariant(data.recipeId) : QVariant());
-            query.bindValue(":steam_json", data.steamJson.isEmpty() ? QVariant() : data.steamJson);
+            query.bindValue(":steam_json", nullIfEmpty(data.steamJson));
             const QString waterSpec = ShotWaterResult::fromJson(data.hotWaterResultJson)
                 .specWithCapturedTarget(data.hotWaterJson);
-            query.bindValue(":hot_water_json", waterSpec.isEmpty() ? QVariant() : waterSpec);
-            query.bindValue(":hot_water_result_json", data.hotWaterResultJson.isEmpty() ? QVariant() : data.hotWaterResultJson);
+            query.bindValue(":hot_water_json", nullIfEmpty(waterSpec));
+            query.bindValue(":hot_water_result_json", nullIfEmpty(data.hotWaterResultJson));
             bindPortalColumns(query, data.portalSummary, data.portalMountingMode, data.weightSource,
                               data.portalPresent);
 
@@ -1747,7 +1721,6 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
 
             shotId = query.lastInsertId().toLongLong();
 
-            // Insert compressed sample data
             query.prepare("INSERT INTO shot_samples (shot_id, sample_count, data_blob) VALUES (:id, :count, :blob)");
             query.bindValue(":id", shotId);
             query.bindValue(":count", data.sampleCount);
@@ -1761,7 +1734,6 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
                 return false;
             }
 
-            // Insert phase markers
             for (const HistoryPhaseMarker& pm : data.phaseMarkers) {
                 query.prepare(R"(
                     INSERT INTO shot_phases (shot_id, time_offset, label, frame_number, is_flow_mode, transition_reason)
@@ -1776,12 +1748,10 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
                 query.exec();  // Non-critical if markers fail
             }
 
-            // COMMIT. On a transient lock SQLite keeps the transaction staged, so
-            // retry the COMMIT itself rather than rolling back — a ROLLBACK here
-            // would discard the inserted row + sample blob + phase markers and force
-            // the outer loop to redo the whole insert. (Rare in WAL after BEGIN
-            // IMMEDIATE; only a non-lock error or exhausting the commit retries
-            // falls through to ROLLBACK + a full-transaction retry.)
+            // On a transient lock SQLite keeps the transaction staged, so retry the
+            // COMMIT itself: a ROLLBACK would discard the row, samples and markers.
+            // Only a non-lock error or exhausted retries falls through to ROLLBACK
+            // and a full-transaction retry.
             QSqlQuery commitQuery(db);
             for (int commitTry = 1; !commitQuery.exec(QStringLiteral("COMMIT")); ++commitTry) {
                 const bool commitLocked = isSqliteLockError(commitQuery.lastError());
@@ -1796,15 +1766,12 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
                 QThread::msleep(static_cast<unsigned long>(50 * commitTry));
             }
 
-            // Checkpoint WAL
             QSqlQuery walQuery(db);
             walQuery.exec("PRAGMA wal_checkpoint(PASSIVE)");
             return true;
         };
 
-        // Retry only a lock-induced miss; success or a real error (constraint,
-        // etc.) exits immediately. Short escalating backoff lets the competing
-        // writer finish before the next attempt.
+        // Escalating backoff lets the competing writer finish first.
         for (int attempt = 1; attempt <= 4; ++attempt) {
             bool locked = false;
             if (attemptSave(locked) || !locked)
@@ -1818,7 +1785,8 @@ qint64 ShotHistoryStorage::saveShotStatic(const QString& dbPath, const ShotSaveD
     return shotId;
 }
 
-void ShotHistoryStorage::requestUpdateVisualizerInfo(qint64 shotId, const QString& visualizerId, const QString& visualizerUrl)
+void ShotHistoryStorage::requestUpdateVisualizerInfo(qint64 shotId, const QString& visualizerId, const QString& visualizerUrl,
+                                                      qint64 sentSeq, qint64 sentValuesId)
 {
     if (!m_ready) {
         emit visualizerInfoUpdated(shotId, false);
@@ -1827,15 +1795,27 @@ void ShotHistoryStorage::requestUpdateVisualizerInfo(qint64 shotId, const QStrin
 
     const QString dbPath = m_dbPath;
     auto destroyed = m_destroyed;
-    runOnDbThread([this, dbPath, shotId, visualizerId, visualizerUrl, destroyed]() {
+    runOnDbThread([this, dbPath, shotId, visualizerId, visualizerUrl, sentSeq, sentValuesId, destroyed]() {
         bool success = false;
         bool opened = withTempDb(dbPath, "shs_vizupd", [&](QSqlDatabase& db) {
             QSqlQuery query(db);
             if (!query.prepare("UPDATE shots SET visualizer_id = :viz_id, visualizer_url = :viz_url, "
-                               "updated_at = strftime('%s', 'now') WHERE id = :id")) {
+                               "visualizer_dirty = (CASE WHEN visualizer_dirty_seq = :seq THEN 0 "
+                               "WHEN COALESCE(bean_values_id,0) = :snapshot THEN visualizer_dirty & ~:beanFields "
+                               "ELSE visualizer_dirty END) | CASE WHEN EXISTS ("
+                               "SELECT 1 FROM bean_values v JOIN coffee_bags b ON b.id = v.bag_id "
+                               "WHERE v.id = shots.bean_values_id AND COALESCE(b.visualizer_bag_id,'') <> '') "
+                               "THEN :link ELSE 0 END, updated_at = strftime('%s', 'now') WHERE id = :id")) {
                 DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Failed to prepare visualizer update:" << query.lastError().text();
                 return;
             }
+            // Publish the ID and acknowledge the POST together. A newer rating
+            // cannot invalidate the immutable bean snapshot. A different bean
+            // still needs sending. Only a known link needs parser confirmation.
+            query.bindValue(":seq", sentSeq);
+            query.bindValue(":snapshot", sentValuesId);
+            query.bindValue(":beanFields", quint32(VisualizerSync::kBeanFields));
+            query.bindValue(":link", quint32(VisualizerSync::CoffeeBag));
             query.bindValue(":viz_id", visualizerId);
             query.bindValue(":viz_url", visualizerUrl);
             query.bindValue(":id", shotId);
@@ -1908,8 +1888,15 @@ void ShotHistoryStorage::requestRecordUploadOutcome(qint64 shotId, const QString
         emit uploadOutcomeUpdated(shotId, false);
         return;
     }
+    const auto key = qMakePair(shotId, destination);
     QString set;
     switch (outcome) {
+    case UploadOutcome::Edited:
+        // The edit transaction cleared any previous rejection. Only a refusal
+        // queued behind that transaction can put it back before we see the edit.
+        if (!m_pendingRejections.contains(key)) return;
+        set = QStringLiteral("%1_rejected_at = NULL, %1_rejected_status = NULL");
+        break;
     case UploadOutcome::Sent:
         set = QStringLiteral("%1_failed_at = NULL, %1_rejected_at = NULL, %1_rejected_status = NULL");
         break;
@@ -1917,6 +1904,7 @@ void ShotHistoryStorage::requestRecordUploadOutcome(qint64 shotId, const QString
         set = QStringLiteral("%1_failed_at = strftime('%s', 'now')");
         break;
     case UploadOutcome::Rejected:
+        ++m_pendingRejections[key];
         set = QStringLiteral("%1_rejected_at = strftime('%s', 'now'), %1_rejected_status = :status, %1_failed_at = NULL");
         break;
     }
@@ -1928,28 +1916,18 @@ void ShotHistoryStorage::requestRecordUploadOutcome(qint64 shotId, const QString
         if (outcome == UploadOutcome::Rejected) q.bindValue(":status", httpStatus);
         q.bindValue(":id", shotId);
         return q.exec();
-    }, [this, shotId, destination](bool success) {
+    }, [this, shotId, destination, outcome, key](bool success) {
+        if (outcome == UploadOutcome::Rejected && --m_pendingRejections[key] == 0)
+            m_pendingRejections.remove(key);
         emit uploadOutcomeUpdated(shotId, success);
         // The shot pages show Decent's rejection from its upload state.
         if (destination == QLatin1String("decent")) emit decentUploadStateUpdated(shotId, success);
     });
 }
 
-void ShotHistoryStorage::requestClearUploadRejections(qint64 shotId)
+ShotProjection ShotHistoryStorage::loadUploadShotStatic(QSqlDatabase& db, qint64 shotId, UploadSnapshot* upload)
 {
-    runUploadStateWrite(shotId, QStringLiteral("upload rejection clear"),
-                        "the shot stays out of Upload missing shots until it is uploaded",
-                        [shotId](QSqlQuery& q) {
-        if (!q.prepare("UPDATE shots SET decent_rejected_at = NULL, decent_rejected_status = NULL, "
-                       "visualizer_rejected_at = NULL, visualizer_rejected_status = NULL "
-                       "WHERE id = :id AND (decent_rejected_at IS NOT NULL OR visualizer_rejected_at IS NOT NULL)"))
-            return false;
-        q.bindValue(":id", shotId);
-        return q.exec();
-    }, [this, shotId](bool success) {
-        emit uploadOutcomeUpdated(shotId, success);
-        emit decentUploadStateUpdated(shotId, success);
-    });
+    return convertShotRecord(loadShotRecordStatic(db, shotId, nullptr, Q_FUNC_INFO, PortalCalibration::Skip, upload));
 }
 
 void ShotHistoryStorage::requestRecordDecentUpload(qint64 shotId, const QString& serverShotId, const QString& serial,
@@ -2110,11 +2088,8 @@ void ShotHistoryStorage::requestPendingBeanRepairs()
     runOnDbThread([this, dbPath, destroyed]() {
         QVector<BeanRepair> repairs;
         // withTempDb reports whether the DATABASE OPENED, not whether the work
-        // inside succeeded — so the query's own verdict has to come out
-        // separately. Without this, a failed SELECT (the column missing on a
-        // database whose ALTER failed) emitted `ok=true, repairs={}`, which is
-        // bit-for-bit "the queue is empty, all good": the user's shots stay
-        // renamed forever and every boot reports success.
+        // inside succeeded. Without queryOk a failed SELECT reads exactly like
+        // an empty queue, and the shots are never repaired.
         bool queryOk = false;
         const bool opened = withTempDb(dbPath, "shs_beanrepair", [&](QSqlDatabase& db) {
             QSqlQuery query(db);
@@ -2145,12 +2120,9 @@ void ShotHistoryStorage::requestPendingBeanRepairs()
                 repairs.append(repair);
             }
             queryOk = true;
-            // The query's visualizer_id filter mirrors the producer's
-            // (markShotsForBeanRepairStatic flags uploaded shots only), so a
-            // flagged row without an id cannot exist today. It is kept rather
-            // than dropped because the two predicates must agree, and a future
-            // producer that forgets the filter should skip such a row here, not
-            // send it: an empty id addresses the COLLECTION endpoint.
+            // The visualizer_id filter mirrors the producer's
+            // (markShotsForBeanRepairStatic flags uploaded shots only). Keep both:
+            // an empty id would address the COLLECTION endpoint.
         });
         const bool ok = opened && queryOk;
         if (!ok)
@@ -2188,10 +2160,8 @@ void ShotHistoryStorage::clearBeanRepairPending(qint64 shotId)
                 DIAG_WARN(STORAGE, "ShotHistoryStorage") << "could not clear repair flag on shot" << shotId
                            << ":" << query.lastError().text();
             else if (query.numRowsAffected() == 0)
-                // A successful UPDATE matching nothing is not a clear: the shot
-                // was deleted locally, or the id never existed. Without this the
-                // two are indistinguishable, and the second is a producer bug
-                // that would otherwise leave a flag set with no trace of why.
+                // Matching nothing is not a clear: the shot was deleted locally,
+                // or the id never existed (a producer bug).
                 DIAG_WARN(STORAGE, "ShotHistoryStorage") << "repair flag clear matched no shot" << shotId
                            << "- deleted locally, or the id was never valid";
         });
@@ -2257,9 +2227,8 @@ void ShotHistoryStorage::requestMostRecentShotIdImpl(const QString& requestId)
         if (!opened)
             DIAG_WARN(STORAGE, "ShotHistoryStorage") << "requestMostRecentShotId failed - could not open DB";
 
-        // The old broadcast intentionally skips open failures so a transient
-        // failure cannot masquerade as an empty history. The correlated API
-        // reports the failure explicitly to its caller.
+        // The broadcast skips open failures so a transient one cannot masquerade
+        // as an empty history; the correlated API reports it to its caller.
         if (*destroyed || (!opened && requestId.isEmpty()))
             return;
         const QString reason = !opened ? QStringLiteral("unavailable")
@@ -2422,12 +2391,9 @@ void ShotHistoryStorage::requestShot(qint64 shotId)
             DIAG_WARN(STORAGE, "ShotHistoryStorage") << "requestShot — DB open failed for shot"
                        << shotId << "(no shotReady emitted)";
 
-        // Convert to QVariantMap on main thread (touches QML-visible data).
-        // shotReady carries the recomputed badges already; shotBadgesUpdated
-        // fires only when the load actually rewrote the stored columns, so
-        // listeners that care about "this shot just got its badges corrected"
-        // (e.g., a future history-list filter that wants to refresh) get a
-        // signal without having to re-query.
+        // Convert on the main thread (touches QML-visible data). shotReady
+        // already carries the recomputed badges; shotBadgesUpdated fires only
+        // when the load rewrote the stored columns.
         if (*destroyed || !opened) return;
         QMetaObject::invokeMethod(this, [this, shotId, ownedRecord = std::move(record), badgesPersisted, destroyed]() {
             if (*destroyed) {
@@ -2451,11 +2417,8 @@ void ShotHistoryStorage::computeDerivedCurves(ShotRecord& record)
     const qsizetype n = qMin(record.pressure.size(), record.flow.size());
     if (n < 3) return;
 
-    // All three formulas live in the Conductance:: namespace and are shared
-    // with ShotDataModel's live path, so this recompute and the live path can't
-    // drift apart. Conductance (+ its derivative) is additionally shared with
-    // tools/shot_eval (offline); shot_eval doesn't compute resistance or Darcy
-    // resistance, so that three-way agreement doesn't extend to those two.
+    // All three formulas are Conductance:: helpers shared with ShotDataModel's
+    // live path. tools/shot_eval shares only conductance and its derivative.
     record.conductance = Conductance::fromPressureFlow(record.pressure, record.flow);
 
     record.resistance.clear();
@@ -2475,7 +2438,6 @@ void ShotHistoryStorage::computeDerivedCurves(ShotRecord& record)
 
 void ShotHistoryStorage::computePhaseSummaries(ShotRecord& record)
 {
-    // Helper: average Y values in a time range
     auto avgInRange = [](const QVector<QPointF>& data, double t0, double t1) {
         double sum = 0;
         int count = 0;
@@ -2488,7 +2450,6 @@ void ShotHistoryStorage::computePhaseSummaries(ShotRecord& record)
         return count > 0 ? sum / count : 0.0;
     };
 
-    // Helper: find Y value at or near a time
     auto valueAtTime = [](const QVector<QPointF>& data, double t) {
         if (data.isEmpty()) return 0.0;
         for (qsizetype i = 0; i < data.size(); ++i) {
@@ -2498,8 +2459,7 @@ void ShotHistoryStorage::computePhaseSummaries(ShotRecord& record)
         return data.last().y();
     };
 
-    // Build phase boundaries from markers
-    struct PhaseBound { QString name; double start; double end; bool isFlowMode; };
+    struct PhaseBound { QString name; double start; double end; bool isFlowMode; int stepNumber; QVariantMap endedBy; };
     QVector<PhaseBound> bounds;
 
     for (qsizetype i = 0; i < record.phases.size(); ++i) {
@@ -2513,13 +2473,12 @@ void ShotHistoryStorage::computePhaseSummaries(ShotRecord& record)
         QString phaseName = marker.label;
         if (phaseName == "Start") phaseName = QStringLiteral("Preinfusion");
 
-        bounds.append({phaseName, marker.time, end, marker.isFlowMode});
+        bounds.append({phaseName, marker.time, end, marker.isFlowMode, marker.frameNumber + 1, marker.endedBy});
     }
 
-    // If no usable phases, create single "Extraction" phase
     if (bounds.isEmpty() && !record.pressure.isEmpty()) {
         bounds.append({QStringLiteral("Extraction"), record.pressure.first().x(),
-                       record.pressure.last().x(), false});
+                       record.pressure.last().x(), false, 0, {}});
     }
 
     QJsonArray phasesArray;
@@ -2537,6 +2496,8 @@ void ShotHistoryStorage::computePhaseSummaries(ShotRecord& record)
         double w1 = valueAtTime(record.weight, b.end);
         phaseObj["weightGained"] = qRound((w1 - w0) * 10.0) / 10.0;
         phaseObj["isFlowMode"] = b.isFlowMode;
+        if (b.stepNumber > 0) phaseObj["stepNumber"] = b.stepNumber;
+        if (!b.endedBy.isEmpty()) phaseObj["endedBy"] = QJsonObject::fromVariantMap(b.endedBy);
         phasesArray.append(phaseObj);
     }
 
@@ -2744,20 +2705,15 @@ ShotHistoryStorage::analyzeStoredShotStatic(QSqlDatabase& db, qint64 shotId)
 
 ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 shotId,
                                                      bool* outBadgesPersisted, const char* requestedBy,
-                                                     PortalCalibration portalCalibration)
+                                                     PortalCalibration portalCalibration, UploadSnapshot* upload)
 {
     if (outBadgesPersisted) *outBadgesPersisted = false;
     ShotRecord record;
 
     QSqlQuery query(db);
-    // Grinder identity (brand/model/burrs) is resolved by following the shot's
-    // equipment_id pointer to its package's grinder item, not from per-shot
-    // snapshot columns (add-equipment-packages task 4.1). The legacy
-    // grinder_brand/model/burrs columns are dropped in migration 23; this JOIN
-    // is the single read path so the snapshot columns can go away. burrs lives
-    // in the item's attrs JSON blob (json_extract). A NULL equipment_id (shot
-    // with no grinder identity) LEFT-JOINs to NULLs — same empty strings the old
-    // columns held.
+    // Grinder identity comes from the grinder item of the shot's equipment_id
+    // package (add-equipment-packages task 4.1); burrs lives in the item's attrs
+    // JSON. A NULL equipment_id LEFT-JOINs to NULLs, read as empty strings.
     using BagJoin::Field;
     if (!query.prepare(QStringLiteral(R"(
         SELECT s.id, s.uuid, s.timestamp, s.profile_name, s.profile_json,
@@ -2783,7 +2739,7 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
                s.hot_water_result_json,
                s.portal_mean_ec, s.portal_integral_ec_g, s.portal_mean_temp_c, s.portal_estimate_reliable,
                s.weight_source, s.portal_mounting_mode,
-               s.drink_tds_temp_c
+               s.drink_tds_temp_c %13
         FROM shots s %12
         LEFT JOIN equipment_items eg ON eg.package_id = s.equipment_id AND eg.kind = 'grinder'
         LEFT JOIN equipment_items eb ON eb.package_id = s.equipment_id AND eb.kind = 'basket'
@@ -2793,7 +2749,10 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
     )").arg(BagJoin::col(Field::Roaster), BagJoin::col(Field::Coffee), BagJoin::col(Field::RoastDate),
             BagJoin::col(Field::RoastLevel), BagJoin::col(Field::BeanNotes), BagJoin::col(Field::BeanBaseJson),
             BagJoin::col(Field::BagId), BagJoin::col(Field::FrozenDate), BagJoin::col(Field::DefrostDate),
-            BagJoin::col(Field::StorageHint), BagJoin::col(Field::OpenedDate), BagJoin::joins()))) {
+            BagJoin::col(Field::StorageHint), BagJoin::col(Field::OpenedDate), BagJoin::joins(),
+            upload ? QStringLiteral(", s.visualizer_dirty, s.visualizer_dirty_seq, s.bean_values_id, "
+                                    "(SELECT b.visualizer_bag_id FROM coffee_bags b WHERE b.id = %1) AS upload_bag_id")
+                         .arg(BagJoin::col(Field::BagId)) : QString()))) {
         DIAG_WARN(STORAGE, "ShotHistoryStorage") << "operation=loadShotRecord requestedBy=" << requestedBy << "shotId=" << shotId
             << "result=prepareFailed sqlError=" << query.lastError().text();
         return record;
@@ -2811,6 +2770,14 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
         return record;
     }
 
+    // One SELECT binds the acknowledgement to the same version as the
+    // payload, even when a second connection edits the shot during loading.
+    if (upload) {
+        upload->dirty = query.value("visualizer_dirty").toUInt();
+        upload->sequence = query.value("visualizer_dirty_seq").toLongLong();
+        upload->valuesId = query.value("bean_values_id").toLongLong();
+        upload->remoteBag = query.value("upload_bag_id").toString();
+    }
     record.summary.id = query.value(0).toLongLong();
     record.summary.uuid = query.value(1).toString();
     record.summary.timestamp = query.value(2).toLongLong();
@@ -2852,59 +2819,46 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
     record.defrostDate = query.value(38).toString();
     record.equipmentId = query.value(39).isNull() ? 0 : query.value(39).toLongLong();
     record.rpm = query.value(40).toLongLong();
-    // Equipment lineage state for history display (add-equipment-packages 4b.7).
-    // A NULL in_inventory means the shot has no linked package (LEFT JOIN miss) —
-    // leave the state empty. Otherwise: in inventory = current (""), out of
-    // inventory with a superseded_by pointer = "older" (a newer fork exists),
-    // out of inventory without one = "retired".
+    // Equipment lineage state (add-equipment-packages 4b.7). A NULL in_inventory
+    // is no linked package; in inventory is current (""). Out of inventory is
+    // "older" when a newer fork superseded it, else "retired".
     if (record.equipmentId > 0 && !query.value(41).isNull()) {
         const bool inInventory = query.value(41).toInt() != 0;
         const bool hasSuccessor = !query.value(42).isNull() && query.value(42).toLongLong() > 0;
         if (!inInventory)
             record.equipmentState = hasSuccessor ? QStringLiteral("older") : QStringLiteral("retired");
     }
-    // Package display name (col 43) — UI shows this rather than the raw grinder
-    // identity. Falls back to brand+model when the package has no custom name.
     record.equipmentName = query.value(43).toString();
     if (record.equipmentName.isEmpty())
         record.equipmentName = (record.grinderBrand + QLatin1Char(' ') + record.grinderModel).trimmed();
-    // Basket identity (cols 44/45) resolved through equipment_id (add-basket-
-    // equipment); empty when the package has no basket. Specs are derived
-    // downstream from BasketAliases, never stored.
+    // Basket specs derive from BasketAliases, never stored (add-basket-equipment).
     record.basketBrand = query.value(44).toString();
     record.basketModel = query.value(45).toString();
-    // Puck-prep canonical flag string (col 46) resolved through equipment_id
-    // (add-puckprep-equipment); empty when the package has no puck prep. Flags +
-    // distribution are derived downstream (core/puckprep.h), never stored.
+    // Puck-prep flags and distribution derive from this string (core/puckprep.h,
+    // add-puckprep-equipment).
     record.puckPrep = query.value(46).toString();
-    // Recipe provenance (cols 47/48, add-recipes): NULL = pre-recipe shot.
-    // hot_water_json (col 49, finish-recipes-first-class) is the added-hot-water
-    // snapshot for promote-from-shot round-trip.
+    // NULL recipe_id = pre-recipe shot. hot_water_json is the added-hot-water
+    // snapshot for promote-from-shot (add-recipes, finish-recipes-first-class).
     record.recipeId = query.value(47).isNull() ? -1 : query.value(47).toLongLong();
     record.steamJson = query.value(48).toString();
     record.hotWaterJson = query.value(49).toString();
-    // Non-frozen storage lifecycle snapshot (cols 50/51, bean-freshness-
-    // followup): the non-frozen analogue of frozen_date/defrost_date. Appended
-    // at the end of the SELECT so existing positional reads keep their indices.
+    // Columns from here are appended at the END of the SELECT so existing
+    // positional reads keep their indices. Storage lifecycle is the non-frozen
+    // analogue of frozen_date/defrost_date (bean-freshness-followup).
     record.storageHint = query.value(50).toString();
     record.openedDate = query.value(51).toString();
-    // Structured taste axes (cols 52/53, add-ai-taste-intake): sour|balanced|
-    // bitter and thin|medium|heavy. "" = unset. Appended at the end of the SELECT
-    // so existing positional reads keep their indices.
+    // Taste axes: sour|balanced|bitter and thin|medium|heavy; "" = unset.
     record.tasteBalance = query.value(52).toString();
     record.tasteBody = query.value(53).toString();
-    // Yield anchor provenance (cols 54/55, add-yield-ratio-anchor). A NULL
-    // mode (a row imported from a pre-34 source before its backfill ran)
-    // reads by the legacy rule: absolute when a target was recorded, else
-    // none — the exact relabel migration 34 applies.
+    // A NULL yield mode (a pre-34 import before its backfill ran) reads by the
+    // legacy rule: absolute when a target was recorded, else none — the exact
+    // relabel migration 34 applies (add-yield-ratio-anchor).
     record.yieldMode = YieldSpec::normalizedMode(query.value(54).toString());
     record.yieldAnchorValue = query.value(55).toDouble();
-    // Appended at the END of the SELECT above (index 56) so every existing
-    // positional read keeps its index, the same rule the taste-axis and
-    // yield-anchor columns followed. NULL reads as 0.0 = not recorded.
+    // NULL reads as 0.0 = not recorded.
     record.flowCalibration = query.value(56).toDouble();
     record.hotWaterResultJson = query.value(57).toString();
-    // PORTAL columns (migration 51), appended by the same rule.
+    // PORTAL columns (migration 51).
     record.portalSummary.meanRawEcPerG = query.value(58).toDouble();
     record.portalSummary.integralRawEcG = query.value(59).toDouble();
     record.portalSummary.meanTempC = query.value(60).toDouble();
@@ -2918,20 +2872,16 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
     }
     record.summary.hasVisualizerUpload = !record.visualizerId.isEmpty();
 
-    // Snapshot stored badge values before the recompute block overwrites them, so
-    // we can detect drift and persist the corrected flags below.
+    // Before the recompute below overwrites them, to detect drift.
     const bool storedChanneling = record.channelingDetected;
     const bool storedGrindIssue = record.grindIssueDetected;
     const bool storedSkipFirstFrame = record.skipFirstFrameDetected;
     const bool storedPourTruncated = record.pourTruncatedDetected;
 
-    // decompressSampleData() unconditionally recomputes resistance/conductance/
-    // darcyResistance/conductanceDerivative from this shot's own pressure/flow
-    // (recompute-shot-curves-on-load) — so conductanceDerivative is populated
-    // for the badge-recompute block below whenever the shot has enough samples
-    // for computeDerivedCurves() to run (its own >=3-sample guard applies here
-    // too). When the recompute disagrees with what was stored, correctedBlob
-    // comes back non-empty and we persist it below on the same connection.
+    // decompressSampleData() recomputes the derived curves from this shot's own
+    // pressure/flow (>=3 samples), so conductanceDerivative is ready for the
+    // badges below. A non-empty correctedBlob means the stored curves differed;
+    // it is persisted below on the same connection.
     QByteArray correctedBlob;
     if (query.prepare("SELECT data_blob FROM shot_samples WHERE shot_id = ?")) {
         query.bindValue(0, shotId);
@@ -2939,22 +2889,18 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
             QByteArray blob = query.value(0).toByteArray();
             decompressSampleData(blob, &record, &correctedBlob);
         }
-        // Release the read transaction this SELECT is still holding — the
-        // single row was consumed above but the statement was never stepped
-        // to exhaustion, so it stays "active" and the writes below would try
-        // to upgrade a stale WAL read snapshot instead of taking a fresh write
-        // lock. That upgrade fails immediately (SQLITE_BUSY_SNAPSHOT) rather
-        // than waiting out busy_timeout — see core/dbutils.h's DbWriteTxn doc
-        // on the no-active-statement precondition.
+        // Release the read transaction this unexhausted SELECT still holds, or
+        // the writes below would upgrade a stale WAL snapshot and fail at once
+        // with SQLITE_BUSY_SNAPSHOT instead of waiting out busy_timeout — see
+        // core/dbutils.h's DbWriteTxn no-active-statement precondition.
         query.finish();
     }
 
     if (!correctedBlob.isEmpty()) {
         // Both writes land together or not at all: a corrected blob with a
         // stale updated_at would permanently hide the correction from
-        // ShotHistoryExporter::exportedFileIsFresh(), which decides purely by
-        // comparing an export's mtime against this column, and nothing ever
-        // retries a write that already "succeeded" on the blob half.
+        // ShotHistoryExporter::exportedFileIsFresh(), which compares an
+        // export's mtime against this column, and nothing retries the blob.
         DbWriteTxn txn = DbWriteTxn::begin(db, "curve self-heal");
         if (txn.ok()) {
             QSqlQuery curveUpd(db);
@@ -2962,10 +2908,6 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
             curveUpd.bindValue(0, correctedBlob);
             curveUpd.bindValue(1, shotId);
 
-            // Bump updated_at so consumers keyed on it (ShotHistoryExporter's
-            // exportedFileIsFresh()) know this shot changed and re-derive
-            // their own cached output — same reason the badge-persist UPDATE
-            // below touches it too.
             QSqlQuery touchUpd(db);
             touchUpd.prepare("UPDATE shots SET updated_at = strftime('%s', 'now') WHERE id = ?");
             touchUpd.bindValue(0, shotId);
@@ -2994,45 +2936,28 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
             record.portalCalibrationPoints = std::move(*points);
     }
 
-    // Compute phase summaries on-the-fly for legacy shots that lack them
-    if (record.phaseSummariesJson.isEmpty() && !record.pressure.isEmpty() && !record.phases.isEmpty()) {
-        computePhaseSummaries(record);
-    }
-
     fillLegacyProfileKbId(record);
 
-    // Always recompute every quality badge from the loaded curve data, so that
-    // detector improvements take effect on existing shots without a one-shot
-    // re-analyze pass. Stored badge values are only authoritative as of save
-    // time; the detectors evolve. The channeling sub-block uses
-    // conductanceDerivative, which decompressSampleData() above unconditionally
-    // recomputes from pressure/flow (recompute-shot-curves-on-load), regardless
-    // of migration status — populated whenever the shot has enough samples for
-    // computeDerivedCurves() to run (its own >=3-sample guard, shothistorystorage.h),
-    // same as before this change for any shot that already had the field.
-    // The grind and skip-first-frame sub-blocks need only flow / flowGoal /
-    // pressure / phases, which are always available.
-    // Compute all four quality badges via a single ShotAnalysis::analyzeShot
-    // pass and project the booleans from DetectorResults. The cascade lives in
-    // exactly one place (analyzeShot's body) and the badge columns are a
-    // deterministic projection — see decenza::deriveBadgesFromAnalysis (in
-    // history/shotbadgeprojection.h) and docs/SHOT_REVIEW.md §4 for the
-    // full mapping table.
-    //
-    // analyzeShot tolerates empty / partial inputs (its internal
-    // pressure.size() < 10 short-circuit handles aborted shots), so the
-    // outer "if (!record.pressure.isEmpty())" guard the per-detector code
-    // used to need is no longer required — analyzeShot returns clean
-    // defaults for any input shape it can't handle, which the projection
-    // helper interprets as "all badges false."
+    // Always recompute every quality badge from the loaded curves, so detector
+    // improvements reach existing shots without a re-analyze pass: stored
+    // values are authoritative only as of save time. One analyzeShot pass,
+    // projected as on the save path (decenza::deriveBadgesFromAnalysis,
+    // docs/SHOT_REVIEW.md §4). analyzeShot short-circuits below 10 pressure
+    // samples to defaults that project to all badges false, so aborted shots
+    // need no guard.
     {
         const AnalysisInputs inputs = prepareAnalysisInputs(record.profileKbId, record.profileJson);
+        FrameExit::markStepEndings(record.phases, inputs.steps,
+            FrameExit::ShotStop{record.stoppedBy,
+                                record.targetWeightAtStop > 0 ? record.targetWeightAtStop : record.targetWeight,
+                                inputs.targetVolumeMl, record.summary.duration},
+            record.pressure, record.flow);
+        if (!record.pressure.isEmpty() && !record.phases.isEmpty())
+            computePhaseSummaries(record);
         auto analysis = analyzeLoadedRecord(record, inputs);
         decenza::applyBadgesToTarget(record, analysis.detectors);
-        // Cache the AnalysisResult on the ShotRecord so convertShotRecord
-        // (called next in the requestShot path) doesn't have to re-run
-        // analyzeShot on the same inputs. See cachedAnalysis docstring on
-        // ShotRecord for the invalidation contract.
+        // Cached so convertShotRecord need not re-run analyzeShot; see
+        // cachedAnalysis on ShotRecord for the invalidation contract.
         record.cachedAnalysis = std::move(analysis);
         // Same walk, same reason — see cachedKbDerivedFrom on ShotRecord. Only
         // a SHAPE match is a derivation worth naming: a title match needs no
@@ -3042,11 +2967,9 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
                 ShotSummarizer::canonicalNameForKbId(inputs.identityKbId);
     }
 
-    // Persist any drift between the stored badge columns and the recomputed values
-    // on the same connection. Loading a shot is the canonical "touched it under the
-    // current detector" event — both UI and MCP go through this path — so the DB
-    // converges with detector improvements as shots are viewed without needing a
-    // separate bulk-resweep migration. The UPDATE is skipped when nothing changed.
+    // Persist badge drift on the same connection. Every UI and MCP load passes
+    // here, so the DB converges with detector changes as shots are viewed,
+    // without a bulk resweep migration.
     const bool flagsChanged = (storedChanneling != record.channelingDetected
         || storedGrindIssue != record.grindIssueDetected
         || storedSkipFirstFrame != record.skipFirstFrameDetected
@@ -3085,9 +3008,8 @@ bool ShotHistoryStorage::deleteShotStatic(QSqlDatabase& db, qint64 shotId)
         return false;
     }
 
-    // Note: no updateTotalShots()/shotDeleted() here.
-    // This is only called from the import overwrite path, which handles refresh
-    // (refreshTotalShots) after the full batch.
+    // No updateTotalShots()/shotDeleted() here: the import overwrite path, the
+    // only caller, refreshes after the full batch.
     DIAG_DEBUG(STORAGE, "ShotHistoryStorage") << "Deleted shot" << shotId;
     return true;
 }
@@ -3117,7 +3039,6 @@ void ShotHistoryStorage::deleteShotsImpl(const QString& requestId,
 
     const QString dbPath = m_dbPath;
 
-    // Build placeholders on main thread (pure computation, fast)
     QStringList placeholders;
     placeholders.reserve(shotIds.size());
     for (int i = 0; i < shotIds.size(); ++i)
@@ -3203,9 +3124,7 @@ void ShotHistoryStorage::requestDeleteShotImpl(const QString& requestId, qint64 
         bool success = false;
         QString reason;
         // withTempDb's return is CHECKED: when the database will not open the
-        // work lambda never runs, so `reason` would stay empty and the tool would
-        // emit the dangling "Shot 42 was not deleted — ". An unnamed failure in
-        // the change whose whole point is that failures name themselves.
+        // work lambda never runs, and `reason` would stay empty.
         const bool opened = withTempDb(dbPath, "shs_rdel", [&](QSqlDatabase& db) {
             QSqlQuery query(db);
             query.prepare("DELETE FROM shots WHERE id = ?");
@@ -3345,10 +3264,11 @@ std::optional<qint64> correctedBeanRow(QSqlDatabase& db, qint64 shotId, const QV
     return CoffeeBagStorage::placeBeanStatic(db, CoffeeBag::fromVariantMap(stored), notes, ownBag);
 }
 
-// A re-point marks the bean fields and the shot's Visualizer coffee bag link.
-constexpr quint32 kBeanVisualizerFields = VisualizerSync::BeanBrand | VisualizerSync::BeanType
-    | VisualizerSync::RoastDate | VisualizerSync::RoastLevel | VisualizerSync::CanonicalBean
-    | VisualizerSync::CoffeeBag;
+// Commit the pending replacement with the edit. A crash before the upload
+// dispatcher sees the signal must not hide the edit from Upload missing shots.
+const QString kDecentPendingAssignment = QStringLiteral(
+    "decent_replace_pending = CASE WHEN decent_uploaded_at IS NOT NULL THEN 1 ELSE decent_replace_pending END, "
+    "decent_rejected_at = NULL, decent_rejected_status = NULL");
 } // namespace
 
 bool ShotHistoryStorage::validateShotMetadataRequest(const QVariantMap& metadata,
@@ -3395,10 +3315,10 @@ bool ShotHistoryStorage::validateShotMetadataRequest(const QVariantMap& metadata
 }
 
 bool ShotHistoryStorage::updateShotMetadataStatic(QSqlDatabase& db, qint64 shotId, const QVariantMap& metadataIn,
-                                                  QString* refusal)
+                                                  QString* refusal, ShotUploadChange* uploadChanged)
 {
     DbWriteTxn txn = DbWriteTxn::begin(db, "shot metadata update");
-    if (!txn.ok() || !updateShotMetadataInTransaction(db, shotId, metadataIn, refusal))
+    if (!txn.ok() || !updateShotMetadataInTransaction(db, shotId, metadataIn, refusal, uploadChanged))
         return false;
     if (!txn.commit()) {
         DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Shot metadata commit failed for shot" << shotId
@@ -3409,13 +3329,8 @@ bool ShotHistoryStorage::updateShotMetadataStatic(QSqlDatabase& db, qint64 shotI
 }
 
 bool ShotHistoryStorage::updateShotMetadataInTransaction(QSqlDatabase& db, qint64 shotId, const QVariantMap& metadataIn,
-                                                  QString* refusal)
+                                                  QString* refusal, ShotUploadChange* uploadChanged)
 {
-    // Sanitize structured-taste values against their allowed sets before use.
-    // "" is a valid "unset". Any out-of-set value is dropped (with a warning) so
-    // a bad taste key can never write garbage — without failing an update that
-    // also carries legitimate fields (add-ai-taste-intake). Non-taste keys pass
-    // through untouched.
     QVariantMap metadata = metadataIn;
     QVariantMap corrections;
     for (const QString& key : beanCorrectionKeys())
@@ -3454,13 +3369,13 @@ bool ShotHistoryStorage::updateShotMetadataInTransaction(QSqlDatabase& db, qint6
             beanValuesId = valuesId;
         }
     }
+    // An out-of-set taste value is dropped with a warning rather than failing an
+    // update that also carries legitimate fields (add-ai-taste-intake).
     const auto sanitizeTaste = [&](const QString& key, const QStringList& allowed) {
         if (!metadata.contains(key)) return;
         const QString raw = metadata.value(key).toString();
         if (raw.isEmpty()) return;  // "" = unset/clear, always valid
-        // Normalize case/whitespace so a drifted producer ("Balanced", " sour ")
-        // is corrected rather than silently discarded. Only a genuinely
-        // out-of-set value is dropped (with a warning).
+        // Normalize so a drifted producer ("Balanced", " sour ") is corrected.
         const QString norm = raw.trimmed().toLower();
         if (allowed.contains(norm)) {
             metadata.insert(key, norm);
@@ -3472,12 +3387,13 @@ bool ShotHistoryStorage::updateShotMetadataInTransaction(QSqlDatabase& db, qint6
     sanitizeTaste("tasteBalance", tasteBalanceValues());
     sanitizeTaste("tasteBody", tasteBodyValues());
 
-    // Map camelCase metadata keys to DB column names.
-    // Only columns with keys present in the metadata map are updated,
-    // so partial updates don't wipe unspecified fields.
     const auto& fieldMap = shotMetadataFieldMap();
+    // Normalize once for both the comparison and the write.
+    if (metadata.contains("equipmentId") && metadata.value("equipmentId").toLongLong() <= 0)
+        metadata["equipmentId"] = QVariant();
+    if (metadata.contains("drinkTdsTempC") && metadata.value("drinkTdsTempC").toDouble() == 0)
+        metadata["drinkTdsTempC"] = QVariant();
 
-    // Build SET clause from only the keys present in the metadata.
     QStringList setClauses;
     for (const auto& [metaKey, dbCol] : fieldMap) {
         if (metadata.contains(metaKey))
@@ -3504,37 +3420,57 @@ bool ShotHistoryStorage::updateShotMetadataInTransaction(QSqlDatabase& db, qint6
     if (refreshPortal)
         setClauses << "portal_estimate_reliable = 0";
 
-    // Mark each Visualizer field whose value this edit actually changes. Compared
-    // in SQL against the row's current value, so a form that re-saves every field
-    // marks only what moved, without a read before the write. The seq moves only
-    // when something did, so a no-op re-save during a send does not stop that
-    // send clearing what it carried. Each comparison binds its own copies
-    // (:d_/:s_<col>) rather than reusing :<col>, which would lean on
-    // QSQLiteResult's duplicate-placeholder pruning (qsql_sqlite.cpp:465-499).
-    auto changedFields = [&](const QString& prefix) {
-        QStringList terms;
-        for (const auto& [metaKey, dbCol] : fieldMap) {
-            const VisualizerSync::Column* column = VisualizerSync::columnNamed(dbCol);
-            if (column && metadata.contains(metaKey))
-                // IFNULL drops the column's affinity, so the cast compares a
-                // number bound as text ("18") as the number it is.
-                terms << QString("(CASE WHEN CAST(IFNULL(%1, %2) AS %5) IS NOT CAST(IFNULL(:%4%1, %2) AS %5) "
-                                 "THEN %3 ELSE 0 END)")
-                             .arg(dbCol, column->numeric ? QStringLiteral("0") : QStringLiteral("''"))
-                             .arg(column->field).arg(prefix)
-                             .arg(column->numeric ? QStringLiteral("REAL") : QStringLiteral("TEXT"));
-        }
-        if (beanValuesId)
-            terms << QString("(CASE WHEN bean_values_id IS NOT :%1bean_values_id THEN %2 ELSE 0 END)")
-                         .arg(prefix).arg(kBeanVisualizerFields);
-        return terms.join(" | ");
-    };
-    const QString dirtyTerms = changedFields(QStringLiteral("d_"));
-    if (!dirtyTerms.isEmpty()) {
-        setClauses << QString("visualizer_dirty = visualizer_dirty | %1").arg(dirtyTerms);
-        setClauses << QString("visualizer_dirty_seq = visualizer_dirty_seq + (CASE WHEN (%1) != 0 THEN 1 ELSE 0 END)")
-                          .arg(changedFields(QStringLiteral("s_")));
+    // Compare once under the same write lock. The dispatcher also needs the
+    // result to distinguish an unchanged form submission from an upload edit.
+    QStringList comparisons;
+    QVariantList inputs;
+    for (const auto& [key, col] : fieldMap) {
+        if (!metadata.contains(key)) continue;
+        const auto* field = VisualizerSync::columnNamed(col);
+        if (!field) continue;
+        const QString unset = field->numeric ? QStringLiteral("0") : QStringLiteral("''");
+        const QString type = field->numeric ? QStringLiteral("REAL") : QStringLiteral("TEXT");
+        comparisons << QString("(CASE WHEN CAST(IFNULL(%1,%2) AS %3) IS NOT CAST(IFNULL(?,%2) AS %3) "
+                               "THEN %4 ELSE 0 END)").arg(col, unset, type).arg(field->field);
+        inputs << metadata.value(key);
     }
+    if (beanValuesId) {
+        comparisons << QString("(CASE WHEN bean_values_id IS NOT ? THEN %1 ELSE 0 END)").arg(VisualizerSync::kBeanFields);
+        inputs << *beanValuesId;
+    }
+    if (comparisons.isEmpty()) comparisons << QStringLiteral("0");
+    const bool beverage = metadata.contains("beverageType");
+    QSqlQuery before(db);
+    if (!before.prepare(QString("SELECT %1, %2 FROM shots WHERE id = ?").arg(
+            comparisons.join(" | "), beverage ? QStringLiteral("IFNULL(beverage_type,'') IS NOT IFNULL(?,'')")
+                                              : QStringLiteral("0")))) {
+        DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Metadata comparison prepare failed:" << before.lastError().text();
+        return false;
+    }
+    for (const auto& value : inputs) before.addBindValue(value);
+    if (beverage) before.addBindValue(metadata.value("beverageType"));
+    before.addBindValue(shotId);
+    if (!before.exec()) {
+        DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Metadata comparison failed:" << before.lastError().text();
+        return false;
+    }
+    if (!before.next()) {
+        if (before.lastError().isValid())
+            DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Cannot read shot" << shotId << before.lastError().text();
+        else
+            DIAG_WARN(STORAGE, "ShotHistoryStorage") << "No shot with id" << shotId << "to update";
+        return false;
+    }
+    const auto mask = before.value(0).toUInt();
+    const bool changed = mask || before.value(1).toBool();
+    before.finish();
+    if (uploadChanged)
+        *uploadChanged = mask ? ShotUploadChange::Both
+                             : changed ? ShotUploadChange::DecentOnly : ShotUploadChange::None;
+    if (changed) setClauses << kDecentPendingAssignment;
+    if (mask)
+        setClauses << "visualizer_rejected_at = NULL" << "visualizer_rejected_status = NULL"
+                   << "visualizer_dirty = visualizer_dirty | :mask" << "visualizer_dirty_seq = visualizer_dirty_seq + 1";
 
     setClauses << "updated_at = strftime('%s', 'now')";
 
@@ -3546,31 +3482,15 @@ bool ShotHistoryStorage::updateShotMetadataInTransaction(QSqlDatabase& db, qint6
         return false;
     }
 
-    // Bind only the columns present in the metadata.
     for (const auto& [metaKey, dbCol] : fieldMap) {
         if (!metadata.contains(metaKey))
             continue;
-        QVariant v = metadata.value(metaKey);
-        // equipment_id is an FK — an unset/zero re-point clears the link to NULL
-        // rather than pointing at a non-existent package 0.
-        if (dbCol == QLatin1String("equipment_id") && v.toLongLong() <= 0)
-            v = QVariant();
-        // 0 means "no temperature"; stored as NULL, as the insert stores it.
-        if (dbCol == QLatin1String("drink_tds_temp_c") && v.toDouble() == 0)
-            v = QVariant();
-        query.bindValue(QString(":%1").arg(dbCol), v);
-        if (VisualizerSync::columnNamed(dbCol)) {
-            query.bindValue(QString(":d_%1").arg(dbCol), v);
-            query.bindValue(QString(":s_%1").arg(dbCol), v);
-        }
+        query.bindValue(QString(":%1").arg(dbCol), metadata.value(metaKey));
     }
+    if (mask) query.bindValue(":mask", mask);
     if (tdsWithoutTemp)
         query.bindValue(":t_drink_tds", metadata.value(QStringLiteral("drinkTds")));
-    if (beanValuesId) {
-        query.bindValue(":bean_values_id", *beanValuesId);
-        query.bindValue(":d_bean_values_id", *beanValuesId);
-        query.bindValue(":s_bean_values_id", *beanValuesId);
-    }
+    if (beanValuesId) query.bindValue(":bean_values_id", *beanValuesId);
     query.bindValue(":id", shotId);
 
     if (!query.exec()) {
@@ -3578,18 +3498,7 @@ bool ShotHistoryStorage::updateShotMetadataInTransaction(QSqlDatabase& db, qint6
         return false;
     }
 
-    // `exec()` succeeding means the statement RAN, not that it changed anything —
-    // `WHERE id = 99999` is a perfectly successful UPDATE of nothing. Callers ask
-    // "was this shot updated", and until this check they were told yes for a shot
-    // that does not exist.
-    //
-    // Deliberately not a `SELECT` before the write: that races (this runs on a
-    // background thread) and costs a second query on a one-query path.
-    if (query.numRowsAffected() == 0) {
-        DIAG_WARN(STORAGE, "ShotHistoryStorage") << "No shot with id" << shotId << "to update";
-        return false;
-    }
-    return !refreshPortal || refreshPortalEligibilityInTransaction(db, shotId);
+    return query.numRowsAffected() == 1 && (!refreshPortal || refreshPortalEligibilityInTransaction(db, shotId));
 }
 
 bool ShotHistoryStorage::refreshPortalEligibilityInTransaction(QSqlDatabase& db, qint64 shotId)
@@ -3635,6 +3544,7 @@ bool ShotHistoryStorage::refreshPortalEligibilityInTransaction(QSqlDatabase& db,
     return true;
 }
 
+#ifdef DECENZA_TESTING
 bool ShotHistoryStorage::readVisualizerDirtyStatic(QSqlDatabase& db, qint64 shotId, quint32* dirty, qint64* seq)
 {
     QSqlQuery q(db);
@@ -3658,6 +3568,8 @@ bool ShotHistoryStorage::readVisualizerDirtyStatic(QSqlDatabase& db, qint64 shot
     *seq = q.value(1).toLongLong();
     return true;
 }
+
+#endif
 
 bool ShotHistoryStorage::clearVisualizerDirtyStatic(QSqlDatabase& db, qint64 shotId, quint32 fields, qint64 seq)
 {
@@ -3685,14 +3597,12 @@ void ShotHistoryStorage::requestClearVisualizerDirty(qint64 shotId, quint32 fiel
         withTempDb(dbPath, "shs_vizclean", [&](QSqlDatabase& db) {
             ok = clearVisualizerDirtyStatic(db, shotId, fields, seq);
         });
-        // The fields stay marked: the next update of this shot sends them again.
         if (!ok)
             DIAG_WARN(VISUALIZER, "ShotHistoryStorage") << "shot" << shotId
                 << "sent to Visualizer but its edits are still marked unsent - the next update resends them";
     });
 }
 
-// markVisualizerDirtyStatic's SET clause, shared by its per-bag form.
 static const char kMarkVisualizerDirty[] = "UPDATE shots SET visualizer_dirty = visualizer_dirty | :fields, "
                                            "visualizer_dirty_seq = visualizer_dirty_seq + 1 ";
 
@@ -3744,14 +3654,56 @@ void ShotHistoryStorage::requestMarkVisualizerDirty(qint64 shotId, quint32 field
     });
 }
 
-bool ShotHistoryStorage::applyVisualizerPullStatic(QSqlDatabase& db, qint64 shotId, const QVariantMap& remote,
-                                                   QVariantMap* written, QVariantMap* previous)
+// The shot owns a reference to an immutable snapshot, not a copy of the
+// recipe or the bag's live label. Read the whole identity for the review UI.
+static bool readPulledBean(QSqlDatabase& db, qint64 valuesId, QVariantMap* values)
 {
+    QStringList names;
+    for (const auto& c : BagJoin::columns())
+        names << QString::fromLatin1(c.values);
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT %1 FROM bean_values WHERE id = ?").arg(names.join(", ")));
+    q.addBindValue(valuesId);
+    if (!q.exec() || !q.next())
+        return false;
+    int i = 0;
+    for (const auto& c : BagJoin::columns()) {
+        const QVariant value = q.value(i++);
+        values->insert(QString::fromLatin1(c.key), c.field == BagJoin::Field::BagId ? value : QVariant(value.toString()));
+    }
+    return true;
+}
+
+// A read can confirm an earlier upload, but cannot acknowledge a newer edit.
+static bool confirmVisualizerBag(QSqlDatabase& db, qint64 shotId, const QString& remoteShot,
+                                 const QString& remoteBag, qint64 seq, qint64 valuesId)
+{
+    QSqlQuery q(db);
+    if (!q.prepare("UPDATE shots SET visualizer_dirty = visualizer_dirty & ~? "
+                   "WHERE id = ? AND visualizer_id = ? AND (? < 0 OR visualizer_dirty_seq = ?) "
+                   "AND (? = 0 OR bean_values_id = ?) AND bean_values_id IN "
+                   "(SELECT v.id FROM bean_values v JOIN coffee_bags b ON b.id = v.bag_id "
+                   "WHERE b.visualizer_bag_id = ? AND b.kind = 'coffee' AND NOT EXISTS "
+                   "(SELECT 1 FROM coffee_bags other WHERE other.visualizer_bag_id = b.visualizer_bag_id AND other.id <> b.id))"))
+        return false;
+    q.addBindValue(quint32(VisualizerSync::CoffeeBag));
+    q.addBindValue(shotId);
+    q.addBindValue(remoteShot);
+    q.addBindValue(seq);
+    q.addBindValue(seq);
+    q.addBindValue(valuesId);
+    q.addBindValue(valuesId);
+    q.addBindValue(remoteBag);
+    return q.exec();
+}
+
+bool ShotHistoryStorage::applyVisualizerPullStatic(QSqlDatabase& db, qint64 shotId, const QVariantMap& remote,
+                                                   QVariantMap* written, QVariantMap* previous,
+                                                   const VisualizerSync::ShotLink* link, QString* recipeMatch)
+{
+    if (recipeMatch) recipeMatch->clear();
     written->clear();
     previous->clear();
-    // The bean is read through the shot's bean values row. A pull never names
-    // it (VisualizerSync::remoteShotValues): a bag's bean is pulled from its
-    // Visualizer bag as a bag edit (CoffeeBagStorage::requestApplyVisualizerPull).
     QStringList columns;
     for (const VisualizerSync::Column& c : VisualizerSync::kColumns) {
         const QLatin1StringView name(c.column);
@@ -3766,10 +3718,16 @@ bool ShotHistoryStorage::applyVisualizerPullStatic(QSqlDatabase& db, qint64 shot
     QVariantMap local;
     quint32 dirty = 0;
     QVariant tdsTempC;
+    qint64 sourceValues = 0;
+    QString recipe, liveBrand, liveType;
     {
         QSqlQuery q(db);
-        if (!q.prepare(QString("SELECT %1, s.visualizer_dirty, s.drink_tds_temp_c FROM shots s %2 WHERE s.id = :id")
-                           .arg(columns.join(", "), BagJoin::joins()))) {
+        if (!q.prepare(QString("SELECT %1, s.visualizer_dirty, s.drink_tds_temp_c, s.visualizer_id, s.bean_values_id, "
+                               "r.name, live.roaster_name, live.coffee_name FROM shots s %2 "
+                               "LEFT JOIN recipes r ON r.id = s.recipe_id "
+                               "LEFT JOIN coffee_bags bag ON bag.id = %3 "
+                               "LEFT JOIN bean_values live ON live.id = bag.current_values_id WHERE s.id = :id")
+                           .arg(columns.join(", "), BagJoin::joins(), BagJoin::col(BagJoin::Field::BagId)))) {
             DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Visualizer pull read failed:" << q.lastError().text();
             return false;
         }
@@ -3784,14 +3742,93 @@ bool ShotHistoryStorage::applyVisualizerPullStatic(QSqlDatabase& db, qint64 shot
             local.insert(QString::fromLatin1(VisualizerSync::kColumns[i].key), q.value(int(i)));
         dirty = static_cast<quint32>(q.value(int(columns.size())).toLongLong());
         tdsTempC = q.value(int(columns.size()) + 1);
+        if (link && (link->shotId != shotId || link->visualizerId != q.value(int(columns.size()) + 2).toString()))
+            return txn.commit(); // replaced or re-uploaded while the request was in flight
+        sourceValues = q.value(int(columns.size()) + 3).toLongLong();
+        if (recipeMatch) {
+            recipe = VisualizerSync::visualizerNameKey(q.value(int(columns.size()) + 4).toString());
+            liveBrand = q.value(int(columns.size()) + 5).toString();
+            liveType = q.value(int(columns.size()) + 6).toString();
+        }
     }
 
+    // A second local shot may have acquired this ID since the list lookup.
+    // Build the lookup index lazily on the sync worker for existing databases.
+    if (link) {
+        QSqlQuery other(db);
+        if (!other.exec("CREATE INDEX IF NOT EXISTS idx_shots_visualizer_id ON shots(visualizer_id) "
+                        "WHERE visualizer_id IS NOT NULL")
+            || !other.prepare("SELECT 1 FROM shots WHERE visualizer_id = ? AND id <> ? LIMIT 1")) {
+            DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Shot identity lookup failed:" << other.lastError().text();
+            return false;
+        }
+        other.addBindValue(link->visualizerId);
+        other.addBindValue(shotId);
+        if (!other.exec()) return false;
+        if (other.next()) {
+            other.finish();
+            return txn.commit();
+        }
+        if (other.lastError().isValid()) return false;
+    }
+
+    if (link && link->confirmed && (dirty & VisualizerSync::CoffeeBag)
+        && !confirmVisualizerBag(db, shotId, link->visualizerId, link->fromBag, link->dirtySeq, link->valuesId))
+        return false;
     const QVariantMap changes = VisualizerSync::shotPullChanges(remote, local, dirty);
-    if (changes.isEmpty())
+    qint64 targetValues = 0;
+    QVariantMap bean;
+    if (link && !(dirty & VisualizerSync::kBeanFields) && sourceValues > 0 && link->valuesId == sourceValues
+        && !link->fromBag.isEmpty() && !link->toBag.isEmpty() && link->fromBag != link->toBag) {
+        // Recheck both ends under the same write lock as the UPDATE. Ambiguous
+        // links and bags relinked since the GET leave the recorded bean alone.
+        QSqlQuery q(db);
+        q.prepare("SELECT dst.current_values_id FROM bean_values v "
+                  "JOIN coffee_bags src ON src.id = v.bag_id "
+                  "JOIN coffee_bags dst ON dst.visualizer_bag_id = ? "
+                  "JOIN bean_values target ON target.id = dst.current_values_id AND target.bag_id = dst.id "
+                  "WHERE v.id = ? AND src.visualizer_bag_id = ? AND src.kind = 'coffee' AND dst.kind = 'coffee' "
+                  "AND NOT EXISTS (SELECT 1 FROM coffee_bags other WHERE other.id NOT IN (src.id, dst.id) "
+                  "AND other.visualizer_bag_id IN (src.visualizer_bag_id, dst.visualizer_bag_id))");
+        q.addBindValue(link->toBag);
+        q.addBindValue(sourceValues);
+        q.addBindValue(link->fromBag);
+        if (!q.exec())
+            return false;
+        if (q.next())
+            targetValues = q.value(0).toLongLong();
+        if (q.lastError().isValid())
+            return false;
+        if (targetValues && (!readPulledBean(db, sourceValues, &local) || !readPulledBean(db, targetValues, &bean)))
+            return false;
+    }
+    // #2417: distinguish an existing snapshot from the shot API's display
+    // label and a newly assigned bag. A match alone never authorizes a repair.
+    if (link && recipeMatch && !recipe.isEmpty()) {
+        auto matches = [&](const QString& brand, const QString& type) {
+            return !type.trimmed().isEmpty() && (VisualizerSync::visualizerNameKey(type) == recipe
+                || VisualizerSync::visualizerNameKey(brand + " " + type) == recipe);
+        };
+        auto recorded = [&](const QVariantMap& row) {
+            return matches(row.value("beanBrand").toString(), row.value("beanType").toString());
+        };
+        const bool before = recorded(local);
+        const bool after = targetValues ? recorded(bean) : before;
+        const bool incoming = matches(link->remoteBrand, link->remoteType);
+        const bool live = matches(liveBrand, liveType);
+        if (before != incoming || after != before || (before && !live))
+            *recipeMatch = QStringLiteral("before=%1 shotApi=%2 after=%3 sourceBag=%4 values=%5->%6 beanDirty=%7")
+                .arg(before).arg(link->remoteType.trimmed().isEmpty() ? QStringLiteral("absent") : QString::number(incoming))
+                .arg(after).arg(live).arg(sourceValues).arg(targetValues ? targetValues : sourceValues)
+                .arg(dirty & VisualizerSync::kBeanFields);
+    }
+    if (changes.isEmpty() && !targetValues)
         return txn.commit();
 
     const bool refreshPortal = changesPortalEligibility(changes);
-    QStringList sets;
+    QStringList sets{kDecentPendingAssignment};
+    if (targetValues)
+        sets << "bean_values_id = :targetValues" << "bean_repair_pending = 0";
     if (refreshPortal)
         sets << "portal_estimate_reliable = 0";
     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
@@ -3808,6 +3845,8 @@ bool ShotHistoryStorage::applyVisualizerPullStatic(QSqlDatabase& db, qint64 shot
     }
     for (auto it = changes.cbegin(); it != changes.cend(); ++it)
         q.bindValue(QString(":%1").arg(QString::fromLatin1(VisualizerSync::columnForKey(it.key())->column)), it.value());
+    if (targetValues)
+        q.bindValue(":targetValues", targetValues);
     q.bindValue(":id", shotId);
     if (!q.exec()) {
         DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Visualizer pull write failed:" << q.lastError().text();
@@ -3821,7 +3860,8 @@ bool ShotHistoryStorage::applyVisualizerPullStatic(QSqlDatabase& db, qint64 shot
         return false;
     }
     *written = changes;
-    for (auto it = changes.cbegin(); it != changes.cend(); ++it)
+    written->insert(bean);
+    for (auto it = written->cbegin(); it != written->cend(); ++it)
         previous->insert(it.key(), local.value(it.key()));
     if (clearsTdsTemp) {
         written->insert(QStringLiteral("drinkTdsTempC"), 0.0);
@@ -3830,35 +3870,66 @@ bool ShotHistoryStorage::applyVisualizerPullStatic(QSqlDatabase& db, qint64 shot
     return true;
 }
 
-void ShotHistoryStorage::requestApplyVisualizerPull(qint64 shotId, const QVariantMap& remote,
-                                                    std::function<void(bool ok)> done)
+void ShotHistoryStorage::requestApplyVisualizerPull(const VisualizerSync::ShotLink& link, const QVariantMap& remote,
+                                                    std::function<void(bool, bool, const QString&)> done)
 {
+    const qint64 shotId = link.shotId;
     const QString dbPath = m_dbPath;
     auto destroyed = m_destroyed;
-    runOnDbThread([this, dbPath, shotId, remote, destroyed, ownedDone = std::move(done)]() {
+    runOnDbThread([this, dbPath, shotId, link, remote, destroyed, ownedDone = std::move(done)]() {
         bool ok = false;
         QVariantMap written;
         QVariantMap previous;
+        QString recipeMatch;
         withTempDb(dbPath, "shs_vizpull", [&](QSqlDatabase& db) {
-            ok = applyVisualizerPullStatic(db, shotId, remote, &written, &previous);
+            ok = applyVisualizerPullStatic(db, shotId, remote, &written, &previous, &link, &recipeMatch);
         });
         if (*destroyed) return;
-        QMetaObject::invokeMethod(this, [this, shotId, ok, written, previous, destroyed, ownedDone]() {
+        QMetaObject::invokeMethod(this, [this, shotId, ok, written, previous, recipeMatch, destroyed, ownedDone]() {
             if (*destroyed) return;
             if (ok && !written.isEmpty()) {
-                DIAG_INFO(VISUALIZER, "ShotHistoryStorage") << "shot" << shotId << "updated from Visualizer:"
-                                                            << written.keys().join(QStringLiteral(", "));
                 emit historyDataChanged();
                 emit shotPulledFromVisualizer(shotId, previous, written);
             }
             if (ownedDone)
-                ownedDone(ok);
+                ownedDone(ok, written.contains(QStringLiteral("bagId")), recipeMatch);
         }, Qt::QueuedConnection);
     });
 }
 
+void ShotHistoryStorage::requestConfirmVisualizerBag(qint64 shotId, const QString& remoteShot, const QString& remoteBag)
+{
+    const QString path = m_dbPath;
+    runOnDbThread([path, shotId, remoteShot, remoteBag] {
+        withTempDb(path, "viz_bag_ack", [&](QSqlDatabase& db) {
+            if (!confirmVisualizerBag(db, shotId, remoteShot, remoteBag, -1, 0))
+                DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Could not confirm Visualizer bag for shot" << shotId;
+        });
+    });
+}
+
+static const QString kShotLinkSelect = QStringLiteral(
+    "SELECT s.visualizer_id, s.id, s.bean_values_id, b.visualizer_bag_id, s.visualizer_dirty_seq "
+    "FROM shots s LEFT JOIN bean_values v ON v.id = s.bean_values_id "
+    "LEFT JOIN coffee_bags b ON b.id = v.bag_id WHERE ");
+
+static VisualizerSync::ShotLink readShotLink(const QSqlQuery& q)
+{
+    return {q.value(0).toString(), q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toString(), {}, q.value(4).toLongLong()};
+}
+
+bool ShotHistoryStorage::visualizerShotLinkStatic(QSqlDatabase& db, qint64 shotId, VisualizerSync::ShotLink* link)
+{
+    QSqlQuery q(db);
+    q.prepare(kShotLinkSelect + QStringLiteral("s.id = ?"));
+    q.addBindValue(shotId);
+    if (!q.exec() || !q.next()) return false;
+    *link = readShotLink(q);
+    return true;
+}
+
 bool ShotHistoryStorage::shotIdsForVisualizerIdsStatic(QSqlDatabase& db, const QStringList& visualizerIds,
-                                                      QHash<QString, qint64>* out)
+                                                      QHash<QString, VisualizerSync::ShotLink>* out)
 {
     out->clear();
     if (visualizerIds.isEmpty())
@@ -3867,7 +3938,7 @@ bool ShotHistoryStorage::shotIdsForVisualizerIdsStatic(QSqlDatabase& db, const Q
     for (qsizetype i = 0; i < visualizerIds.size(); ++i)
         placeholders << QStringLiteral("?");
     QSqlQuery q(db);
-    if (!q.prepare(QString("SELECT visualizer_id, id FROM shots WHERE visualizer_id IN (%1)")
+    if (!q.prepare(kShotLinkSelect + QStringLiteral("s.visualizer_id IN (%1)")
                        .arg(placeholders.join(", ")))) {
         DIAG_WARN(STORAGE, "ShotHistoryStorage") << "linked-shot lookup failed:" << q.lastError().text();
         return false;
@@ -3878,9 +3949,13 @@ bool ShotHistoryStorage::shotIdsForVisualizerIdsStatic(QSqlDatabase& db, const Q
         DIAG_WARN(STORAGE, "ShotHistoryStorage") << "linked-shot lookup failed:" << q.lastError().text();
         return false;
     }
-    while (q.next())
-        out->insert(q.value(0).toString(), q.value(1).toLongLong());
-    return true;
+    QSet<QString> ambiguous;
+    while (q.next()) {
+        const auto link = readShotLink(q);
+        if (out->remove(link.visualizerId)) ambiguous.insert(link.visualizerId);
+        if (!ambiguous.contains(link.visualizerId)) out->insert(link.visualizerId, link);
+    }
+    return !q.lastError().isValid();
 }
 
 bool ShotHistoryStorage::updateShotWaterResultStatic(QSqlDatabase& db, qint64 shotId,
@@ -3913,7 +3988,6 @@ void ShotHistoryStorage::requestUpdateShotWaterResult(qint64 shotId, const QStri
 {
     const QVariantMap normalized = ShotWaterResult::fromMap(result).toMap();
     if (!m_ready || normalized.isEmpty()) {
-        emit shotWaterResultUpdateFinished(shotId, false);
         emit errorOccurred(QStringLiteral("Couldn't save the added water result."));
         return;
     }
@@ -3933,7 +4007,6 @@ void ShotHistoryStorage::requestUpdateShotWaterResult(qint64 shotId, const QStri
             } else {
                 emit errorOccurred(QStringLiteral("Couldn't save the added water result."));
             }
-            emit shotWaterResultUpdateFinished(shotId, success);
         }, Qt::QueuedConnection);
     });
 }
@@ -3948,7 +4021,7 @@ void ShotHistoryStorage::requestUpdateShotMetadataForRequest(const QString& requ
                                                              const QVariantMap& metadata)
 {
     if (!m_ready) {
-        emit shotMetadataUpdated(shotId, false);
+        emit shotMetadataUpdated(shotId, false, ShotUploadChange::None, requestId);
         if (!requestId.isEmpty())
             emit shotMetadataUpdateRequestFinished(requestId, shotId, false,
                                                    QStringLiteral("notReady"));
@@ -3961,12 +4034,13 @@ void ShotHistoryStorage::requestUpdateShotMetadataForRequest(const QString& requ
     runOnDbThread([this, dbPath, shotId, metadata, requestId, destroyed]() {
         bool success = false;
         QString refusal;
+        ShotUploadChange changed = ShotUploadChange::None;
         withTempDb(dbPath, "shs_rupd", [&](QSqlDatabase& db) {
-            success = updateShotMetadataStatic(db, shotId, metadata, &refusal);
+            success = updateShotMetadataStatic(db, shotId, metadata, &refusal, &changed);
         });
 
         if (*destroyed) return;
-        QMetaObject::invokeMethod(this, [this, shotId, success, refusal, requestId, destroyed]() {
+        QMetaObject::invokeMethod(this, [this, shotId, success, refusal, requestId, destroyed, changed]() {
             if (*destroyed) {
                 DIAG_DEBUG(STORAGE, "ShotHistoryStorage") << "updateMetadata callback dropped (object destroyed)";
                 return;
@@ -3976,14 +4050,13 @@ void ShotHistoryStorage::requestUpdateShotMetadataForRequest(const QString& requ
                 // getters and the grind-step derivation return.
                 emit historyDataChanged();
             } else if (refusal.isEmpty()) {
-                // User-facing (surfaced as a toast): no internal shot id, no
-                // "metadata" jargon. The id + success are logged at qDebug below.
+                // User-facing toast: no shot id or jargon; the id is logged below.
                 emit errorOccurred(QStringLiteral("Couldn't save your shot changes — please try again."));
             } else if (requestId.isEmpty()) {
                 // A requester shows its own refusal; no retry can succeed.
                 emit errorOccurred(QStringLiteral("Couldn't save these bean details: %1").arg(refusal));
             }
-            emit shotMetadataUpdated(shotId, success);
+            emit shotMetadataUpdated(shotId, success, changed, requestId);
             if (!requestId.isEmpty())
                 emit shotMetadataUpdateRequestFinished(requestId, shotId, success,
                     success ? QString() : refusal.isEmpty() ? QStringLiteral("writeFailed") : refusal,
@@ -3993,15 +4066,11 @@ void ShotHistoryStorage::requestUpdateShotMetadataForRequest(const QString& requ
     });
 }
 
-// Note: getDistinct* / requestDistinct* / requestAutoFavorites* /
-// queryGrinderContext all live in shothistorystorage_queries.cpp.
-
 void ShotHistoryStorage::updateTotalShots()
 {
     // Rows went away, so history-derived values may have moved.
     emit historyDataChanged();
 
-    // Async: run COUNT on background thread using existing static helper
     const QString dbPath = m_dbPath;
     auto destroyed = m_destroyed;
     runOnDbThread([this, dbPath, destroyed]() {
@@ -4036,10 +4105,9 @@ void ShotHistoryStorage::requestImportDatabase(const QString& filePath, bool mer
         return;
     }
 
-    // Clean up file path on main thread (pure string manipulation)
     QString cleanPath = filePath;
     if (cleanPath.startsWith("file:///")) {
-        cleanPath = cleanPath.mid(8);  // Remove "file:///"
+        cleanPath = cleanPath.mid(8);
 #ifdef Q_OS_WIN
         // On Windows, file:///C:/path becomes C:/path
 #else
@@ -4128,7 +4196,6 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
     // caller reading half-filled counts from an aborted import.
     ImportResult tally;
     {
-        // Open source database
         QSqlDatabase srcDb = QSqlDatabase::addDatabase("QSQLITE", srcConnName);
         srcDb.setDatabaseName(srcFilePath);
         if (!srcDb.open()) {
@@ -4138,7 +4205,6 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
             return false;
         }
 
-        // Open destination database
         QSqlDatabase destDb = QSqlDatabase::addDatabase("QSQLITE", destConnName);
         destDb.setDatabaseName(destDbPath);
         if (!destDb.open()) {
@@ -4151,10 +4217,6 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
             return false;
         }
 
-        // Set busy timeout so INSERTs retry on contention with main-thread connection
-        QSqlQuery(destDb).exec("PRAGMA busy_timeout = 5000");
-
-        // Verify source has shots table
         int sourceCount = 0;
         {
             QSqlQuery srcCheck(srcDb);
@@ -4168,14 +4230,12 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
 
         DIAG_DEBUG(STORAGE, "ShotHistoryStorage") << "importDatabaseStatic: Source has" << sourceCount << "shots";
 
-        // Begin transaction on destination
         if (!destDb.transaction()) {
             DIAG_WARN(STORAGE, "ShotHistoryStorage") << "importDatabaseStatic: Failed to begin transaction:" << destDb.lastError().text();
             goto cleanup;
         }
 
         if (!merge) {
-            // Replace mode: delete all existing data
             QSqlQuery delQuery(destDb);
             if (!delQuery.exec("DELETE FROM shot_phases") ||
                 !delQuery.exec("DELETE FROM shot_samples") ||
@@ -4196,10 +4256,9 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
                 destDb.rollback();
                 goto cleanup;
             }
-            // Published for the same reason as shotIdMap: an AI conversation is
-            // keyed on the equipment package, so a caller carrying conversations
-            // across this import must re-key them through these ids or the
-            // restored thread is orphaned (see AIConversation::importConversationsStatic).
+            // Published like shotIdMap: AI conversations are keyed on the package,
+            // so a caller carrying them across this import re-keys through these
+            // ids (AIConversation::importConversationsStatic).
             tally.equipmentIdMap = packageIdMap;
 
             // Import coffee bags and their bean values next so each shot's
@@ -4213,12 +4272,10 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
                 goto cleanup;
             }
 
-            // Import recipes after bags so shots.recipe_id can be remapped
-            // (finish-recipes-first-class): recipe row ids change on insert,
-            // exactly like bag ids. packageIdMap remaps each recipe's
-            // equipment_id; bagIdMap remaps its bag_id (an unmatched source
-            // bag becomes NULL); a pre-55 source's copied bean is placed into
-            // a bag on insert.
+            // Recipes after bags, so shots.recipe_id can be remapped. The maps
+            // remap each recipe's equipment_id and bag_id (an unmatched source
+            // bag becomes NULL); a pre-55 source's copied bean is placed into a
+            // bag on insert (finish-recipes-first-class).
             QHash<qint64, qint64> recipeIdMap;
             if (!RecipeStorage::importRecipesStatic(srcDb, destDb, merge, recipeIdMap, packageIdMap,
                                                     bagIdMap)) {
@@ -4231,24 +4288,12 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
             // is what lets a SKIPPED duplicate still contribute a shotIdMap entry
             // — a reference to that source shot must point at the copy we already
             // have, not be cleared as though the shot were missing.
-            //
-            // Two guards around this read. A 2026-08-21 field restore that
-            // logged "Found 0 existing shots" prompted the audit that found
-            // them — but that incident is NOT evidence for either guard, and
-            // this comment used to claim it was. `sqlite_sequence` showed the
-            // destination's shots table had been dropped and recreated, so it
-            // was genuinely empty and the pre-read was right (see design.md;
-            // do not go looking for a failing SELECT there). Each guard stands
-            // on its own reasoning, stated at each one.
             QHash<QString, qint64> existingByUuid;
             QSet<qint64> occupiedIds;
             if (merge) {
                 QSqlQuery uuidQuery(destDb);
-                // GUARD 1: a failed read is NOT evidence of an empty destination.
-                // This `if` used to have no `else`, so a query that failed for any
-                // reason produced an empty set — indistinguishable from a genuinely
-                // empty table, and the consequence of confusing the two is inserting
-                // a second copy of the entire history.
+                // GUARD 1: a failed read is NOT evidence of an empty destination;
+                // confusing the two inserts a second copy of the entire history.
                 if (!uuidQuery.exec("SELECT uuid, id FROM shots")) {
                     tally.integrityFailure = QStringLiteral(
                         "the check for shots already present could not run (%1), so existing "
@@ -4261,32 +4306,21 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
                 }
                 while (uuidQuery.next()) {
                     existingByUuid.insert(uuidQuery.value(0).toString(), uuidQuery.value(1).toLongLong());
-                    // Which ids are already taken. Free, from the row we are
-                    // already reading — see the id-preservation note at the
-                    // INSERT for why an incoming shot keeps its own id.
+                    // Ids already taken; see the id-preservation note at the INSERT.
                     occupiedIds.insert(uuidQuery.value(1).toLongLong());
                 }
 
                 // GUARD 2: a read that STOPPED EARLY is not evidence either.
-                // `next()` returning false is how end-of-rows and a mid-scan
-                // error look the same, so exec() succeeding says nothing about
-                // whether the whole table was read. A restore is exactly when a
-                // mid-scan SQLITE_BUSY is plausible: the backup thread and the
-                // app's own connection are on the same file.
+                // `next()` returns false at end-of-rows and on a mid-scan error
+                // alike, and a restore is exactly when a mid-scan SQLITE_BUSY is
+                // plausible: the backup thread and the app's own connection are
+                // on the same file.
                 //
-                // Count the destination independently and require the two to
-                // agree exactly. `shots.uuid` is TEXT UNIQUE NOT NULL (see
-                // createTables), so a complete read yields precisely COUNT(*)
-                // distinct keys — any shortfall means the scan was truncated,
-                // and proceeding would re-insert the shots it never saw.
-                //
-                // This replaced a weaker `destShotsBefore > 0 && isEmpty()`
-                // check. That form was reachable only by a read truncated at
-                // row 0 — a strict subset of what the equality catches, since
-                // UNIQUE NOT NULL means a COMPLETE read always yields exactly
-                // COUNT(*) keys.
-                //
-                // Merge mode only — replace mode DELETEs first, so empty is expected.
+                // `shots.uuid` is TEXT UNIQUE NOT NULL (see createTables), so a
+                // complete read yields precisely COUNT(*) distinct keys — any
+                // shortfall means the scan was truncated, and proceeding would
+                // re-insert the shots it never saw. Merge mode only — replace
+                // mode DELETEs first, so empty is expected.
                 QSqlQuery countQuery(destDb);
                 if (!countQuery.exec("SELECT COUNT(*) FROM shots") || !countQuery.next()) {
                     tally.integrityFailure = QStringLiteral(
@@ -4321,12 +4355,8 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
                          << "matched for de-duplication";
             }
 
-            // Import shots
-            // Bound straight to the tally rather than copied into it at the
-            // success tail: a replace-mode INSERT failure aborts to `cleanup`
-            // with shotIdMap already holding every row inserted before it, and
-            // a deferred copy left the caller reading four zeros beside a
-            // populated map.
+            // Bound straight to the tally so an aborted import still reports
+            // true counts.
             int& imported = tally.imported;
             int& skipped = tally.skipped;
             int& failed = tally.failed;
@@ -4464,31 +4494,17 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
                     }
                 }
 
-                // KEEP THE SHOT'S OWN ID wherever it is free.
-                //
-                // This used to omit `id` entirely, so AUTOINCREMENT renumbered
-                // every imported row — and since replace mode clears with
-                // `DELETE`, which does not reset sqlite_sequence, restoring your
-                // own backup into an empty table moved 1135 shots from ids
-                // 1..1172 to 1173..2307. Nothing needed those new numbers. The
-                // renumbering is what makes an external reference to a shot go
-                // stale, which is the entire defect this file's ImportResult
-                // exists to work around; not renumbering removes most of it at
-                // the source rather than following it afterwards.
+                // KEEP THE SHOT'S OWN ID wherever it is free: renumbering is what
+                // makes an external reference to a shot go stale, the defect
+                // ImportResult exists to work around.
                 //
                 // Replace mode: the table was just cleared, so every source id
                 // is free and the database comes back exactly as backed up.
                 // Merge mode: existing rows are never touched, and an incoming
-                // shot keeps its id unless that id is already taken — only then
-                // does it get a new one, which is what shotIdMap is still for.
-                // Binding NULL lets AUTOINCREMENT assign, as before.
-                // A relocated row takes an id ABOVE everything either database
-                // uses, rather than letting AUTOINCREMENT pick the next free
-                // one. Otherwise relocating an early collision consumes an id
-                // that a LATER source row still owns: with destination ids 1-2
-                // and source ids 1-3, auto-assign moved source 1 to 3, and
-                // source 3 — whose own id was free — was pushed to 5. Handing
-                // out ids past both maxima cannot collide with a kept id.
+                // shot whose id is taken is relocated ABOVE every id either
+                // database uses. AUTOINCREMENT's next free id could consume one
+                // a LATER source row owns: with destination ids 1-2 and source
+                // ids 1-3, source 1 would take 3 and push source 3 to 5.
                 const qint64 srcId = srcShots.value("id").toLongLong();
                 const bool keepId = srcId > 0 && !occupiedIds.contains(srcId);
                 insert.bindValue(0, keepId ? QVariant(srcId) : QVariant(nextRelocatedId++));
@@ -4509,28 +4525,17 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
 
                 const qint64 oldId = srcId;
                 const qint64 newId = insert.lastInsertId().toLongLong();
-                // No `newId <= 0` guard here, deliberately. `shots.id` is
-                // INTEGER PRIMARY KEY and the exec() above returned true, so
-                // SQLite has assigned a rowid and reports it; there is no
-                // honest path to 0. A guard was added here during review and
-                // removed again: it `continue`d AFTER a committed INSERT,
-                // leaving a shot with no samples and no phases, counted
-                // `failed` while present in the database, absent from the map
-                // (which means "clear the reference" for a shot that exists),
-                // and — in replace mode — skipping the rollback every other
-                // insert-side failure performs. It made the log and the
-                // database disagree to guard a state the schema forbids.
+                // No `newId <= 0` guard, deliberately: `shots.id` is INTEGER
+                // PRIMARY KEY and exec() succeeded, so there is no path to 0, and
+                // a `continue` here would leave a committed row with no samples,
+                // no phases and no map entry.
                 //
-                // Reserve it so a later source row cannot claim the same id.
-                // (A well-formed source cannot contain a duplicate id, but this
-                // set is also what the NEXT row's `keepId` test reads, and a
-                // source that has been hand-edited should not silently collide.)
+                // Reserve it: the NEXT row's `keepId` test reads this set, and a
+                // hand-edited source should not silently collide.
                 occupiedIds.insert(newId);
 
-                // The renumbering, recorded — now usually an identity mapping.
-                // Everything that referenced oldId outside this database has to
-                // follow it to newId, which is the same value whenever the id
-                // was free.
+                // Usually an identity mapping; external references to oldId
+                // follow it to newId.
                 tally.shotIdMap.insert(oldId, newId);
 
                 // A source from before bean values still holds each shot's
@@ -4606,11 +4611,9 @@ bool ShotHistoryStorage::importDatabaseStatic(const QString& destDbPath, const Q
                 goto cleanup;
             }
 
-            // destShotsBefore is what makes this line answer a question the old
-            // one could not: did this merge land in an empty database or a
-            // populated one? Both used to print the same thing. It is only
-            // measured in merge mode, so say "not measured" rather than print a
-            // 0 that reads as "the database was empty".
+            // destShotsBefore tells a merge into an empty database from one into
+            // a populated one. It is measured only in merge mode, so say so
+            // rather than print a 0 that reads as "the database was empty".
             DIAG_DEBUG(STORAGE, "ShotHistoryStorage") << "importDatabaseStatic: Import complete - destination held"
                      << (tally.destShotsBefore ? QString::number(*tally.destShotsBefore)
                                                : QStringLiteral("(not measured, replace mode)"))
@@ -4625,24 +4628,15 @@ cleanup:
     }
     QSqlDatabase::removeDatabase(srcConnName);
     QSqlDatabase::removeDatabase(destConnName);
-    // One copy-out for every path that reaches here.
+    // One copy-out for every path that reaches here. A mid-import abort leaves
+    // shotIdMap naming destination ids the rollback erased, so a failed
+    // import's maps are cleared here rather than by each caller; counts are
+    // kept, being diagnostic and true.
     //
-    // On an INTEGRITY REFUSAL the map is empty — both guards fire before the
-    // first INSERT. On a mid-import abort it is NOT: a replace-mode INSERT
-    // failure rolls back with shotIdMap already holding every row inserted
-    // before it, naming destination ids the rollback erased. Rather than leave
-    // that trap for the three callers to each guard differently, the producer
-    // clears it below.
-    //
-    // NOT every path reaches here: the two database-open failures above return
-    // directly, before `cleanup`. They are the only exits that leave outResult
-    // untouched, which is why every caller must treat its ImportResult as
-    // meaningful only when this returned true — and why DataMigrationClient,
-    // the one caller holding an ImportResult as a member, resets it at the top
-    // of each run rather than trusting it to be overwritten.
-    // A failed import's map names ids that do not exist. Clearing it here makes
-    // every caller correct by construction, whichever way each phrases its own
-    // "do we have a map" test. Counts are kept — they are diagnostic and true.
+    // The two database-open failures above return before `cleanup` and leave
+    // outResult untouched, so a caller trusts its ImportResult only when this
+    // returned true (DataMigrationClient, which holds one as a member, resets
+    // it at the top of each run).
     if (!result) {
         tally.shotIdMap.clear();
         tally.equipmentIdMap.clear();
@@ -4655,9 +4649,8 @@ cleanup:
 std::optional<QSet<qint64>> ShotHistoryStorage::existingShotIds(const QSet<qint64>& ids) const
 {
     // Not ready is NOT "these shots do not exist" — see the header. The caller
-    // deletes what does not resolve, so answering "nothing resolves" from a
-    // database we never asked would strip every reference. m_ready is false
-    // until initialize() finishes.
+    // deletes what does not resolve, so answering from a database we never
+    // asked would strip every reference.
     if (!m_ready) return std::nullopt;
     if (ids.isEmpty()) return QSet<qint64>();
 
@@ -4679,38 +4672,27 @@ std::optional<QSet<qint64>> ShotHistoryStorage::existingShotIds(const QSet<qint6
     //                 16 ids  median 0.024 ms   worst 0.126 ms
     //                 32 ids  median 0.045 ms   worst 0.150 ms
     //
-    // Flat against a 4x row count and a 2.5x file, which is the point: the cost
-    // tracks the id count, not the table's bytes. (The 4x copy was made by
-    // re-INSERTing the shots table three times over with fresh uuids, carrying
-    // every column including the blobs; it grows the file only 2.5x because
-    // SQLite reuses freed pages and the index overhead does not triple.)
+    // Flat against a 4x row count and a 2.5x file: the cost tracks the id
+    // count, not the table's bytes. (The 4x copy re-INSERTed the shots table
+    // three times with fresh uuids, blobs included; SQLite's page reuse kept
+    // the file at 2.5x.)
     //
-    // The first row is the odd one and is NOT explained: 0.178 ms is 7-10x every
-    // other median, and a median over 200 runs is not a cold-cache artefact the
-    // way its 1.022 ms worst case is. That point was the first measured, so a
-    // warm-up effect across the whole run is the obvious guess — but it was not
-    // isolated, so it is recorded as unexplained rather than explained away.
-    // It does not change the decision: 0.178 ms is still far inside budget.
+    // The first row is unexplained: 0.178 ms is 7-10x every other median, and a
+    // 200-run median is not a cold-cache artefact the way its 1.022 ms worst
+    // case is. It was measured first, so warm-up is the guess, not isolated.
+    // Still far inside budget.
     //
-    // Caveat on all of these: taken on the maintainer's Mac via sqlite3 against
-    // the tablet's database file, NOT in-app on the tablet's ARM hardware —
-    // absolute figures there will be higher. What transfers is the shape (index
-    // lookup, flat in table size), which is what decides inline vs threaded.
+    // Caveat: taken on the maintainer's Mac via sqlite3 against the tablet's
+    // database file, NOT in-app on the tablet's ARM hardware — absolute figures
+    // there will be higher. What transfers is the shape (index lookup, flat in
+    // table size), which is what decides inline vs threaded.
     //
     // Three callers reach this, none of them a binding or a per-sample path:
-    // AIConversation::loadFromStorage via switchConversation (a tap in
+    // AIConversation::loadFromStorage via switchConversationFor (a tap in
     // ConversationOverlay.qml), via AIManager::loadMostRecentConversation at
-    // startup, and via the MCP ai_advisor_invoke completion.
-    //
-    // The startup one used to skip this read entirely, because m_shotHistory is
-    // still null in the AIManager constructor and is wired later from
-    // MainController. An earlier version of this comment recorded that as the
-    // read being "free" at startup. It was not free, it was a HOLE: the most
-    // recently used conversation — the one the user is most likely to continue
-    // — loaded unrepaired on every launch. AIManager::setShotHistoryStorage now
-    // repairs the already-loaded conversation when the wiring arrives, so this
-    // read happens once more per launch. That is the cost, and it is the
-    // measured one below.
+    // startup, and via the MCP ai_advisor_invoke completion. At startup
+    // AIManager::setShotHistoryStorage also repairs the already-loaded
+    // conversation once the wiring arrives, so the read runs once more per launch.
     // Re-derive if this ever moves onto a repeating path.
     QStringList placeholders;
     placeholders.reserve(ids.size());
@@ -4788,67 +4770,49 @@ void ShotHistoryStorage::importShotRecordAsync(const ShotRecord& record, bool ov
 qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRecord& record,
                                                   bool overwriteExisting, int beginAttempts)
 {
-    // The dedupe probes below are READ-ONLY: when they match a shot we are
-    // replacing they only record its id, and the delete happens later, inside
-    // the transaction. That ordering carries the whole correctness argument of
-    // this function, so it is worth stating why it is not either of the two
-    // shapes this code has had before:
-    //
-    //  - Deleting where the probe matches, outside a transaction, autocommits
-    //    the delete. Any later failure then left the user's old shot destroyed
-    //    with no replacement written. That is a real shot loss, reachable on
-    //    shipped builds.
-    //  - Opening the transaction first and probing inside it fixes that, but
-    //    makes every import take the write lock — including the pure-duplicate
-    //    case that writes nothing — which turns a "skipped" result into a
-    //    "failed" one under contention and serialises bulk imports for no gain.
-    //
-    // Probing read-only and deleting inside the transaction gets both: a
-    // duplicate we are not overwriting returns 0 having taken no lock at all,
-    // and everything the import does destroy rolls back with it.
-    QList<qint64> replaceIds;   // shots this import replaces; deleted inside the txn
+    // The dedupe probes below are READ-ONLY: a match only records the id, and
+    // the delete happens inside the transaction. Deleting at the probe would
+    // autocommit, losing the old shot if the import then failed; probing inside
+    // the transaction would make a pure duplicate take the write lock, turning
+    // "skipped" into "failed" under contention. This way a skipped duplicate
+    // takes no lock, and everything the import destroys rolls back with it.
+    QList<qint64> replaceIds;
     QSqlQuery query(db);
 
-    // Check for duplicate by Visualizer id first, when the incoming record has
-    // one (only the Visualizer recovery import sets it; .shot-file imports leave
-    // it empty, so this probe is a no-op for them). This is the strongest key for
-    // the sync-gap case: a shot that was pulled ON THIS DEVICE has a local uuid
-    // keyed on its filename, so the recovery's visualizer-id-keyed uuid can never
-    // match it — but if that local shot was uploaded, its visualizer_id column is
-    // set to the same id we're importing, and matches here. Without this, dedupe
-    // would fall through to the timestamp+profile_name check, which a shot with a
-    // differently-formatted or later-renamed profile title can slip past and
-    // re-import as a duplicate row.
+    // Visualizer id first, when the record has one (only the Visualizer recovery
+    // import sets it). It is the strongest key for the sync-gap case: a shot
+    // pulled ON THIS DEVICE has a filename-keyed uuid the recovery's uuid never
+    // matches, but once uploaded its visualizer_id does. The timestamp +
+    // profile_name check below misses a shot whose profile title was
+    // reformatted or renamed.
     if (!record.visualizerId.isEmpty()) {
         query.prepare("SELECT id FROM shots WHERE visualizer_id = ?");
         query.bindValue(0, record.visualizerId);
         if (query.exec() && query.next()) {
             if (!overwriteExisting)
-                return 0;   // already have this exact Visualizer shot, skip
+                return 0;
             const qint64 existingId = query.value(0).toLongLong();
             if (!replaceIds.contains(existingId))
                 replaceIds.append(existingId);
         }
     }
 
-    // Check for duplicate by UUID
     query.prepare("SELECT id FROM shots WHERE uuid = ?");
     query.bindValue(0, record.summary.uuid);
     if (query.exec() && query.next()) {
         if (!overwriteExisting)
-            return 0;   // duplicate found, skip
+            return 0;
         const qint64 existingId = query.value(0).toLongLong();
         if (!replaceIds.contains(existingId))
             replaceIds.append(existingId);
     }
 
-    // Also check by timestamp (within 5 seconds) and profile to catch near-duplicates
     query.prepare("SELECT id FROM shots WHERE ABS(timestamp - ?) < 5 AND profile_name = ?");
     query.bindValue(0, record.summary.timestamp);
     query.bindValue(1, record.summary.profileName);
     if (query.exec() && query.next()) {
         if (!overwriteExisting)
-            return 0;   // near-duplicate found, skip
+            return 0;
         const qint64 existingId = query.value(0).toLongLong();
         if (!replaceIds.contains(existingId))
             replaceIds.append(existingId);
@@ -4877,11 +4841,9 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
         }
     }
 
-    // Resolve the parsed grinder identity to an equipment package so the
-    // imported shot keeps its grinder (the per-shot grinder_brand/model/burrs
-    // columns are gone — migration 23; identity lives only on a package now).
-    // Find-or-create on grinder identity, mirroring the live shot-save path,
-    // then link via equipment_id. Empty identity → no package, NULL link.
+    // Grinder identity lives only on a package (migration 23): find or create
+    // one for the parsed identity and link it via equipment_id. Empty identity
+    // → no package, NULL link.
     qint64 importEquipmentId = 0;
     if (!(record.grinderBrand.isEmpty() && record.grinderModel.isEmpty() && record.grinderBurrs.isEmpty())) {
         importEquipmentId = EquipmentStorage::findPackageByGrinderIdentityStatic(
@@ -4909,7 +4871,6 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
               record.portalMountingMode, record.summary.doseWeight, record.summary.finalWeight,
               record.pressure).persistedSummary();
 
-    // Insert main shot record
     query.prepare(R"(
         INSERT INTO shots (
             uuid, timestamp, profile_name, profile_json, beverage_type,
@@ -4948,7 +4909,7 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
         )
     )");
 
-    query.bindValue(":hot_water_result_json", record.hotWaterResultJson.isEmpty() ? QVariant() : record.hotWaterResultJson);
+    query.bindValue(":hot_water_result_json", nullIfEmpty(record.hotWaterResultJson));
     query.bindValue(":uuid", record.summary.uuid);
     query.bindValue(":timestamp", record.summary.timestamp);
     query.bindValue(":profile_name", record.summary.profileName);
@@ -4958,10 +4919,6 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
     query.bindValue(":final_weight", record.summary.finalWeight);
     query.bindValue(":dose_weight", record.summary.doseWeight);
     query.bindValue(":bean_values_id", importBeanValuesId > 0 ? QVariant(importBeanValuesId) : QVariant());
-    // Grinder identity is not snapshotted on the shot row (migration 23 dropped
-    // the columns); it resolves via equipment_id to the package found/created
-    // above from the parsed identity. The grind setting + rpm stay as per-shot
-    // dial-in.
     query.bindValue(":grinder_setting", record.grinderSetting);
     query.bindValue(":equipment_id", importEquipmentId > 0 ? QVariant(importEquipmentId) : QVariant());
     query.bindValue(":rpm", record.rpm > 0 ? QVariant(record.rpm) : QVariant());
@@ -4978,7 +4935,7 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
     query.bindValue(":profile_notes", record.profileNotes);
     query.bindValue(":debug_log", record.debugLog);
 
-    // Bind overrides (always have values - user override or profile default)
+    // Always set: a user override or the profile default.
     query.bindValue(":temperature_override", record.temperatureOverride);
     query.bindValue(":yield_override", record.targetWeight);
     // Anchor provenance: a record that carries none (external-format imports
@@ -4998,7 +4955,7 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
         query.bindValue(":flow_calibration",
                         record.flowCalibration > 0 ? QVariant(record.flowCalibration) : QVariant());
     }
-    query.bindValue(":profile_kb_id", record.profileKbId.isEmpty() ? QVariant() : record.profileKbId);
+    query.bindValue(":profile_kb_id", nullIfEmpty(record.profileKbId));
     query.bindValue(":channeling_detected", record.channelingDetected ? 1 : 0);
     query.bindValue(":grind_issue_detected", record.grindIssueDetected ? 1 : 0);
     query.bindValue(":skip_first_frame_detected", record.skipFirstFrameDetected ? 1 : 0);
@@ -5013,7 +4970,6 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
 
     qint64 shotId = query.lastInsertId().toLongLong();
 
-    // Compress and insert sample data
     QJsonObject root;
     root["pressure"] = pointsToJsonObject(record.pressure);
     root["flow"] = pointsToJsonObject(record.flow);
@@ -5047,7 +5003,6 @@ qint64 ShotHistoryStorage::importShotRecordStatic(QSqlDatabase& db, const ShotRe
         return -1;
     }
 
-    // Insert phase markers
     for (const auto& marker : record.phases) {
         query.prepare(R"(
             INSERT INTO shot_phases (shot_id, time_offset, label, frame_number, is_flow_mode, transition_reason)
@@ -5079,7 +5034,6 @@ void ShotHistoryStorage::refreshTotalShots()
     // Shot count moved, so anything derived from history may have moved too.
     emit historyDataChanged();
 
-    // Run COUNT query on background thread to avoid blocking the main thread
     QString dbPath = m_dbPath;
     auto destroyed = m_destroyed;
     runOnDbThread([this, dbPath, destroyed]() {

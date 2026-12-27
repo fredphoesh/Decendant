@@ -6,6 +6,8 @@
 #include <QJsonObject>
 #include <QVariantMap>
 
+#include <algorithm>
+
 SettingsAutoWake::SettingsAutoWake(QObject* parent)
     : QObject(parent)
 {
@@ -25,7 +27,6 @@ void SettingsAutoWake::setAutoWakeEnabled(bool enabled) {
 QVariantList SettingsAutoWake::autoWakeSchedule() const {
     QByteArray data = m_settings.value("autoWake/schedule").toByteArray();
     if (data.isEmpty()) {
-        // Return default schedule: all days disabled, 07:00
         QVariantList defaultSchedule;
         for (int i = 0; i < 7; ++i) {
             QVariantMap day;
@@ -75,4 +76,45 @@ void SettingsAutoWake::setAutoWakeStayAwakeMinutes(int minutes) {
         m_settings.setValue("autoWake/stayAwakeMinutes", minutes);
         emit autoWakeStayAwakeMinutesChanged();
     }
+}
+
+int SettingsAutoWake::autoSleepMinutes() const {
+    return m_settings.value("autoSleepMinutes", 60).toInt();
+}
+
+void SettingsAutoWake::setAutoSleepMinutes(int minutes) {
+    if (autoSleepMinutes() != minutes) {
+        m_settings.setValue("autoSleepMinutes", minutes);
+        emit autoSleepMinutesChanged();
+    }
+}
+
+QList<int> SettingsAutoWake::warmupHistorySeconds() const {
+    QList<int> result;
+    const QVariantList stored = m_settings.value(kWarmupKey).toList();
+    for (const QVariant& v : stored)
+        result.append(v.toInt());
+    return result;
+}
+
+void SettingsAutoWake::recordWarmupSeconds(int seconds) {
+    QList<int> history = warmupHistorySeconds();
+    history.append(seconds);
+    while (history.size() > kWarmupHistorySize)
+        history.removeFirst();
+    QVariantList stored;
+    for (int s : history)
+        stored.append(s);
+    m_settings.setValue(kWarmupKey, stored);
+}
+
+std::optional<int> SettingsAutoWake::averageWarmupSeconds() const {
+    QList<int> history = warmupHistorySeconds();
+    if (history.isEmpty())
+        return std::nullopt;
+    std::sort(history.begin(), history.end());
+    const qsizetype mid = history.size() / 2;
+    if (history.size() % 2 == 1)
+        return history.at(mid);
+    return (history.at(mid - 1) + history.at(mid)) / 2;
 }

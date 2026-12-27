@@ -19,7 +19,6 @@ class Settings;
 class RefractometerProxy;
 class ShotHistoryStorage;
 class USBManager;
-class UsbScaleManager;
 
 // Native implementation delegates to the application's existing managers.
 // `MachineControlService.scanForDevices()` remains the sole scan command.
@@ -27,13 +26,12 @@ class NativeSettingsConnectionsServiceSource final : public ConnectionsStateSimp
 {
     Q_OBJECT
 public:
-    NativeSettingsConnectionsServiceSource(Settings* settings, BLEManager* bleManager,
-                                           DE1Device* de1Device, ScaleDeviceProxy* scaleDevice,
-                                           MachineState* machineState,
+    NativeSettingsConnectionsServiceSource(Settings& settings, BLEManager& bleManager,
+                                           DE1Device& de1Device, ScaleDeviceProxy& scaleDevice,
+                                           MachineState& machineState,
                                            USBManager* usbManager,
-                                           UsbScaleManager* usbScaleManager,
-                                           BelkaPortalDevice* portalDevice,
-                                           HdsFirmwareUpdateController* hdsFirmwareUpdate,
+                                           BelkaPortalDevice& portalDevice,
+                                           HdsFirmwareUpdateController& hdsFirmwareUpdate,
                                            QObject* parent = nullptr);
 
     void execute(QString requestId, QString operation, QVariantMap arguments) override;
@@ -56,22 +54,21 @@ private:
     bool containsAddress(const QVariantList& rows, const QString& key,
                          const QString& address) const;
 
-    QPointer<Settings> m_settings;
+    Settings& m_settings;
     QPointer<ShotHistoryStorage> m_shotHistory;
     QPointer<RefractometerProxy> m_refractometer;
     QString m_portalCalibrationRequestId;
     bool m_portalCalibrationWanted = false;
     bool m_portalCalibrationRefreshQueued = false;
-    QPointer<BLEManager> m_bleManager;
-    QPointer<DE1Device> m_de1Device;
-    QPointer<ScaleDeviceProxy> m_scaleDevice;
-    QPointer<MachineState> m_machineState;
+    BLEManager& m_bleManager;
+    DE1Device& m_de1Device;
+    ScaleDeviceProxy& m_scaleDevice;
+    MachineState& m_machineState;
 #ifndef Q_OS_IOS
     QPointer<USBManager> m_usbManager;
-    QPointer<UsbScaleManager> m_usbScaleManager;
 #endif
-    QPointer<BelkaPortalDevice> m_portalDevice;
-    QPointer<HdsFirmwareUpdateController> m_hdsFirmwareUpdate;
+    BelkaPortalDevice& m_portalDevice;
+    HdsFirmwareUpdateController& m_hdsFirmwareUpdate;
     QPointer<DiFluidFirmwareUpdateController> m_difluidFirmwareUpdate;
     ServiceRequestIds m_requestIds;
     bool m_manualWifiProbeInProgress = false;

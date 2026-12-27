@@ -7,13 +7,11 @@
 #include <QRemoteObjectNode>
 #include <QUrl>
 #include <utility>
-namespace { QPointer<QRemoteObjectNode> s_node; }
+namespace { constexpr qsizetype kMaximumPending = 128; }
 BeanUiService::BeanUiService(QRemoteObjectNode* node, QObject* parent) : RemoteService(parent) { setNode(node); }
 BeanUiService::~BeanUiService() { if (m_state) disconnect(m_state, nullptr, this, nullptr); }
-void BeanUiService::setPublishedNode(QRemoteObjectNode* node) { s_node = node; }
-QRemoteObjectNode* BeanUiService::publishedNode() { return s_node; }
 bool BeanUiService::ready() const {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_node);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 bool BeanUiService::isConfigured() const { return ready() && m_state->capabilities().value("configured").toBool(); }
 QString BeanUiService::selectedProvider() const { return ready() ? m_state->capabilities().value("provider").toString() : QString(); }
@@ -37,7 +35,7 @@ void BeanUiService::setNode(QRemoteObjectNode* node) {
     connect(m_state, &BeanUiStateReplica::capabilitiesChanged, this, changed);
     connect(m_state, &BeanUiStateReplica::result, this, &BeanUiService::finish, Qt::QueuedConnection);
     connect(m_state, &BeanUiStateReplica::imageReady, this, [this](const QString& key, const QString& localUrl) {
-        const auto url = m_node == s_node ? localUrl
+        const auto url = m_node == publishedNode() ? localUrl
             : resourceOrigin().resolved(QUrl(QStringLiteral("/api/session/bean-image/")
                 + QString::fromLatin1(BeanImageKey::encodePathSegment(key)))).toString();
         if (!m_images.contains(key) && m_images.size() >= 1024) m_images.clear();
@@ -55,7 +53,13 @@ void BeanUiService::setNode(QRemoteObjectNode* node) {
 }
 QString BeanUiService::send(const QString& operation, QVariantMap args, const QString& token) {
     const auto id = ServiceOperation::newId();
-    if (m_pending.size() >= 128) {
+    if (m_pending.size() >= kMaximumPending) {
+        // A bag list builds all its cards at once and each asks for both of these,
+        // so past 64 bags they wait for a free slot. No caller uses their id.
+        if (operation == "ensureImage" || operation == "inspectBagLinks") {
+            m_waiting.append({operation, args});
+            return id;
+        }
         const Pending rejected{operation, token, {}};
         QMetaObject::invokeMethod(this, [this, id, rejected] {
             deliverFailure(id, rejected, tr("Too many bean requests are pending."));
@@ -71,6 +75,10 @@ void BeanUiService::finish(const QString& id, const QString& operation, const QV
     const auto it = m_pending.find(id);
     if (it == m_pending.end() || it->operation != operation) return;
     const auto pending = it.value(); m_pending.erase(it);
+    while (!m_waiting.isEmpty() && m_pending.size() < kMaximumPending) {
+        const auto next = m_waiting.takeFirst();
+        send(next.first, next.second);
+    }
     if (id == m_searchId) m_searchId.clear();
     if (!reason.isEmpty()) {
         deliverFailure(id, pending, reason);
@@ -117,6 +125,7 @@ void BeanUiService::deliverFailure(const QString& id, const Pending& pending, co
 }
 void BeanUiService::failPending() {
     const auto pending = std::exchange(m_pending, QHash<QString, Pending>{});
+    m_waiting.clear(); // The cards ask again once reconnected.
     m_searchId.clear();
     for (auto it=pending.cbegin(); it!=pending.cend(); ++it) {
         const auto id = it.key();
@@ -152,6 +161,7 @@ void BeanUiService::refreshBagImage(const QString& key,const QString& name,const
 void BeanUiService::replaceBagImageFromUrl(const QString& key,const QString& url) { if (!key.isEmpty()) send("replaceImage",{{"key",key},{"url",url}}); }
 QString BeanUiService::linkState(const QString& url) const { return m_links.value(url,QStringLiteral("unknown")); }
 void BeanUiService::probeLinkState(const QString& url) { send("probeLink",{{"url",url}}); }
+QString BeanUiService::beanValuesOnly(const QString& blob) const { return BeanBaseBlob::valuesOnly(blob); }
 QString BeanUiService::mergeEditorDetails(const QString& blob,const QVariantMap& details,const QString& roaster,const QString& coffee,const QString& roast) const { return BeanBaseBlob::mergeEditorDetails(blob,details,roaster,coffee,roast); }
 QString BeanUiService::revertToCanonical(const QString& blob) const { return BeanBaseBlob::revertToCanonical(blob); }
 bool BeanUiService::linkIsUsable(const QString& blob,const QString& link) const { return BeanBaseBlob::linkIsUsable(blob,link); }

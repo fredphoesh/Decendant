@@ -2,10 +2,6 @@
 #include <QRemoteObjectNode>
 #include <utility>
 
-namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
-}
-
 EquipmentService::EquipmentService(QRemoteObjectNode* node, QObject* parent) : RemoteService(parent)
 {
     connect(&m_operation, &ServiceOperation::busyChanged, this, &EquipmentService::busyChanged);
@@ -21,12 +17,10 @@ EquipmentService::~EquipmentService()
 {
     if (m_state) disconnect(m_state, nullptr, this, nullptr);
 }
-void EquipmentService::setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
-QRemoteObjectNode* EquipmentService::publishedNode() { return s_publishedNode; }
 
 bool EquipmentService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 bool EquipmentService::ready() const { return connected() && m_state->inventoryReady(); }
 bool EquipmentService::loading() const { return connected() && m_state->loading(); }
@@ -91,31 +85,23 @@ void EquipmentService::setNode(QRemoteObjectNode* node)
 
 void EquipmentService::changed()
 {
-    const QPointer<EquipmentService> guard(this);
     if (!connected()) failPending();
-    if (!guard) return;
     emit stateChanged();
-    if (!guard) return;
     const auto rows = packages();
     if (rows != m_notifiedPackages) {
         m_notifiedPackages = rows;
         emit packagesChanged();
-        if (!guard) return;
     }
     if (ready() && !loading()) emit inventoryReady(packages());
     else if (connected() && !m_state->loading() && !m_state->errorMessage().isEmpty())
         emit inventoryFailed(m_state->errorMessage());
 }
-QString EquipmentService::newRequestId() const { return ServiceOperation::newId(); }
 void EquipmentService::refresh()
 {
     if (connected()) {
-        const QPointer<EquipmentService> guard(this);
-        const QPointer<EquipmentStateReplica> requested = m_state;
         m_operation.clearError();
-        if (!guard) return;
         emit stateChanged();
-        if (guard && requested == m_state && connected()) requested->refresh();
+        m_state->refresh();
     }
 }
 void EquipmentService::requestInventory() { refresh(); }
@@ -200,10 +186,8 @@ void EquipmentService::requestSetGrindAnchor(qint64 shotId, const QString& side,
 
 void EquipmentService::requestClearGrindAnchor(qint64 packageId, const QString& side)
 {
-    const QString requestId = newRequestId();
-    m_grindWrites.insert(requestId, {side});
     send(QStringLiteral("clearGrindAnchor"), packageId, {{QStringLiteral("side"), side}},
-         {}, false, requestId);
+         {}, false, {});
 }
 
 void EquipmentService::createPackage(const QVariantMap& fields, bool apply, const QString& requestId)
@@ -228,13 +212,10 @@ void EquipmentService::send(const QString& operation, qint64 id, const QVariantM
 void EquipmentService::report(const QString& requestId, const QString& operation, qint64 id,
                               bool success, qint64 resultId, const QString& reason)
 {
-    const QPointer<EquipmentService> guard(this);
     if (!success) {
         emit operationFailed(id, operation, reason);
-        if (!guard) return;
     }
     emit operationCompleted(requestId, success, resultId, reason);
-    if (!guard) return;
     if (operation == QStringLiteral("delete")) {
         emit packageDeleted(id, success);
         return;
@@ -243,16 +224,11 @@ void EquipmentService::report(const QString& requestId, const QString& operation
         const GrindWrite write = m_grindWrites.take(requestId);
         emit grindAnchorMarked(id, write.side, success ? QString() : reason,
                                write.replacePair, write.expectedPackageId);
-        return;
     }
-    if (operation == QStringLiteral("clearGrindAnchor"))
-        emit grindAnchorCleared(id, m_grindWrites.take(requestId).side, success);
 }
 void EquipmentService::failPending()
 {
-    const QPointer<EquipmentService> guard(this);
     m_operation.disconnectPending();
-    if (!guard) return;
     const auto reads = std::exchange(m_reads, {});
     for (auto id : reads)
         QMetaObject::invokeMethod(this, [this, id] { emit packageFailed(id, QStringLiteral("disconnected")); }, Qt::QueuedConnection);

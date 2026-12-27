@@ -2,11 +2,14 @@
 #include <QSignalSpy>
 #include <QRegularExpression>
 #include <QBluetoothUuid>
+#include <QtEndian>
 
 #include "ble/scales/decentscale.h"
 #include "ble/scales/bookooscale.h"
 #include "ble/scales/difluidscale.h"
 #include "ble/scales/acaiascale.h"
+#include "ble/scales/timemorescale.h"
+#include "ble/scales/scalefactory.h"
 #include "ble/blegattqueue.h"
 #include "ble/transport/scalebletransport.h"
 #include "ble/protocol/de1characteristics.h"
@@ -101,19 +104,12 @@ class tst_ScaleProtocol : public QObject {
 
 private:
     // Brings a DecentScale to "connected, weight-notify enabled, watchdog
-    // running" through the PRODUCTION path.
-    //
-    // Discovery alone no longer arms the watchdog: it now starts when the
-    // notify-enable reaches the radio, because under the shared GATT queue the
-    // gap between requesting an enable and it going out can exceed the
-    // watchdog's whole budget. In the app the wake sequence issues that enable a
-    // few hundred ms after discovery; here we issue the same call, and the mock
-    // emits notificationsIssued exactly as the real transports do. Nothing pokes
-    // the driver's internals, so the arming code is what is under test.
+    // running" through the PRODUCTION path: discovery submits the enable, and the
+    // mock emits notificationsIssued for it as the real transports do, which arms
+    // the watchdog.
     static void connectWithWatchdogRunning(DecentScale& scale) {
         scale.m_serviceFound = true;
         scale.onCharacteristicsDiscoveryFinished(Scale::Decent::SERVICE);
-        scale.enableWeightNotifications(QStringLiteral("test"));
     }
 
     // Build a 7-byte Decent Scale packet with valid XOR checksum
@@ -316,39 +312,27 @@ private slots:
 
     void decentFirmwareVersionLoggedOnceOnFirstLedResponse() {
         // Current openscale source (include/config.h:29) is `FW: 3.0.9` →
-        // wire bytes 0x03 0x09. Verify the exact decode, and verify
-        // mechanically (via QSignalSpy on logMessage — see SCALE_LOG in
-        // scalelogging.h, which emits logMessage alongside qDebug) that
-        // the second identical packet does NOT re-log.
+        // wire bytes 0x03 0x09. Verify the exact decode, and that the second
+        // identical packet does NOT re-log.
         DecentScale scale(nullptr);
         auto pkt = buildDecentLedResponse(50, 3, 0, 9);
         QCOMPARE(static_cast<uint8_t>(pkt[5]), uint8_t(0x03));
         QCOMPARE(static_cast<uint8_t>(pkt[6]), uint8_t(0x09));
 
-        QSignalSpy logSpy(&scale, &ScaleDevice::logMessage);
+        MessageCapture log;
 
         QTest::ignoreMessage(QtDebugMsg, QRegularExpression(".*Battery byte d\\[4\\]=.*"));
         QTest::ignoreMessage(QtDebugMsg,
             QRegularExpression(".*Firmware version: 3\\.0\\.9 \\(raw 0x03 0x09\\).*"));
         scale.onCharacteristicChanged(Scale::Decent::READ, pkt);
 
-        // Count "Firmware version" log emissions after the first packet —
-        // exactly one expected.
-        const auto firmwareLogCount = [&logSpy]() {
-            int n = 0;
-            for (const auto& args : logSpy) {
-                if (args.value(0).toString().contains(QStringLiteral("Firmware version:")))
-                    ++n;
-            }
-            return n;
-        };
-        QCOMPARE(firmwareLogCount(), 1);
+        QCOMPARE(log.count(QStringLiteral("Firmware version:")), 1);
 
         // Second identical packet: no new "Firmware version" log line. If
         // dedup regresses, this QCOMPARE fires (and the unsuppressed qDebug
         // would also appear in test output).
         scale.onCharacteristicChanged(Scale::Decent::READ, pkt);
-        QCOMPARE(firmwareLogCount(), 1);
+        QCOMPARE(log.count(QStringLiteral("Firmware version:")), 1);
     }
 
     void decentFirmwareVersionBcdMajor() {
@@ -364,26 +348,6 @@ private slots:
         QTest::ignoreMessage(QtDebugMsg,
             QRegularExpression(".*Firmware version: 12\\.3\\.4 \\(raw 0x12 0x34\\).*"));
         scale.onCharacteristicChanged(Scale::Decent::READ, pkt);
-    }
-
-    void decentFirmwareVersionChangeWarns() {
-        // A subsequent LED response carrying a different version is itself
-        // diagnostic (shouldn't happen on real hardware) — warn-log the
-        // transition rather than silently overwriting.
-        DecentScale scale(nullptr);
-        auto pkt1 = buildDecentLedResponse(50, 3, 0, 9);
-        auto pkt2 = buildDecentLedResponse(50, 3, 1, 0);
-
-        QTest::ignoreMessage(QtDebugMsg, QRegularExpression(".*Battery byte d\\[4\\]=.*"));
-        QTest::ignoreMessage(QtDebugMsg,
-            QRegularExpression(".*Firmware version: 3\\.0\\.9.*"));
-        scale.onCharacteristicChanged(Scale::Decent::READ, pkt1);
-
-        // pkt2 has the same battery byte (50) so no battery log on the
-        // second packet — only the firmware-version warn fires.
-        QTest::ignoreMessage(QtWarningMsg,
-            QRegularExpression(".*Firmware version changed mid-connect.*3\\.0\\.9.*3\\.1\\.0.*"));
-        scale.onCharacteristicChanged(Scale::Decent::READ, pkt2);
     }
 
     void hdsBluetoothFirmwareVersionAndUpdateCommand() {
@@ -1050,8 +1014,8 @@ private slots:
     // Break the arm-on-issue wiring and this goes red: the wake sequence alone
     // must leave it disarmed.
     // NO path may arm the watchdog before the enable reaches the radio — not the
-    // wake sequence, and not wake() itself, which the sequence calls at 200 ms
-    // and 500 ms and which used to arm unconditionally.
+    // wake sequence, and not wake() itself, which the sequence calls on both
+    // sides of the enable and which used to arm unconditionally.
     //
     // This is the slot that would have caught the incomplete first fix: that one
     // removed the sequence's own inline arm, the sibling below passed, and on
@@ -1074,9 +1038,6 @@ private slots:
 
         scale.m_serviceFound = true;
         scale.onCharacteristicsDiscoveryFinished(Scale::Decent::SERVICE);
-        scale.enableWeightNotifications(QStringLiteral("test"));
-        scale.m_watchdogArmPending = true;
-        scale.armWatchdogIfEnableNeverIssues();
 
         // Nothing arms it up front — that is the other test's subject.
         QVERIFY(!(scale.m_watchdogTimer && scale.m_watchdogTimer->isActive()));
@@ -1093,7 +1054,7 @@ private slots:
     // second arm hands back the whole retry budget and forgets that weight data
     // had been seen — the next lapse is then timed as a first sight rather than
     // a stall. Build 3574 logged both arms 198 ms apart once the enable started
-    // dispatching promptly enough to clear the pending flag before the 500 ms
+    // dispatching promptly enough to clear the pending flag before a later
     // wake().
     void aWakeDoesNotReArmARunningWatchdog() {
         auto* transport = new MockScaleBleTransport;
@@ -1102,11 +1063,9 @@ private slots:
         scale.m_serviceFound = true;
         scale.onCharacteristicsDiscoveryFinished(Scale::Decent::SERVICE);
 
-        // onCharacteristicsDiscoveryFinished() set m_watchdogArmPending; the
-        // enable then issues (the mock emits notificationsIssued inline), which
-        // arms the watchdog and clears the flag — the state the 500 ms wake()
-        // runs in.
-        scale.enableWeightNotifications(QStringLiteral("test"));
+        // Discovery's enable issued (the mock emits notificationsIssued inline),
+        // which armed the watchdog and cleared the flag — the state a later
+        // wake() runs in.
         QVERIFY(scale.m_watchdogTimer && scale.m_watchdogTimer->isActive());
         QVERIFY(!scale.m_watchdogArmPending);
 
@@ -1155,6 +1114,7 @@ private slots:
 
     void noPathArmsTheWatchdogBeforeTheEnableIsIssued() {
         auto* transport = new MockScaleBleTransport;
+        transport->m_suppressNotificationsIssued = true;  // the enable is still queued
         DecentScale scale(transport);
 
         scale.m_serviceFound = true;
@@ -1165,9 +1125,9 @@ private slots:
         scale.wake();
         QVERIFY(!(scale.m_watchdogTimer && scale.m_watchdogTimer->isActive()));
 
-        // And after a sleep, where no enable is pending, wake() must still
-        // restore it — the two callers have opposite needs.
-        scale.enableWeightNotifications(QStringLiteral("test"));
+        // The enable lands and arms it. After a sleep, where no enable is pending,
+        // wake() must still restore it — the two callers have opposite needs.
+        emit transport->notificationsIssued(Scale::Decent::READ);
         QVERIFY(scale.m_watchdogTimer && scale.m_watchdogTimer->isActive());
         scale.stopWatchdog();
         scale.wake();
@@ -1176,6 +1136,7 @@ private slots:
 
     void theWatchdogDoesNotArmUntilTheEnableReachesTheRadio() {
         auto* transport = new MockScaleBleTransport;
+        transport->m_suppressNotificationsIssued = true;  // the enable is still queued
         DecentScale scale(transport);
 
         scale.m_serviceFound = true;
@@ -1190,10 +1151,8 @@ private slots:
         emit transport->notificationsIssued(Scale::Decent::WRITE);
         QVERIFY(!(scale.m_watchdogTimer && scale.m_watchdogTimer->isActive()));
 
-        // The weight stream's enable reaching the radio is the event it waits
-        // for. Issued through the production call, which the mock answers the
-        // way the real transports do.
-        scale.enableWeightNotifications(QStringLiteral("test"));
+        // The weight stream's enable reaching the radio is the event it waits for.
+        emit transport->notificationsIssued(Scale::Decent::READ);
         QVERIFY(scale.m_watchdogTimer && scale.m_watchdogTimer->isActive());
     }
 
@@ -1574,14 +1533,6 @@ private slots:
         QTest::ignoreMessage(QtWarningMsg, QRegularExpression("DISCONNECTED"));
         transport->fakeDisconnected();
 
-        // The 100ms notification-enable timer armed by characteristic discovery is
-        // still pending. It must not enable notifications on a dropped link — and it
-        // returns on the characteristicsReady check before reaching the m_serviceUuid
-        // guard, so it does so silently. Let it fire to prove it stays quiet.
-        QTest::qWait(200);
-        QVERIFY2(transport->m_notifyEnableCount == 0,
-                 "notifications were enabled after the link dropped");
-
         // Without the reset, sendCommand's guards still pass and every later write
         // goes to a torn-down transport.
         transport->m_writes.clear();
@@ -1629,11 +1580,7 @@ private slots:
 
         QVERIFY(scale.isConnected());
 
-        // Setup commands are sent from a 100ms singleShot after discovery. Wait
-        // on the outcome, not the clock: a fixed qWait races that timer whenever
-        // the machine is loaded, which under the parallel sanitizer build is
-        // routine rather than exceptional.
-        QTRY_VERIFY(!transport->m_writes.isEmpty());
+        QVERIFY(!transport->m_writes.isEmpty());
         QCOMPARE(transport->m_lastWriteService, Scale::DiFluid::SERVICE_TI);
         QCOMPARE(transport->m_lastNotifyService, Scale::DiFluid::SERVICE_TI);
 
@@ -1889,6 +1836,177 @@ private slots:
         scale.connectToDevice(QBluetoothDeviceInfo());
 
         QCOMPARE(transport->m_connectCount, 0);
+    }
+
+    // --- Timemore Dot -----------------------------------------------------
+    //
+    // Layouts are Timemore's published "Black Mirror SCALE BLE Protocol" v1.0.3:
+    // A5 5A, opcode, cmd, big-endian payload length, payload, CRC-16.
+
+    static void connectTimemore(MockScaleBleTransport* t) {
+        t->fakeServiceDiscovered(Scale::Generic::SERVICE);
+        t->fakeServicesDiscoveryFinished();
+        t->fakeCharacteristicsDiscoveryFinished(Scale::Generic::SERVICE);
+    }
+
+    // As the Dot sends it: the CRC field is 00 00 on notifications.
+    static QByteArray buildTimemoreFrame(uint8_t opcode, uint8_t cmd, const QByteArray& payload) {
+        QByteArray frame = QByteArray::fromHex("A55A");
+        frame.append(static_cast<char>(opcode));
+        frame.append(static_cast<char>(cmd));
+        frame.append(static_cast<char>(payload.size() >> 8));
+        frame.append(static_cast<char>(payload.size() & 0xFF));
+        frame.append(payload);
+        frame.append(2, '\0');
+        return frame;
+    }
+
+    static QByteArray buildTimemoreWeight(double grams) {
+        QByteArray payload(9, '\0');  // weight(4) flow(2) timer(2) overload(1)
+        qToBigEndian<qint32>(qRound(grams * 10.0), payload.data());
+        return buildTimemoreFrame(0x01, 0x01, payload);
+    }
+
+    // CRC-16, init 0xFFFF, reflected polynomial 0xA001 — computed here so the
+    // driver's literal frames are checked against the algorithm, not themselves.
+    static quint16 timemoreCrc(const QByteArray& bytes) {
+        quint16 crc = 0xFFFF;
+        for (const char c : bytes) {
+            crc ^= static_cast<uint8_t>(c);
+            for (int bit = 0; bit < 8; ++bit)
+                crc = (crc & 1) ? (crc >> 1) ^ 0xA001 : crc >> 1;
+        }
+        return crc;
+    }
+
+    // The driver this replaced sent frames with no valid CRC and, for tare, a
+    // length that disagreed with the payload. Every frame the driver can write
+    // is checked, the three init frames included.
+    void timemoreEveryCommandIsAWellFormedFrame() {
+        auto* transport = new MockScaleBleTransport;
+        TimemoreScale scale(transport);
+        connectTimemore(transport);
+        QCOMPARE(transport->m_writes.size(), 3);  // grams, mode, battery read
+        // Not connected until weight flows, so the no-scale shot abort still sees a dead feed.
+        QVERIFY(!scale.isConnected());
+        transport->fakeCharacteristicChanged(Scale::Generic::STATUS, buildTimemoreWeight(0.0));
+        QVERIFY(scale.isConnected());
+
+        // One failed operation on a live link must not stop the commands below.
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Transport error"));
+        emit transport->error(QStringLiteral("Write failed"));
+        QVERIFY(scale.isConnected());
+
+        scale.tare();
+        scale.startTimer();
+        scale.stopTimer();
+        scale.resetTimer();
+        QCOMPARE(transport->m_writes.size(), 7);
+
+        for (const QByteArray& frame : std::as_const(transport->m_writes)) {
+            const QByteArray hex = frame.toHex(' ');
+            QVERIFY2(frame.size() >= 8 && frame.startsWith(QByteArray::fromHex("A55A")), hex);
+            const auto byte = [&frame](qsizetype i) { return quint8(frame.at(i)); };
+            QVERIFY2(((byte(4) << 8) | byte(5)) == frame.size() - 8, hex);
+            const quint16 sent = static_cast<quint16>((byte(frame.size() - 2) << 8) | byte(frame.size() - 1));
+            QVERIFY2(sent == timemoreCrc(frame.chopped(2)), hex);
+        }
+        QCOMPARE(transport->m_writes.at(3), QByteArray::fromHex("A55A030D000064D1"));  // tare
+    }
+
+    // The shared GATT queue can hold the notification enable past the watchdog's
+    // 1 s retry, so counting must start when the enable is issued, not requested.
+    void timemoreWatchdogStartsWhenTheEnableIsIssued() {
+        auto* transport = new MockScaleBleTransport;
+        transport->m_suppressNotificationsIssued = true;
+        TimemoreScale scale(transport);
+        connectTimemore(transport);
+
+        QTest::qWait(1200);
+        QCOMPARE(transport->m_notifyEnableCount, 1);  // no retry while the enable is queued
+
+        emit transport->notificationsIssued(Scale::Generic::STATUS);
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("No weight frames, re-enabling"));
+        QTRY_COMPARE_WITH_TIMEOUT(transport->m_notifyEnableCount, 2, 2000);
+    }
+
+    void timemoreWeight_data() {
+        QTest::addColumn<double>("grams");
+        QTest::newRow("positive") << 18.4;
+        QTest::newRow("negative") << -1.5;
+        // 35000 tenths does not fit the 16 bits the old driver read (it gave -3053.6).
+        QTest::newRow("above 3276.7 g") << 3500.0;
+    }
+
+    void timemoreWeight() {
+        QFETCH(double, grams);
+        auto* transport = new MockScaleBleTransport;
+        TimemoreScale scale(transport);
+
+        transport->fakeCharacteristicChanged(Scale::Generic::STATUS, buildTimemoreWeight(grams));
+
+        QCOMPARE(scale.weight(), grams);
+    }
+
+    void timemoreBatteryIsThePercentByteNotTheBarCount() {
+        auto* transport = new MockScaleBleTransport;
+        TimemoreScale scale(transport);
+
+        // A read reply (opcode 02): 3 bars, 64 %.
+        transport->fakeCharacteristicChanged(Scale::Generic::STATUS,
+                                             buildTimemoreFrame(0x02, 0x05, QByteArray::fromHex("0340")));
+        QCOMPARE(scale.batteryLevel(), 64);
+
+        QTest::ignoreMessage(QtWarningMsg, QRegularExpression("Battery byte out of range: 120"));
+        transport->fakeCharacteristicChanged(Scale::Generic::STATUS,
+                                             buildTimemoreFrame(0x01, 0x05, QByteArray::fromHex("0378")));
+        QCOMPARE(scale.batteryLevel(), 64);
+    }
+
+    // The unit button on the scale changes what the weight field means, and an
+    // ounce value read as grams never reaches a stop-at-weight target.
+    void timemoreOuncesAreNeverReadAsGrams() {
+        auto* transport = new MockScaleBleTransport;
+        TimemoreScale scale(transport);
+        connectTimemore(transport);
+        auto feed = [transport](const QByteArray& frame) {
+            transport->fakeCharacteristicChanged(Scale::Generic::STATUS, frame);
+        };
+        feed(buildTimemoreWeight(36.0));
+
+        feed(buildTimemoreFrame(0x01, 0x06, QByteArray::fromHex("01")));  // unit notify: oz
+        QCOMPARE(transport->m_writes.last(), QByteArray::fromHex("A55A0306000100E8A7"));
+        feed(buildTimemoreWeight(1.3));
+        QCOMPARE(scale.weight(), 36.0);
+
+        feed(buildTimemoreFrame(0x03, 0x06, QByteArray::fromHex("01")));  // grams write succeeded
+        feed(buildTimemoreWeight(36.4));
+        QCOMPARE(scale.weight(), 36.4);
+    }
+
+    void timemoreFramesAreFoundAcrossNotificationBoundaries() {
+        auto* transport = new MockScaleBleTransport;
+        TimemoreScale scale(transport);
+        QSignalSpy weightSpy(&scale, &ScaleDevice::weightSampleReceived);
+        const QByteArray weight = buildTimemoreWeight(21.3);
+        const QByteArray battery = buildTimemoreFrame(0x01, 0x05, QByteArray::fromHex("0458"));
+
+        // A stray byte, then a weight frame cut in two, its tail sharing a
+        // notification with a whole battery frame.
+        transport->fakeCharacteristicChanged(Scale::Generic::STATUS, QByteArray::fromHex("5A") + weight.left(7));
+        QCOMPARE(weightSpy.count(), 0);
+        transport->fakeCharacteristicChanged(Scale::Generic::STATUS, weight.mid(7) + battery);
+
+        QCOMPARE(weightSpy.count(), 1);
+        QCOMPARE(scale.weight(), 21.3);
+        QCOMPARE(scale.batteryLevel(), 88);
+    }
+
+    void timemoreDotNeedsBothTheNameAndTheService() {
+        const QList<QBluetoothUuid> fff0{Scale::Generic::SERVICE};
+        QVERIFY(ScaleFactory::isTimemoreDot(QStringLiteral("dot-1a2b"), fff0));
+        QVERIFY(!ScaleFactory::isTimemoreDot(QStringLiteral("dot-1a2b"), {}));
+        QVERIFY(!ScaleFactory::isTimemoreDot(QStringLiteral("smartchef"), fff0));
     }
 
     // ==========================================

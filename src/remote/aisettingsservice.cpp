@@ -4,15 +4,13 @@
 #include <QMetaObject>
 #include <QRemoteObjectPendingCallWatcher>
 #include <QQmlEngine>
-#include <QUuid>
 
 #include <utility>
 
-namespace { QPointer<QRemoteObjectNode> s_publishedNode; }
 
 AISettingsService* AISettingsService::create(QQmlEngine* engine, QJSEngine*)
 {
-    auto* service = new AISettingsService(s_publishedNode, engine);
+    auto* service = new AISettingsService(publishedNode(), engine);
     QJSEngine::setObjectOwnership(service, QJSEngine::CppOwnership);
     return service;
 }
@@ -23,12 +21,10 @@ AISettingsService::AISettingsService(QRemoteObjectNode* node, QObject* parent)
     setNode(node);
 }
 
-void AISettingsService::setPublishedNode(QRemoteObjectNode* node) { s_publishedNode = node; }
-QRemoteObjectNode* AISettingsService::publishedNode() { return s_publishedNode; }
 
 bool AISettingsService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 void AISettingsService::setNode(QRemoteObjectNode* node)
@@ -54,11 +50,6 @@ QVariantMap AISettingsService::snapshot() const
 }
 
 bool AISettingsService::ready() const { return connected() && m_state->ready(); }
-
-QString AISettingsService::newRequestId() const
-{
-    return QUuid::createUuid().toString(QUuid::WithoutBraces).toLower();
-}
 
 void AISettingsService::refresh()
 {

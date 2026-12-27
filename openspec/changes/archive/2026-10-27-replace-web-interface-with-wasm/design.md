@@ -457,6 +457,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/GraphRightAxisLabels.qml` | 26 | native + Wasm | presentation; `AutoFavoriteInfoPage.qml` (18) |
 | `qml/components/GraphRightAxisLabelsView.qml` | 26 | native + Wasm | presentation; `AutoFavoriteInfoPage.qml` (18) |
 | `qml/components/GraphSeries.qml` | 26 | native + Wasm | state/style/interaction producer; `AutoFavoriteInfoPage.qml` (18) |
+| `qml/components/GraphStepEndingsCard.qml` | 26 | native + Wasm | presentation; `EspressoPage.qml` (14/17) |
 | `qml/components/GraphUtils.js` | 26 | native + Wasm | policy/data producer; `AutoFavoriteInfoPage.qml` (18) |
 | `qml/components/GlobalSupportDialogs.qml` | 24 / 26 | native + Wasm | presentation; `qml/main.qml` (16/24) |
 | `qml/components/GrindAnchorPicker.qml` | 26 | native + Wasm | presentation; `GrindCalibrationSection.qml` (26.3) |
@@ -479,6 +480,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/LiveAnnouncer.qml` | 17 | native + Wasm | state/style/interaction producer; `EspressoPage.qml` (14/17) |
 | `qml/components/LiveCoachingBanner.qml` | 17 | native + Wasm | presentation; `SteamPage.qml` (10 / 17) |
 | `qml/components/LiveOperation.qml` | 17 | native + Wasm | state/style/interaction producer; `EspressoPage.qml` (14/17) |
+| `qml/components/MachineSerialNumber.qml` | 23 | native + Wasm | presentation; `SettingsUpdateTab.qml` (23) |
 | `qml/components/McpConfirmDialog.qml` | 24 / 26 | native + Wasm | presentation; `qml/main.qml` (16/24) |
 | `qml/components/MilkCapture.qml` | 14 / 17 | native + Wasm | presentation; `IdlePage.qml` (14) |
 | `qml/components/NativeBottomBarStyle.qml` | 26 | native + Wasm | state/style/interaction producer; `AISettingsPage.qml` (16/24) |
@@ -508,11 +510,22 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/ProfileCard.qml` | 18 / 26 | native + Wasm | presentation; `ProfileSelectorPage.qml` (18) |
 | `qml/components/ProfileDialInDiffBlock.qml` | 18 / 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/ProfileEditorSection.qml` | 18 / 26 | native + Wasm | presentation; `DFlowEditorPage.qml` (18) |
+| `qml/components/ProfileEditorSession.qml` | 18 / 26 | native + Wasm | shared load/save/exit flow and dialogs of the three profile editors (18) |
+| `qml/components/ProfileEditorBottomBar.qml` | 18 / 26 | native + Wasm | presentation; bottom bar of the three profile editors (18) |
+| `qml/components/ParamsProfileEditorPage.qml` | 18 / 26 | native + Wasm | shared page of the D-Flow, flow and pressure editors (18) |
 | `qml/components/ProfileFavoritesOrderDialog.qml` | 18 / 26 | native + Wasm | presentation; `ProfileSelectorPage.qml` (18) |
 | `qml/components/ProfileGraph.qml` | 18 / 26 | native + Wasm | presentation; `DFlowEditorPage.qml` (18) |
 | `qml/components/ProfileInfoButton.qml` | 18 / 26 | native + Wasm | presentation; `IdlePage.qml` (14/17) |
+| `qml/components/ProfileInfoDialog.qml` | 17 | native + Wasm | presentation; `BrewDialog.qml` (17) |
+| `qml/components/ProfileInfoView.qml` | 18 | native + Wasm | presentation; `ProfileInfoPage.qml` (18) |
+| `qml/components/ProfileStepText.js` | 18 | native + Wasm | policy/data producer; `ProfileInfoPage.qml` (18); `RecipeWizardPage.qml` (26.2) |
 | `qml/components/ProfileKnowledgeDialog.qml` | 18 / 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/PreferenceWrite.qml` | 26 | native + Wasm | state/style/interaction producer; `AutoFavoriteInfoPage.qml` (18) |
+| `qml/components/MachineFeatureWrite.qml` | 21 | native + Wasm | requests to a feature of the connected machine; `CupWarmerCard.qml`, `LightsCard.qml` (21) |
+| `qml/components/MachineProcedurePage.qml` | 19 | native + Wasm | presentation; `ScaleCalibrationPage.qml`, `PistonPurgePage.qml` (19) |
+| `qml/components/PistonPurgeStatus.qml` | 21 | native + Wasm | state/style/interaction producer; `PistonPurgePage.qml` (19), `SettingsMachineTab.qml` (21) |
+| `qml/components/CupWarmerCard.qml` | 21 | native + Wasm | presentation; `SettingsMachineTab.qml` (21) |
+| `qml/components/LightsCard.qml` | 21 | native + Wasm | presentation; `SettingsMachineTab.qml` (21) |
 | `qml/components/ProfilePicker.qml` | 18 / 26 | native + Wasm | presentation; `ProfileSelectorPage.qml` (18) |
 | `qml/components/ProfilePreviewPopup.qml` | 18 / 26 | native + Wasm | presentation; `IdlePage.qml` (14/17) |
 | `qml/components/ProfileRefusedDialog.qml` | 16 | native + Wasm | presentation; `qml/main.qml` (16) |
@@ -599,6 +612,8 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/StyledComboBox.qml` | 26 | native + Wasm | presentation; `AutoFavoritesPage.qml` (18) |
 | `qml/components/StyledIconButton.qml` | 26 | native + Wasm | presentation; `ProfileEditorPage.qml` (18) |
 | `qml/components/StyledSwitch.qml` | 26 | native + Wasm | presentation; `AutoFavoritesPage.qml` (18) |
+| `qml/components/StepMarkerLabel.qml` | 26 | native + Wasm | presentation; `EspressoPage.qml` (14/17) |
+| `qml/components/StepsCard.qml` | 18 / 26 | native + Wasm | presentation; `ProfileInfoPage.qml` (18); `PostShotReviewPage.qml` (26.3) |
 | `qml/components/StyledTabBar.qml` | 20 | native + Wasm | presentation; `SettingsPage.qml`, `ThemeAdvancedDialog.qml` (20) |
 | `qml/components/StyledTabButton.qml` | 20 | native + Wasm | presentation; `SettingsPage.qml` (20) |
 | `qml/components/StyledTextField.qml` | 26 | native + Wasm | presentation; `DFlowEditorPage.qml` (18) |
@@ -626,6 +641,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/graphs/CustomLegend.qml` | 26 | native + Wasm | presentation; `FlowCalibrationPage.qml` (16/24) |
 | `qml/components/graphs/DecenzaGraphsTheme.qml` | 26 | native + Wasm | graph descriptor/series producer; `FlowCalibrationPage.qml` (16/24) |
 | `qml/components/graphs/GraphSeriesInstantiator.qml` | 26 | native + Wasm | graph descriptor/series producer; `AutoFavoriteInfoPage.qml` (18) |
+| `qml/components/graphs/HiddenValueAxis.qml` | 26 | native + Wasm | graph descriptor/series producer; `EspressoPage.qml` (14/17) |
 | `qml/components/layout/CustomEditorPopup.qml` | 22 | native + Wasm | presentation; `SettingsLayoutTab.qml` (22) |
 | `qml/components/layout/EmojiData.js` | 22 | native + Wasm | shared emoji-picker data; Custom editor and resource closure (22.2/26.4) |
 | `qml/components/layout/EmojiPicker.qml` | 22 | native + Wasm | presentation; `SettingsLayoutTab.qml` (22) |
@@ -643,6 +659,9 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/layout/LayoutWrite.qml` | 22 | native + Wasm | shared correlated layout-write producer; Settings Layout (22.2/22.4) |
 | `qml/components/layout/LayoutWidgetItem.qml` | 22 | native + Wasm | presentation; `IdlePage.qml` (14) |
 | `qml/components/layout/PillFit.js` | 22 | native + Wasm | shared pill packing/order policy; Recipe/Beans selectors (22.3) |
+| `qml/components/layout/PillPager.qml` | 22 | native + Wasm | shared pill paging over PillFit.js; idle preset widgets and `IdlePage.qml` (14) |
+| `qml/components/layout/PresetInventory.qml` | 22 | native + Wasm | shared MRU pill order of the bag, equipment and recipe rows (14) |
+| `qml/components/layout/PresetWidgetItem.qml` | 22 | native + Wasm | presentation; base of the idle preset widgets |
 | `qml/components/layout/ReadoutOptionsPopup.qml` | 22 | native + Wasm | presentation; `SettingsLayoutTab.qml` (22) |
 | `qml/components/layout/ScreensaverEditorPopup.qml` | 22 | native + Wasm | presentation; `SettingsLayoutTab.qml` (22) |
 | `qml/components/layout/ShotPlanConfig.js` | 22 | native + Wasm | shared shot-plan option schema; layout editor/readout (22.1/22.4) |
@@ -652,8 +671,10 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/layout/ZoneOptionsPopup.qml` | 22 | native + Wasm | presentation; `SettingsLayoutTab.qml` (22) |
 | `qml/components/layout/items/AutoFavoritesItem.qml` | 14 / 22 | native + Wasm | presentation; `AutoFavoritesItem.qml` (22.3) |
 | `qml/components/layout/items/BatteryLevelItem.qml` | 14 / 22 | native + Wasm | presentation; `BatteryLevelItem.qml` (22.3) |
+| `qml/components/layout/items/BatteryWidgetItem.qml` | 14 / 22 | native + Wasm | presentation; base of the tablet and scale battery widgets (22.3) |
 | `qml/components/layout/items/BeansItem.qml` | 14 / 22 | native + Wasm | presentation; `BeansItem.qml` (22.3) |
 | `qml/components/layout/items/ClockItem.qml` | 14 / 22 | native + Wasm | presentation; `ClockItem.qml` (22.3) |
+| `qml/components/layout/WidgetImage.qml` | 14 / 22 | native + Wasm | presentation; `CustomItem.qml` (22.3) |
 | `qml/components/layout/items/CustomItem.qml` | 14 / 22 | native + Wasm | presentation; `CustomItem.qml` (22.3) |
 | `qml/components/layout/items/DiscussItem.qml` | 14 / 22 | native + Wasm | presentation; `DiscussItem.qml` (22.3) |
 | `qml/components/layout/items/DoseWeightItem.qml` | 14 / 22 | native + Wasm | presentation; `DoseWeightItem.qml` (22.3) |
@@ -705,6 +726,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/pages/FlushPage.qml` | 14 / 17 | native + Wasm | presentation; `FlushPage.qml` (14 / 17) |
 | `qml/pages/HotWaterPage.qml` | 14 / 17 | native + Wasm | presentation; `HotWaterPage.qml` (14 / 17) |
 | `qml/pages/IdlePage.qml` | 14 | native + Wasm | presentation; `IdlePage.qml` (14) |
+| `qml/pages/PistonPurgePage.qml` | 19 | native + Wasm | presentation; `PistonPurgePage.qml` (19) |
 | `qml/pages/PostShotReviewPage.qml` | 12 / 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/pages/PressureEditorPage.qml` | 18 | native + Wasm | presentation; `PressureEditorPage.qml` (18) |
 | `qml/pages/ProfileEditorPage.qml` | 18 | native + Wasm | presentation; `ProfileEditorPage.qml` (18) |
@@ -713,6 +735,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/pages/ProfileSelectorPage.qml` | 18 | native + Wasm | presentation; `ProfileSelectorPage.qml` (18) |
 | `qml/pages/RecipeWizardPage.qml` | 12 / 26 | native + Wasm | presentation; `RecipeWizardPage.qml` (26.2) |
 | `qml/pages/RecipesPage.qml` | 12 / 26 | native + Wasm | presentation; `RecipesPage.qml` (26.2) |
+| `qml/pages/ScaleCalibrationPage.qml` | 19 | native + Wasm | presentation; `ScaleCalibrationPage.qml` (19) |
 | `qml/pages/ScreensaverPage.qml` | 25 | native + Wasm | presentation; `ScreensaverPage.qml` (25) |
 | `qml/pages/SensorCalibrationPage.qml` | 19 | native + Wasm | presentation; `SensorCalibrationPage.qml` (19) |
 | `qml/pages/SettingsPage.qml` | 20 | native + Wasm | presentation; `SettingsPage.qml` (20) |

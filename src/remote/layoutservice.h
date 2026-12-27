@@ -7,6 +7,7 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QPointer>
+#include <QSet>
 #include <QVariantMap>
 
 class QRemoteObjectNode;
@@ -30,14 +31,16 @@ public:
     qsizetype pendingCount() const { return m_pending.size(); }
 
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
 
-    Q_INVOKABLE QString newRequestId() const { return ServiceOperation::newId(); }
     // Pass a revision captured when an editor opened to avoid applying a stale
     // multi-field draft over another client's intervening layout change. The
     // default captures the current revision for immediate one-shot actions.
     Q_INVOKABLE QString execute(const QString& operation, const QVariantMap& fields,
                                 qint64 expectedRevision = -1);
+
+    // Asks the host for a completed "widgetImage" upload as a small data: URL.
+    // Answers once with imagePrepared, also when the host disconnects.
+    Q_INVOKABLE QString prepareImage(const QString& transferId);
 
     Q_INVOKABLE QVariantList getZoneItems(const QString& zoneName) const;
     Q_INVOKABLE int getZoneYOffset(const QString& zoneName) const;
@@ -68,11 +71,11 @@ signals:
     void operationCompleted(const QString& requestId, const QString& operation,
                             bool success, qint64 revision,
                             const QString& layoutConfiguration, const QString& reason);
+    void imagePrepared(const QString& requestId, const QString& dataUrl, const QString& reason);
 
 private:
     friend struct LayoutServiceForeign;
     explicit LayoutService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void updateFromReplica();
     void failPending(const QString& reason);
@@ -81,6 +84,7 @@ private:
     QPointer<LayoutStateReplica> m_state;
     QMetaObject::Connection m_nodeDestroyed;
     QHash<QString, QString> m_pending;
+    QSet<QString> m_pendingImages;
     QString m_configuration;
     QString m_error;
     qint64 m_revision = -1;

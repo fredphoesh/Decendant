@@ -4,6 +4,7 @@
 #include <QRemoteObjectHost>
 #include <QRemoteObjectNode>
 #include <QQmlEngine>
+#include <QRegularExpression>
 #include <QVariantMap>
 #include <limits>
 #include <memory>
@@ -74,9 +75,9 @@ private slots:
     void init()
     {
         QTest::failOnWarning();
-        MachineControlService::setPublishedNode(nullptr);
+        RemoteService::setPublishedNode(nullptr);
     }
-    void cleanup() { MachineControlService::setPublishedNode(nullptr); }
+    void cleanup() { RemoteService::setPublishedNode(nullptr); }
 
     void stopDuringAdjustment_data()
     {
@@ -104,13 +105,23 @@ private slots:
             var MachineState={phase:1,Phase:{HotWater:2},controlContextId:"ctx"};
             var SteamService={state:MachineState}, AppShell={debugLiveView:false,dismissRequested:function(){}};
             var NavigationPolicy={machineOperationPage:function(){return "espressoPage";}};
-            var stops=0;
-            function bump(){return "adjustment";}
+            var stops=0, steps=0;
+            function bump(){++steps;return "adjustment";}
             function halt(){++stops;return "stopping";}
             var MachineControlService={bumpTargetWeight:bump,bumpHotWaterTarget:bump,bumpFlushSeconds:bump,
                                        stopEspresso:halt,stopHotWater:halt,stopFlush:halt};
         )"));
         QVERIFY2(!setup.isError(), qPrintable(setup.toString()));
+        if (espresso) {
+            static const QRegularExpression pending(QStringLiteral(
+                R"(readonly property bool machineActionPending: ([^\n]+\n[^\n]+)\n)"));
+            const auto match = pending.match(page);
+            QVERIFY(match.hasMatch());
+            const auto defined = engine.evaluate(QStringLiteral(
+                "Object.defineProperty(this, 'machineActionPending', {get:function() { return %1; }})")
+                                                     .arg(match.captured(1)));
+            QVERIFY2(!defined.isError(), qPrintable(defined.toString()));
+        }
         QStringList handlers{adjust.section('(', 0, 0), stop, "onCompleted"};
         if (!espresso)
             handlers.append("requestBack");
@@ -128,7 +139,11 @@ private slots:
             QVERIFY2(!result.isError(), qPrintable(result.toString()));
             QCOMPARE(result.toInt(), expected);
         };
-        checkStops(adjust + "; " + stop + "()", 1);
+        // Every quick tap is sent, though no reply has arrived.
+        const auto quickTaps = engine.evaluate(adjust + "; " + adjust + "; steps");
+        QVERIFY2(!quickTaps.isError(), qPrintable(quickTaps.toString()));
+        QCOMPARE(quickTaps.toInt(), 2);
+        checkStops(stop + "()", 1);
         checkStops("onCompleted('adjustment','adjust',true,'',{}); " + stop + "()", 1);
         if (!espresso) {
             checkStops("onCompleted('stopping','stop',true,'',{}); " + adjust + "; requestBack()", 2);
@@ -177,7 +192,7 @@ void tst_MachineControlService::completionIsCorrelatedAndQueued()
     QVERIFY(host.setHostUrl(QUrl(QStringLiteral("machine-control-test:///native")),
                             QRemoteObjectHost::AllowExternalRegistration));
     QVERIFY(host.enableRemoting<MachineControlStateSourceAPI>(&source));
-    MachineControlService::setPublishedNode(&host);
+    RemoteService::setPublishedNode(&host);
     QQmlEngine engine;
     MachineControlService* service = MachineControlServiceForeign::create(&engine, &engine);
     QTRY_VERIFY(service->ready());
@@ -218,7 +233,7 @@ void tst_MachineControlService::disconnectFailsPendingWithoutReplay()
     QVERIFY(host.enableRemoting<MachineControlStateSourceAPI>(&source));
     QRemoteObjectNode clientNode;
     QVERIFY(clientNode.connectToNode(host.hostUrl()));
-    MachineControlService::setPublishedNode(&clientNode);
+    RemoteService::setPublishedNode(&clientNode);
     QQmlEngine engine;
     MachineControlService* service = MachineControlServiceForeign::create(&engine, &engine);
     QTRY_VERIFY(service->ready());
@@ -274,7 +289,7 @@ void tst_MachineControlService::hostErrorIsVisibleAndClearedOnNextRequest()
     QVERIFY(host.enableRemoting<MachineControlStateSourceAPI>(&source));
     QRemoteObjectNode clientNode;
     QVERIFY(clientNode.connectToNode(host.hostUrl()));
-    MachineControlService::setPublishedNode(&clientNode);
+    RemoteService::setPublishedNode(&clientNode);
     QQmlEngine engine;
     MachineControlService* service = MachineControlServiceForeign::create(&engine, &engine);
     QTRY_VERIFY(service->ready());
@@ -304,7 +319,7 @@ void tst_MachineControlService::layoutAndPreparationOperationsAreTypedAndCorrela
     QVERIFY(host.setHostUrl(QUrl(QStringLiteral("machine-control-test:///layout")),
                             QRemoteObjectHost::AllowExternalRegistration));
     QVERIFY(host.enableRemoting<MachineControlStateSourceAPI>(&source));
-    MachineControlService::setPublishedNode(&host);
+    RemoteService::setPublishedNode(&host);
     QQmlEngine engine;
     MachineControlService* service = MachineControlServiceForeign::create(&engine, &engine);
     QTRY_VERIFY(service->ready());
@@ -448,7 +463,7 @@ void tst_MachineControlService::temperatureOverrideDispatchCarriesExpectedProfil
     QVERIFY(host.setHostUrl(QUrl(QStringLiteral("machine-control-test:///temperature")),
                             QRemoteObjectHost::AllowExternalRegistration));
     QVERIFY(host.enableRemoting<MachineControlStateSourceAPI>(&source));
-    MachineControlService::setPublishedNode(&host);
+    RemoteService::setPublishedNode(&host);
     QQmlEngine engine;
     MachineControlService* service = MachineControlServiceForeign::create(&engine, &engine);
     QTRY_VERIFY(service->ready());
@@ -486,7 +501,7 @@ void tst_MachineControlService::brewSettingsRequestsCarrySnapshotCasAndContext()
     QVERIFY(host.setHostUrl(QUrl(QStringLiteral("machine-control-test:///brew-settings")),
                             QRemoteObjectHost::AllowExternalRegistration));
     QVERIFY(host.enableRemoting<MachineControlStateSourceAPI>(&source));
-    MachineControlService::setPublishedNode(&host);
+    RemoteService::setPublishedNode(&host);
     QQmlEngine engine;
     MachineControlService* service = MachineControlServiceForeign::create(&engine, &engine);
     QTRY_VERIFY(service->ready());
@@ -548,7 +563,7 @@ void tst_MachineControlService::espressoActionsCarryContextAndExactPayloads()
     QVERIFY(host.setHostUrl(QUrl(QStringLiteral("machine-control-test:///espresso-actions")),
                             QRemoteObjectHost::AllowExternalRegistration));
     QVERIFY(host.enableRemoting<MachineControlStateSourceAPI>(&source));
-    MachineControlService::setPublishedNode(&host);
+    RemoteService::setPublishedNode(&host);
     QQmlEngine engine;
     MachineControlService* service = MachineControlServiceForeign::create(&engine, &engine);
     QTRY_VERIFY(service->ready());

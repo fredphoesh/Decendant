@@ -11,8 +11,6 @@
 class Settings;
 
 /**
- * @brief Local library for storing and managing layout items, zones, layouts, and themes.
- *
  * Library entries are stored as individual JSON files in <AppDataLocation>/library/.
  * An index file (library/index.json) caches metadata for fast startup.
  *
@@ -21,12 +19,6 @@ class Settings;
  *   - "zone":   A complete zone configuration (all items + Y offset)
  *   - "layout": An entire layout (all zones + offsets, optionally with theme)
  *   - "theme":  A color/font theme (colors + fonts + name)
- *
- * Usage from QML:
- *   WidgetLibrary.addItemFromLayout(itemId)
- *   WidgetLibrary.applyItem(entryId, "centerStatus")
- *   WidgetLibrary.addCurrentTheme("My Theme")
- *   WidgetLibrary.applyThemeEntry(entryId)
  */
 class WidgetLibrary : public QObject
 {
@@ -62,10 +54,11 @@ public:
     Q_INVOKABLE QVariantMap getEntry(const QString& entryId) const;
     Q_INVOKABLE QVariantMap getEntryData(const QString& entryId) const;
 
-    // Apply library entry to active layout
-    Q_INVOKABLE bool applyItem(const QString& entryId, const QString& targetZone);
-    Q_INVOKABLE bool applyZone(const QString& entryId, const QString& targetZone);
-    Q_INVOKABLE bool applyLayout(const QString& entryId, bool applyTheme = false);
+    // Apply a library entry to the active layout, in one write. Each returns an empty string,
+    // or LibraryService's reason code with the layout unchanged.
+    QString applyItem(const QString& entryId, const QString& targetZone);
+    QString applyZone(const QString& entryId, const QString& targetZone);
+    QString applyLayout(const QString& entryId, bool applyTheme = false);
 
     // Theme thumbnail generation (color palette grid)
     Q_INVOKABLE void generateThemeThumbnail(const QString& entryId);
@@ -95,6 +88,8 @@ private:
     QJsonObject readEntryFile(const QString& entryId) const;
     bool deleteEntryFile(const QString& entryId);
     QJsonObject buildEnvelope(const QString& type, const QJsonObject& data) const;
+
+    QString commitLayout(const QString& layoutJson);
 
     void populateThumbnailCache();
 

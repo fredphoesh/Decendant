@@ -1,5 +1,7 @@
 #include <QSignalSpy>
 #include <QtTest>
+
+#include "messagecapture.h"
 #include <QRegularExpression>
 
 #include "ble/protocol/de1characteristics.h"
@@ -164,7 +166,7 @@ private slots:
         const auto key = DiFluidR1::deriveKey(kSalt);
         r1.m_key = key;
         r1.m_phase = DiFluidR1::Phase::Ready;
-        QSignalSpy logSpy(&r1, &RefractometerDevice::logMessage);
+        MessageCapture log;
 
         // RI = 1.20 — below the [1.30, 1.50] band; the out-of-band warning
         // is the behaviour under test.
@@ -173,14 +175,7 @@ private slots:
         const QByteArray pt = makePlaintext(25.0, 2.0, 1.20, 2.0);
         r1.handleMeasurementFrame(encryptUnderTestKey(pt, key));
 
-        bool sawWarning = false;
-        for (const QList<QVariant>& args : logSpy) {
-            if (args.first().toString().contains("outside the plausible band")) {
-                sawWarning = true;
-                break;
-            }
-        }
-        QVERIFY(sawWarning);
+        QVERIFY(log.count(QStringLiteral("outside the plausible band")) > 0);
     }
 
     void handleMeasurementFrame_noRiWarning_inBand() {
@@ -188,16 +183,14 @@ private slots:
         const auto key = DiFluidR1::deriveKey(kSalt);
         r1.m_key = key;
         r1.m_phase = DiFluidR1::Phase::Ready;
-        QSignalSpy logSpy(&r1, &RefractometerDevice::logMessage);
+        MessageCapture log;
 
         // RI = 1.40 — in band.
         const QByteArray pt = makePlaintext(25.0, 2.0, 1.40, 2.0);
         r1.handleMeasurementFrame(encryptUnderTestKey(pt, key));
 
-        for (const QList<QVariant>& args : logSpy) {
-            QVERIFY2(!args.first().toString().contains("outside the plausible band"),
-                     "Should not warn about RI when in band");
-        }
+        QVERIFY2(log.count(QStringLiteral("outside the plausible band")) == 0,
+                 "Should not warn about RI when in band");
     }
 
     void requestMeasurement_isNoOpWhenNotReady() {
@@ -242,7 +235,6 @@ private slots:
         r1.m_phase = DiFluidR1::Phase::Ready;
         r1.m_measuring = true;
         r1.m_measurementTimer.start(60000);
-        r1.m_initTimer.start(60000);
         r1.m_saltWatchdog.start(60000);
         QSignalSpy connSpy(&r1, &RefractometerDevice::connectedChanged);
         QSignalSpy measSpy(&r1, &RefractometerDevice::measuringChanged);
@@ -252,7 +244,6 @@ private slots:
         QCOMPARE(r1.m_phase, DiFluidR1::Phase::Disconnected);
         QVERIFY(!r1.isMeasuring());
         QVERIFY(!r1.m_measurementTimer.isActive());
-        QVERIFY(!r1.m_initTimer.isActive());
         QVERIFY(!r1.m_saltWatchdog.isActive());
         QCOMPARE(connSpy.count(), 1);
         QCOMPARE(measSpy.count(), 1);
@@ -263,7 +254,6 @@ private slots:
         r1.m_phase = DiFluidR1::Phase::Ready;
         r1.m_measuring = true;
         r1.m_measurementTimer.start(60000);
-        r1.m_initTimer.start(60000);
         r1.m_saltWatchdog.start(60000);
         QSignalSpy connSpy(&r1, &RefractometerDevice::connectedChanged);
 
@@ -272,7 +262,6 @@ private slots:
         QCOMPARE(r1.m_phase, DiFluidR1::Phase::Disconnected);
         QVERIFY(!r1.isMeasuring());
         QVERIFY(!r1.m_measurementTimer.isActive());
-        QVERIFY(!r1.m_initTimer.isActive());
         QVERIFY(!r1.m_saltWatchdog.isActive());
         QCOMPARE(connSpy.count(), 1);
     }
@@ -281,7 +270,6 @@ private slots:
         DiFluidR1 r1(nullptr);
         r1.m_phase = DiFluidR1::Phase::Ready;
         r1.m_measurementTimer.start(60000);
-        r1.m_initTimer.start(60000);
         r1.m_saltWatchdog.start(60000);
 
         // onTransportError logs the reason — expected.
@@ -290,7 +278,6 @@ private slots:
 
         QCOMPARE(r1.m_phase, DiFluidR1::Phase::Disconnected);
         QVERIFY(!r1.m_measurementTimer.isActive());
-        QVERIFY(!r1.m_initTimer.isActive());
         QVERIFY(!r1.m_saltWatchdog.isActive());
     }
 

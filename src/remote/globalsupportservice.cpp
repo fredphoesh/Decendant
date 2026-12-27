@@ -3,11 +3,9 @@
 #include <QMetaObject>
 #include <QRemoteObjectNode>
 #include <QRemoteObjectPendingCallWatcher>
-#include <QUuid>
 #include <utility>
 
 namespace {
-QPointer<QRemoteObjectNode> s_publishedNode;
 constexpr qsizetype kMaxClientPending = 32;
 }
 
@@ -27,19 +25,11 @@ qint64 GlobalSupportService::mcpConfirmationDeadlineMs() const
     return connected() ? m_state->mcpConfirmationDeadlineMs() : 0;
 }
 
-void GlobalSupportService::setPublishedNode(QRemoteObjectNode* node)
-{
-    s_publishedNode = node;
-}
 
-QRemoteObjectNode* GlobalSupportService::publishedNode()
-{
-    return s_publishedNode;
-}
 
 bool GlobalSupportService::connected() const
 {
-    return RemoteServiceReplica::isReady(m_node, m_state, s_publishedNode);
+    return RemoteServiceReplica::isReady(m_node, m_state, publishedNode());
 }
 
 void GlobalSupportService::setNode(QRemoteObjectNode* node)
@@ -110,11 +100,6 @@ void GlobalSupportService::failPending()
                                     QStringLiteral("disconnected"));
         }, Qt::QueuedConnection);
     }
-}
-
-QString GlobalSupportService::newRequestId() const
-{
-    return QUuid::createUuid().toString(QUuid::WithoutBraces);
 }
 
 QString GlobalSupportService::execute(const QString& operation,

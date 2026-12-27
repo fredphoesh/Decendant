@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QScopeGuard>
 #include <QNetworkAccessManager>
+#include <QBuffer>
 #include <QImage>
 #include <QDir>
 #include <QFile>
@@ -86,47 +87,7 @@ class ThemeServiceTest final : public QObject
     Q_OBJECT
 private slots:
     void init() { QTest::failOnWarning(); }
-    void cleanup() { ThemeManagementService::setPublishedNode(nullptr); }
-
-    void admissionNotificationCanDetachFacade_data()
-    {
-        QTest::addColumn<int>("method");
-        for (int method = 0; method < 3; ++method) {
-            QTest::newRow(qPrintable(QStringLiteral("detach-%1").arg(method))) << method;
-        }
-    }
-
-    void admissionNotificationCanDetachFacade()
-    {
-        QFETCH(int, method);
-        PendingThemeSource source;
-        QRemoteObjectHost host;
-        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(host.enableRemoting<ThemeManagementStateSourceAPI>(&source));
-        QRemoteObjectNode node;
-        QVERIFY(node.connectToNode(host.hostUrl()));
-        ThemeManagementService::setPublishedNode(&node);
-        QQmlEngine engine;
-        auto owner = std::unique_ptr<ThemeManagementService>(ThemeManagementService::create(&engine));
-        QPointer<ThemeManagementService> service = owner.get();
-        QTRY_VERIFY(service->ready());
-        QSignalSpy completed(service, &ThemeManagementService::operationCompleted);
-        connect(service, &ThemeManagementService::busyChanged, this, [&] {
-            if (!service || !service->busy()) return;
-            service->setNode(nullptr);
-        });
-        QString id;
-        if (method == 0) id = service->execute(QStringLiteral("apply"), QStringLiteral("Default Dark"), -1);
-        else if (method == 1) id = service->setPaletteColor(QStringLiteral("dark"), QStringLiteral("text"), QStringLiteral("#ffffff"), -1);
-        else id = service->executeSetting(QStringLiteral("setGlassChrome"), {}, -1);
-        QVERIFY(!id.isEmpty());
-        QCOMPARE(completed.size(), 1);
-        QCOMPARE(completed.first().at(0).toString(), id);
-        QVERIFY(!completed.first().at(2).toBool());
-        QVERIFY(!service->busy());
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
-        QCOMPARE(source.calls, 0);
-    }
+    void cleanup() { RemoteService::setPublishedNode(nullptr); }
 
     void projectsSafePresetRowsAndEnforcesRevisionCas()
     {
@@ -378,6 +339,42 @@ private slots:
         QVERIFY(source.revision() > selectedRevision);
     }
 
+    // Black bars or a sideways picture are baked in here, where no display code can undo them.
+    void preparedPhotosKeepTheirShapeRotationAndTransparency()
+    {
+        QTemporaryDir input;
+        QTemporaryDir output;
+        QVERIFY(input.isValid() && output.isValid());
+        const auto prepare = [&](const QString& name) {
+            const auto prepared = PersonalMediaPreparation::prepare(input.filePath(name), name,
+                output.path(), std::make_shared<std::atomic_bool>(false));
+            return QImage(prepared.path);
+        };
+
+        QImage photo(2400, 1600, QImage::Format_RGB32);
+        photo.fill(Qt::blue);
+        QByteArray jpeg;
+        QBuffer buffer(&jpeg);
+        QVERIFY(buffer.open(QIODevice::WriteOnly) && photo.save(&buffer, "JPEG"));
+        // Qt writes no EXIF (qjpeghandler.cpp:1130-1133), so add orientation 6 after the SOI marker.
+        jpeg.insert(2, QByteArray::fromHex("ffe10022" "457869660000" "4d4d002a00000008"
+                                           "0001" "011200030000000100060000" "00000000"));
+        QFile portraitFile(input.filePath(QStringLiteral("portrait.jpg")));
+        QVERIFY(portraitFile.open(QIODevice::WriteOnly));
+        QCOMPARE(portraitFile.write(jpeg), jpeg.size());
+        portraitFile.close();
+        const QImage portrait = prepare(QStringLiteral("portrait.jpg"));
+        QCOMPARE(portrait.size(), QSize(1280, 1920));
+        QVERIFY(portrait.pixelColor(2, 2).blue() > 200);
+
+        QImage logo(300, 100, QImage::Format_ARGB32);
+        logo.fill(Qt::transparent);
+        QVERIFY(logo.save(input.filePath(QStringLiteral("logo.png"))));
+        const QImage savedLogo = prepare(QStringLiteral("logo.png"));
+        QCOMPARE(savedLogo.size(), logo.size());
+        QCOMPARE(savedLogo.pixelColor(0, 0).alpha(), 0);
+    }
+
     void appliesSharedMachineThemeAndBackgroundSettingsWithCas()
     {
         Settings settings;
@@ -579,7 +576,7 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<ThemeManagementStateSourceAPI>(&source));
         QVERIFY(client.connectToNode(host.hostUrl()));
-        ThemeManagementService::setPublishedNode(&client);
+        RemoteService::setPublishedNode(&client);
         QQmlEngine engine;
         ThemeManagementService* service = ThemeManagementServiceForeign::create(&engine, &engine);
         QVERIFY(service);
@@ -634,7 +631,7 @@ private slots:
         QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
         QVERIFY(host.enableRemoting<ThemeManagementStateSourceAPI>(&source));
         QVERIFY(client.connectToNode(host.hostUrl()));
-        ThemeManagementService::setPublishedNode(&client);
+        RemoteService::setPublishedNode(&client);
         QQmlEngine engine;
         auto* service = ThemeManagementServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());

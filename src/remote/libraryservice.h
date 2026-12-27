@@ -29,11 +29,9 @@ public:
     bool busy() const { return !m_pending.isEmpty(); }
 
     void setNode(QRemoteObjectNode* node) override;
-    static void setPublishedNode(QRemoteObjectNode* node);
     static void setPublishedLocalLibrary(WidgetLibrary* library);
     static LibraryService* create(QQmlEngine* engine);
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QString execute(const QString& operation, const QVariantMap& arguments,
                                 const QString& requestId = QString());
@@ -48,7 +46,6 @@ signals:
 private:
     friend struct LibraryServiceForeign;
     explicit LibraryService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void failPending(const QString& reason);
     void changed();

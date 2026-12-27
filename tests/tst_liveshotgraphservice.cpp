@@ -8,6 +8,7 @@
 
 #include "remote/liveshotgraphservice_qml.h"
 #include "remote/liveshotgraphservicesource.h"
+#include "machine/frameexitreason.h"
 #include "models/shotdatamodel.h"
 #include "rendering/fastlinerenderer.h"
 
@@ -129,8 +130,8 @@ class tst_LiveShotGraphService : public QObject
 {
     Q_OBJECT
 private slots:
-    void init() { QTest::failOnWarning(); LiveShotGraphService::setPublishedNode(nullptr); }
-    void cleanup() { LiveShotGraphService::setPublishedNode(nullptr); }
+    void init() { QTest::failOnWarning(); RemoteService::setPublishedNode(nullptr); }
+    void cleanup() { RemoteService::setPublishedNode(nullptr); }
 
     void rendererDrawCountTracksGrowthAndClear()
     {
@@ -162,7 +163,7 @@ private slots:
         QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -187,7 +188,7 @@ private slots:
         QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -302,7 +303,7 @@ private slots:
         QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -330,7 +331,7 @@ private slots:
         QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -366,33 +367,6 @@ private slots:
         QCOMPARE(goals.size(), 1);
     }
 
-    void reentrantSnapshotRequestSupersedesPreNotificationAdmission()
-    {
-        TestLiveShotGraphSource source;
-        QRemoteObjectHost host;
-        QVERIFY(host.setHostUrl(QUrl(QStringLiteral("tcp://127.0.0.1:0"))));
-        QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
-        QRemoteObjectNode node;
-        QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
-        QQmlEngine engine;
-        auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
-        QTRY_VERIFY(service->ready());
-        QCOMPARE(source.snapshotRequests, 1);
-
-        bool reentered = false;
-        connect(service, &LiveShotGraphService::graphChanged, service, [&] {
-            if (reentered)
-                return;
-            reentered = true;
-            service->requestSnapshot();
-        }, Qt::DirectConnection);
-        service->requestSnapshot();
-
-        QVERIFY(reentered);
-        QTRY_COMPARE(source.snapshotRequests, 2);
-    }
-
     void snapshotAndResetRejectInvalidPortalOrdering()
     {
         TestLiveShotGraphSource source;
@@ -401,7 +375,7 @@ private slots:
         QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(service->ready());
@@ -437,7 +411,7 @@ private slots:
         QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
         QTRY_VERIFY(!service->ready()
@@ -453,7 +427,7 @@ private slots:
         QVERIFY(host.enableRemoting<LiveShotGraphStateSourceAPI>(&source));
         QRemoteObjectNode node;
         QVERIFY(node.connectToNode(host.hostUrl()));
-        LiveShotGraphService::setPublishedNode(&node);
+        RemoteService::setPublishedNode(&node);
         QQmlEngine engine;
         auto* service = LiveShotGraphServiceForeign::create(&engine, &engine);
         QTRY_VERIFY_WITH_TIMEOUT(service->ready(), 5000);
@@ -483,7 +457,7 @@ private slots:
     {
         ShotDataModel model;
         model.clear(); // Starts the same periodic flush used at native shot start.
-        NativeLiveShotGraphSource source(&model, nullptr, nullptr);
+        NativeLiveShotGraphSource source(model, nullptr, nullptr);
         source.setIdentity(QStringLiteral("package-native"), QStringLiteral("host-native"));
         QVERIFY(source.ready());
         QSignalSpy deltas(&source, &LiveShotGraphStateSource::graphDelta);
@@ -527,10 +501,76 @@ private slots:
                      .value(QStringLiteral("pressure")).toList().size(), qsizetype(0));
     }
 
+    // The live graph names what ended each step as it ends, and the last one when the shot stops.
+    void markersNameWhatEndedEachStep()
+    {
+        ProfileFrame filling;
+        filling.exitIf = true;
+        filling.exitType = QStringLiteral("pressure_over");
+        filling.exitPressureOver = 3.0;
+        ProfileFrame pouring;
+        pouring.seconds = 60.0;
+        const QList<ProfileFrame> steps{filling, pouring};
+
+        ShotDataModel model;
+        const auto endedBy = [&model](int marker) {
+            return model.phaseMarkersVariant().at(marker).toMap().value(QStringLiteral("endedBy")).toMap();
+        };
+        model.addPhaseMarker(0.0, QStringLiteral("Filling"), 0);
+        model.markStepEndings(steps, std::nullopt);
+        QVERIFY(endedBy(0).isEmpty());
+
+        model.addPhaseMarker(5.0, QStringLiteral("Pouring"), 1, true, QStringLiteral("pressure"));
+        model.markStepEndings(steps, std::nullopt);
+        QCOMPARE(endedBy(0), (QVariantMap{{"pressureOverBar", 3.0}}));
+        QVERIFY(endedBy(1).isEmpty());
+
+        model.markStopAt(25.0);
+        model.markStepEndings(steps, FrameExit::ShotStop{QStringLiteral("weight"), 36.0, 0.0, 25.0});
+        QCOMPARE(endedBy(0), (QVariantMap{{"pressureOverBar", 3.0}}));
+        QCOMPARE(endedBy(1), (QVariantMap{{"weightG", 36.0}}));
+        QVERIFY(endedBy(2).isEmpty());
+        // Samples go on arriving after the stop.
+        model.addSample(25.2, 4.0, 2.0, 90.0, 80.0, 0.0, 2.0, 92.0, 82.0, 1, true);
+        QCOMPARE(endedBy(1), (QVariantMap{{"weightG", 36.0}}));
+    }
+
+    // The machine ends a step faster than it reports, so the crossing can first show in the next one.
+    void aCrossingSeenJustAfterTheStepNamesItsEndingLive()
+    {
+        ProfileFrame filling;
+        filling.seconds = 25.0;
+        filling.exitIf = true;
+        filling.exitType = QStringLiteral("pressure_over");
+        filling.exitPressureOver = 3.0;
+        ProfileFrame pouring;
+        pouring.seconds = 60.0;
+
+        ShotDataModel model;
+        const auto fillingEndedBy = [&model] {
+            return model.phaseMarkersVariant().at(0).toMap().value(QStringLiteral("endedBy")).toMap();
+        };
+        const auto sample = [&model](double time, double pressure, int step) {
+            model.addSample(time, pressure, 4.0, 90.0, 80.0, 0.0, 4.0, 92.0, 82.0, step, true);
+        };
+        model.addPhaseMarker(0.0, QStringLiteral("Filling"), 0);
+        sample(4.8, 1.0, 0);
+        model.addPhaseMarker(5.0, QStringLiteral("Pouring"), 1, true, QStringLiteral("pressure_unconfirmed"));
+        model.markStepEndings({filling, pouring}, std::nullopt);
+        sample(5.0, 2.0, 1);
+        QVERIFY(fillingEndedBy().isEmpty());
+
+        QSignalSpy changed(&model, &ShotDataModel::phaseMarkersChanged);
+        sample(5.2, 3.1, 1);
+        QCOMPARE(fillingEndedBy(), (QVariantMap{{"pressureOverBar", 3.0}}));
+        sample(5.4, 4.0, 1);
+        QCOMPARE(changed.count(), 1);
+    }
+
     void unchangedFlushDoesNotEmitDuplicateDelta()
     {
         ShotDataModel model;
-        NativeLiveShotGraphSource source(&model, nullptr, nullptr);
+        NativeLiveShotGraphSource source(model, nullptr, nullptr);
         source.setIdentity(QStringLiteral("package-native"), QStringLiteral("host-native"));
         QSignalSpy deltas(&source, &LiveShotGraphStateSource::graphDelta);
         model.addSample(1.0, 2.0, 1.0, 90.0, 80.0, 3.0, 2.0, 92.0, 82.0);

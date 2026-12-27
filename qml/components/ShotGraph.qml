@@ -17,7 +17,7 @@ Item {
     PreferenceWrite { id: preferenceWrite; onFailed: message => writeError.show(message) }
     StatusToast { id: writeError; error: true }
 
-    // Public action used by AutoFavoriteInfoPage when the user taps the right axis.
+    // Called by AutoFavoriteInfoPage.
     function toggleRightAxis() {
         const current = RecipeContext.preferences.rightAxisMode || "weight"
         const next = current === "weight" ? "temperature"
@@ -59,6 +59,7 @@ Item {
     ShotGraphOptions {
         id: options
         advancedMode: Settings.graph.advancedMode
+        showStepEndings: Settings.graph.showStepEndings
         rightAxisMode: Settings.graph.rightAxisMode
         flowMultiplier: Settings.graph.flowMultiplier
         showPressure: Settings.graph.showPressure
@@ -76,9 +77,9 @@ Item {
     ShotGraphStyle {
         id: sharedGraphStyle
         scale: Theme.scale
-        darkMode: Settings.theme.isDarkMode
         fahrenheit: Theme.tempIsFahrenheit()
         captionFont: Theme.captionFont
+        textColor: Theme.textColor
         textSecondaryColor: Theme.textSecondaryColor
         surfaceColor: Theme.surfaceColor
         pressureColor: Theme.pressureColor
@@ -94,7 +95,6 @@ Item {
         darcyResistanceColor: Theme.darcyResistanceColor
         temperatureMixColor: Theme.temperatureMixColor
         temperatureMixGoalColor: Theme.temperatureMixGoalColor
-        accentColor: Theme.accentColor
         stopMarkerColor: Theme.stopMarkerColor
         frameMarkerColor: Theme.frameMarkerColor
         portalEcColor: Theme.portalEcColor
@@ -106,12 +106,16 @@ Item {
             "graph.rightAxisModeFlow", "Right axis: Flow. Tap for Weight")
         temperatureAxisAnnouncement: TranslationManager.translate(
             "graph.rightAxisModeTemperature", "Right axis: Temperature. Tap for Flow")
+        endMarkerAnnouncement: TranslationManager.translate("graph.endMarker.accessible",
+            "End marker. Weight at stop: %1 grams. Final settled weight: %2 grams. Drip amount: %3 grams.")
         flowUnit: TranslationManager.translate("graph.unit.flow", "mL/s")
         temperatureUnit: Theme.tempUnitSuffix()
+        // A function of its own: `translate` is the same value in every language, so passing it on
+        // would never update the labels.
+        translate: (key, fallback) => TranslationManager.translate(key, fallback)
     }
 
-    // The shared view reserves the portal-label column using the same condition
-    // as PortalGraphOverlay. The overlay itself remains host-owned and optional.
+    // Same condition as PortalGraphOverlay, which stays host-owned and optional.
     readonly property real portalLabelWidth: options.advancedMode
         && (Settings.graph.showPortalEc || Settings.graph.showPortalTemperature)
         && LiveShotGraph.portalSampleCount > 0 ? Theme.scaled(125) : 0

@@ -3,13 +3,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Decenza
 
-// Per-instance editor for the Sleep widget's allowQuit, confirmQuit and showIcon options
-// (composable-status-bar). Persists through the shared LayoutService.
+// Per-instance editor for the Sleep widget's options (composable-status-bar).
 DecenzaDialog {
     id: popup
 
     property string itemId: ""
-    // All three are written by openForItem() before every open.
+    // Written by openForItem() before every open.
     property bool allowQuit
     property bool confirmQuit
     property bool showIcon
@@ -174,7 +173,7 @@ DecenzaDialog {
             Text {
                 anchors.centerIn: parent
                 text: TranslationManager.translate("common.button.done", "Done")
-                color: Theme.primaryContrastColor
+                color: Theme.primaryContentColor
                 font: Theme.bodyFont
             }
             MouseArea { id: doneMa; anchors.fill: parent; onClicked: popup.close() }

@@ -28,7 +28,6 @@ class HistoryService final : public RemoteService
 
 public:
     static HistoryService* create(QQmlEngine* engine, QJSEngine* jsEngine);
-    static void setPublishedNode(QRemoteObjectNode* node);
     bool ready() const;
     qint64 totalShots() const;
     qint64 lastSavedShotId() const;
@@ -37,7 +36,6 @@ public:
     quint64 preferencesRevision() const;
     void setNode(QRemoteObjectNode* node) override;
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QString requestAutoFavorites(const QString& groupBy, int maxItems);
     Q_INVOKABLE QString requestAutoFavoriteGroupDetails(const QVariantMap& group);

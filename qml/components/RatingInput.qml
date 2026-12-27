@@ -1,7 +1,6 @@
-// The preset-pill Repeater delegate reads this file's `root` id and its `ratingColor`
-// function; Bound makes them statically resolvable. It declares its one injected role,
-// `modelData`, required in the same edit -- without that, Bound stops role injection
-// and all four preset pills lose their number at RUNTIME, silently.
+// The preset-pill delegate reads `root` and `ratingColor`; Bound makes them resolvable.
+// Its `modelData` must stay required, or Bound stops role injection and the pills lose
+// their number at RUNTIME, silently.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -20,17 +19,14 @@ FocusScope {
 
     implicitHeight: Theme.scaled(40)
 
-    // Fix #3: activeFocusOnTab for keyboard tab navigation
     activeFocusOnTab: true
 
     Accessible.role: Accessible.Slider
     Accessible.name: (accessibleName ? accessibleName + " " : "") + value + "%"
     Accessible.focusable: true
-    // Fix #4: description explaining interaction methods
     Accessible.description: TranslationManager.translate("ratinginput.accessibility.description",
         "Use preset buttons or drag slider to set rating")
 
-    // Fix #1: keyboard navigation
     Keys.onLeftPressed: adjustValue(-1)
     Keys.onRightPressed: adjustValue(1)
     Keys.onUpPressed: adjustValue(1)
@@ -56,7 +52,7 @@ FocusScope {
         }
     }
 
-    // Color interpolation: 0%=red, 50%=yellow, 100%=green
+    // 0% red, 50% yellow, 100% green
     function ratingColor(val) {
         var t = Math.max(0, Math.min(100, val)) / 100.0
         var r, g, b
@@ -85,8 +81,6 @@ FocusScope {
         anchors.fill: parent
         spacing: Theme.scaled(6)
 
-        // Preset buttons
-        // Fix #2: wrapped in FocusScope with KeyNavigation
         Grid {
             id: presetGrid
             columns: root.compact ? 2 : 4
@@ -120,7 +114,7 @@ FocusScope {
                         text: presetPill.modelData
                         font.pixelSize: Theme.scaled(root.compact ? 10 : 12)
                         font.bold: true
-                        color: presetPill.isActive ? Theme.primaryContrastColor : root.ratingColor(presetPill.modelData)
+                        color: presetPill.isActive ? Theme.textOnFill(root.ratingColor(presetPill.modelData)) : root.ratingColor(presetPill.modelData)
                         Accessible.ignored: true
                     }
 
@@ -147,19 +141,17 @@ FocusScope {
             Accessible.ignored: true
         }
 
-        // Slider
         Slider {
             id: slider
             Layout.fillWidth: true
             Layout.preferredHeight: Theme.scaled(40)
-            // Fix #2: KeyNavigation from slider back to root
             KeyNavigation.backtab: root
 
             from: 0
             to: 100
             stepSize: 1
 
-            // Use Binding element so the binding survives slider drag
+            // A Binding, so it survives a slider drag
             Binding on value {
                 value: root.value
                 restoreMode: Binding.RestoreBindingOrValue
@@ -176,7 +168,7 @@ FocusScope {
                 width: slider.availableWidth
                 height: Theme.scaled(40)
 
-                // Full gradient track (faint)
+                // Full track (faint)
                 Rectangle {
                     anchors.centerIn: parent
                     width: parent.width
@@ -191,7 +183,7 @@ FocusScope {
                     }
                 }
 
-                // Filled gradient track (full opacity up to current position)
+                // Filled track up to the current position
                 Item {
                     anchors.verticalCenter: parent.verticalCenter
                     width: slider.visualPosition * parent.width

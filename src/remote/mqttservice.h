@@ -20,7 +20,6 @@ class MqttService final : public RemoteService
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged FINAL)
 public:
     static MqttService* create(QQmlEngine* engine, QJSEngine* jsEngine);
-    static void setPublishedNode(QRemoteObjectNode* node);
 
     bool ready() const;
     qint64 revision() const;
@@ -28,7 +27,6 @@ public:
     bool busy() const { return !m_pending.isEmpty(); }
     void setNode(QRemoteObjectNode* node) override;
 
-    Q_INVOKABLE QString newRequestId() const;
     Q_INVOKABLE void refresh();
     Q_INVOKABLE QString execute(const QString& operation,
                                 const QVariantMap& arguments = {},
@@ -45,7 +43,6 @@ signals:
 private:
     friend struct MqttServiceForeign;
     explicit MqttService(QRemoteObjectNode* node, QObject* parent);
-    static QRemoteObjectNode* publishedNode();
     bool connected() const;
     void updateFromReplica();
     void failPending(const QString& reason);

@@ -6,11 +6,10 @@ import QtQuick
 import QtGraphs
 import Decenza
 import "GraphUtils.js" as GraphUtils
+import "ProfileStepText.js" as ProfileStepText
 
-// Outer Item wraps the GraphsView so the inspect crosshair, marker labels, and the
-// right-axis label column render as siblings on top of the chart. GraphsView's
-// scene-graph paints over any direct QQuickItem children — overlays must be siblings.
-// Every line, dashed or solid, is a native series inside the GraphsView.
+// Overlays are siblings of the GraphsView, not children: its scene graph paints over any
+// direct QQuickItem children.
 Item {
     id: chart
 
@@ -18,14 +17,17 @@ Item {
     // `graphsView: graphsView` would resolve the RHS to their own `graphsView` property.
     readonly property alias graphsViewRef: graphsView
 
-    // Re-export the GraphsView's plot rect so parent pages can hit-test against
-    // it (e.g. the tap-to-inspect overlays distinguishing crosshair taps from
-    // right-axis toggles). Matches the legacy Qt Charts ChartView.plotArea API.
+    // For parent hit-testing, e.g. crosshair taps vs right-axis toggles.
     readonly property rect plotArea: graphsView.plotArea
 
-    // Controls for compact/widget rendering
     property bool showLabels: true
     property bool showPhaseLabels: true
+    // The letter for what ended a step, on the next step's label. Step Endings replaces it.
+    property bool showEndingLetters: true
+
+    // What ended each step: a value on its own label.
+    property bool showEndingValues: false
+    // Series visibility binds straight to Settings.graph, so a toggle reaches every instance.
 
     // Series visibility binds straight to Settings.graph, so a toggle anywhere in the app
     // reaches every instance of this graph.
@@ -52,16 +54,14 @@ Item {
         preferenceWrite.submit("rightAxisMode", next)
     }
 
-    // Factor applied to the flow-family traces before plotting (1, 2 or 3).
+    // Flow-family zoom, 1, 2 or 3; applied through flowRange, never to the data.
     property int flowMultiplier: Settings.graph.flowMultiplier
 
-    // Inspect state (crosshair + tooltip)
     property bool inspecting: false
     property real inspectTime: 0
     property real inspectPixelX: 0
     property var inspectValues: ({})
 
-    // Data to display (set from parent)
     property var portalSamples: []
     property var pressureData: []
     property var flowData: []
@@ -90,10 +90,8 @@ Item {
     readonly property real timeAxisMax: timeAxis.max
     onFixedAxisMaxChanged: updateTimeAxis()
 
-    // === Reload pipeline ===
-    // Qt.callLater coalesces sequential property reassignments from the parent
-    // (pressureData, flowData, weightData…) so loadData() runs once with a
-    // consistent snapshot rather than N times with mixed old/new arrays.
+    // Reached via Qt.callLater, which coalesces the parent's sequential array reassignments
+    // into one reload over a consistent snapshot.
     function doReload() {
         dismissInspect()
         loadSeries()
@@ -132,12 +130,11 @@ Item {
         }
         var axisEnd = Math.max(maxTime, markerMaxTime, portalOverlay.lastTime)
         timeAxis.max = Math.max(5, GraphUtils.paddedAxisEnd(axisEnd, graphsView.plotArea.width, Theme.scaled(5)))
+        timeAxis.tickInterval = GraphUtils.niceTimeAxisStep(timeAxis.max)
     }
 
-    // Split a goal data array into segments at time gaps (pump mode transitions).
-    // During recording, goal=0 samples are skipped, creating natural time gaps
-    // between segments. Normal sample interval is ~0.2 s; gaps > 0.5 s indicate
-    // a mode switch boundary.
+    // Split goal data at pump-mode transitions. Recording skips goal=0 samples, so a mode
+    // switch leaves a gap: samples are ~0.2 s apart, and > 0.5 s marks a boundary.
     function segmentGoalData(data, maxSegments) {
         if (!data || data.length === 0) return []
         var segments = [[data[0]]]
@@ -151,7 +148,6 @@ Item {
         return segments
     }
 
-    // Computed goal segments — the models of the goal series instantiators below.
     readonly property var pressureGoalSegments: segmentGoalData(pressureGoalData, 5)
     readonly property var flowGoalSegments: segmentGoalData(flowGoalData, 5)
 
@@ -161,9 +157,7 @@ Item {
         return GraphUtils.timeAtPixel(pixelX, graphsView.plotArea, timeAxis.min, timeAxis.max)
     }
 
-    // Find the y value in a data array closest to the given time.
-    // Reads from data arrays (not series) so right-axis-mapped traces — which are
-    // no longer Qt Graphs series — are queryable the same way as main-axis traces.
+    // null when no sample is within 1 s.
     function findValueAtTime(data, time) {
         if (!data || data.length === 0) return null
         var closest = data[0]
@@ -188,16 +182,12 @@ Item {
         inspectTime = time
         inspectPixelX = graphsView.plotArea.x + (time / timeAxis.max) * graphsView.plotArea.width
 
-        // Compute values for every curve — regardless of visibility — so the
-        // inspect bar can react live when the user toggles curves on/off without
-        // re-tapping the graph. GraphInspectBar filters by the current show*
-        // flags at display time.
+        // Every curve regardless of visibility, so the inspect bar follows a toggle without
+        // a re-tap; the bar filters by the show* flags.
         //
-        // These read the SOURCE arrays, never the plotted series, so the flow multiplier
-        // cannot leak into a readout: a 2.4 mL/s sample reports 2.4 at every setting. Do
-        // not "simplify" this to read back from flowSeries. Decaid ships that exact bug —
-        // its weight trace is plotted at ÷10 and the tooltip prints the plotted number, so
-        // a 36 g shot reads "Weight: 3.6 g" (lib/src/util/shot_chart.dart:105, :359).
+        // Reads the SOURCE arrays, never the plotted series, so the flow multiplier cannot
+        // leak into a readout. Decaid has that bug: a 36 g shot reads "Weight: 3.6 g"
+        // (lib/src/util/shot_chart.dart:105, :359).
         var vals = {}
         var curves = [
             { key: "pressure", name: "Pressure", data: pressureData, unit: "bar" },
@@ -260,12 +250,11 @@ Item {
         return v ? v.value.toFixed(1) : ""
     }
 
-    // One entry per phase the shot entered, for GraphChipRow. Start and End are
-    // structural markers, not phases.
+    // One entry per phase the shot entered, for GraphChipRow.
     readonly property var phaseEntries: {
         let out = [], seen = {}
         for (const m of phaseMarkers) {
-            if (m.label === "Start" || m.label === "End" || seen[m.label]) continue
+            if (!GraphUtils.isStep(m.label) || seen[m.label]) continue
             seen[m.label] = true
             out.push({ label: m.label, color: "transparent" })
         }
@@ -287,14 +276,13 @@ Item {
         }
     }
 
-    // Return the phase label active at the given time, or empty string if none.
-    // Skips "Start"/"End" sentinels — they are structural, not user-facing.
+    // "" if none.
     function getPhaseAtTime(time) {
         var label = ""
         for (let i = 0; i < phaseMarkers.length; i++) {
             let m = phaseMarkers[i]
             if (m.time <= time) {
-                if (m.label !== "Start" && m.label !== "End")
+                if (GraphUtils.isStep(m.label))
                     label = m.label
             } else {
                 break
@@ -364,20 +352,11 @@ Item {
     onPhaseMarkersChanged: Qt.callLater(doReload)
     Component.onCompleted: doReload()
 
-    // Dynamic max for pressure/flow axis based on all data (ignores visibility
-    // toggles so the graph doesn't jump when toggling curves on/off).
+    // Ignores visibility toggles so the graph does not jump when curves are toggled.
     //
-    // These walks MUST stay on the unscaled source arrays. The flow multiplier is applied
-    // by shrinking the range each flow-family trace is mapped through, never by rewriting
-    // points — precisely so this stays true. Feed multiplied values in here and the axis
-    // grows by the multiplier, the traces land in identical pixels, and the zoom silently
-    // does nothing while every test still passes.
-    //
-    // NOTHING TESTS THIS. The invariant — this value identical at 1x, 2x and 3x for the
-    // same shot — holds by construction only, because asserting it needs a QML-level
-    // harness the suite does not have. See tasks.md 8.2 in the change folder. Do not read
-    // this comment as a safety net; if you change how the flow family is plotted, check
-    // this by hand.
+    // MUST walk the unscaled source arrays: fed multiplied values, the axis grows by the
+    // multiplier and the zoom silently does nothing. Nothing tests that this value is
+    // identical at 1x, 2x and 3x (tasks.md 8.2); check by hand if the flow plotting changes.
     property double pressureAxisMax: {
         var maxVal = 0
         for (let i = 0; i < pressureData.length; i++) {
@@ -395,9 +374,8 @@ Item {
         for (let i = 0; i < flowGoalData.length; i++) {
             if (flowGoalData[i].y > maxVal) maxVal = flowGoalData[i].y
         }
-        // Resistance excluded — values are clamped at source and clip at the
-        // axis boundary, matching the live graph behaviour.
-        if (maxVal < 0.1) return 12  // fallback when no data
+        // Resistance excluded: clamped at source, it clips at the axis like the live graph.
+        if (maxVal < 0.1) return 12  // no data
         var padded = maxVal * 1.15
         if (padded <= 2) return 2
         if (padded <= 4) return 4
@@ -411,29 +389,24 @@ Item {
 
     // === HIDDEN RIGHT-AXIS RANGES ===
     // Invisible axes the right-axis series map through (a series may carry its own axisY
-    // since Qt 6.10); GraphRightAxisLabels draws the visible labels. A hidden axis
-    // reserves no plot space (axisrenderer.cpp:1082).
+    // since Qt 6.10); GraphRightAxisLabels draws the visible labels.
 
-    // Flow-family mapping: the multiplier shrinks this range, so the flow traces and their
-    // goal grow without touching the data, and the right-axis label column reads the same
-    // numbers.
-    ValueAxis {
+    // The multiplier shrinks this range, so the flow traces and their goal grow without
+    // touching the data, and the right-axis labels read the same numbers.
+    HiddenValueAxis {
         id: flowRange
-        visible: false
         min: 0
         max: chart.pressureAxisMax / chart.flowMultiplier
     }
 
-    ValueAxis {
+    HiddenValueAxis {
         id: tempRange
-        visible: false
         min: 40
         max: 100
     }
 
-    ValueAxis {
+    HiddenValueAxis {
         id: weightRange
-        visible: false
         min: 0
         max: {
             var maxW = 0
@@ -444,9 +417,8 @@ Item {
         }
     }
 
-    ValueAxis {
+    HiddenValueAxis {
         id: dCdtAxis
-        visible: false
         min: {
             var minV = 0
             for (let i = 0; i < chart.conductanceDerivativeData.length; i++) {
@@ -486,6 +458,7 @@ Item {
         anchors.fill: parent
         anchors.rightMargin: portalOverlay.labelWidth + (chart.showLabels ? Theme.scaled(portalOverlay.hasVisibleData ? 55 : 35) : 0)
         theme: DecenzaGraphsTheme {
+            graphStyle: Theme
             // Decenza-Lab: as an overlay only the lines show; the live graph below
             // supplies the plot background and grid.
             Component.onCompleted: if (chart.fixedAxisMax > 0) {
@@ -629,8 +602,8 @@ Item {
             visible: chart.curve("showTemperature")
         }
 
-        // Mix temperature goal (SetMixTemp) — advanced. Shots recorded before this
-        // series existed carry an empty array, so the line is hidden, not drawn at zero.
+        // Mix temperature goal (SetMixTemp). Older shots carry an empty array: hidden, not
+        // drawn at zero.
         LineSeries {
             id: temperatureMixGoalSeries
             axisY: tempRange
@@ -642,8 +615,7 @@ Item {
         }
     }
 
-    // Goal segments: one series per segment. The model follows the goal data, and each
-    // series loads its segment when it is created.
+    // One series per goal segment.
     GraphSeriesInstantiator {
         graphsView: chart.graphsViewRef
         model: chart.pressureGoalSegments
@@ -684,17 +656,13 @@ Item {
         delegate: LineSeries {
             required property var modelData
             readonly property string markerLabel: modelData.label
-            readonly property bool isStart: markerLabel === "Start"
-            readonly property bool isEnd: markerLabel === "End"
 
             values: [Qt.point(modelData.time, 0), Qt.point(modelData.time, 100)]
-            color: isStart ? Theme.accentColor : Theme.frameMarkerColor
-            width: isStart ? Theme.scaled(2) : Theme.scaled(1)
+            color: Theme.frameMarkerColor
+            width: Theme.scaled(1)
             strokeStyle: LineSeries.StrokeStyle.DashLine
-            dashPattern: isStart ? [4, 2, 1, 2] : [1, 3]
-            // "End" markers were inconsistently emitted in older history rows; the
-            // last frame-transition marker already signals end of extraction.
-            visible: !isEnd && !chart.hiddenPhaseLabels[markerLabel]
+            dashPattern: [1, 3]
+            visible: GraphUtils.isStep(markerLabel) && !chart.hiddenPhaseLabels[markerLabel]
         }
     }
 
@@ -709,31 +677,29 @@ Item {
             required property var modelData
             property double markerTime: modelData.time
             property string markerLabel: modelData.label
-            property bool isStart: modelData.label === "Start"
+            readonly property var ending: chart.showEndingValues
+                ? ProfileStepText.reached(modelData.endedBy, TranslationManager.translate) : null
 
             x: graphsView.plotArea.x + (markerTime / timeAxis.max) * graphsView.plotArea.width
             y: graphsView.plotArea.y
             height: graphsView.plotArea.height
             visible: markerTime <= timeAxis.max && markerTime >= 0 && chart.showPhaseLabels
-                     && markerLabel !== "End" && !chart.hiddenPhaseLabels[markerLabel]
+                     && GraphUtils.isStep(markerLabel) && !chart.hiddenPhaseLabels[markerLabel]
 
-            Text {
-                text: markerDelegate.markerLabel + (markerDelegate.modelData.transitionSuffix || "")
-                font.pixelSize: Theme.scaled(14)
-                font.bold: markerDelegate.isStart
-                color: markerDelegate.isStart ? Theme.accentColor : Qt.rgba(1, 1, 1, 0.8)
-                rotation: -90
-                transformOrigin: Item.TopLeft
+            StepMarkerLabel {
+                style: Theme
+                name: markerDelegate.markerLabel + (chart.showEndingLetters && !chart.showEndingValues
+                                                    && markerDelegate.modelData.transitionSuffix || "")
+                ending: markerDelegate.ending
+                pixelSize: Theme.scaled(14)
+                maxLength: markerDelegate.height - Theme.scaled(12)
                 x: Theme.scaled(3)
                 y: Theme.scaled(6) + width
-
-                Rectangle {
-                    z: -1
-                    anchors.fill: parent
-                    anchors.margins: Theme.scaled(-2)
-                    color: Qt.darker(Theme.surfaceColor, 1.5)
-                    radius: Theme.scaled(2)
-                }
+                Accessible.role: Accessible.StaticText
+                Accessible.name: markerDelegate.ending
+                    ? TranslationManager.translate("graph.stepEnding.accessible", "%1 ended: %2")
+                        .arg(name).arg(markerDelegate.ending.text)
+                    : name
             }
         }
     }
@@ -761,7 +727,7 @@ Item {
             height: Theme.scaled(4)
             color: isFlowMode ? Theme.flowColor : Theme.pressureColor
             opacity: 0.8
-            visible: markerTime <= timeAxis.max && modelData.label !== "Start" && modelData.label !== "End"
+            visible: markerTime <= timeAxis.max && GraphUtils.isStep(modelData.label)
             Accessible.ignored: true
         }
     }

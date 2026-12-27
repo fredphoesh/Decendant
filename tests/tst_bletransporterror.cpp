@@ -136,7 +136,7 @@ private slots:
     // A timing-out write occupies the link for
     //   (MAX_WRITE_RETRIES + 1) × WRITE_TIMEOUT_MS + MAX_WRITE_RETRIES × WRITE_RETRY_DELAY_MS
     // and the app issues periodic writes on a 60 s cadence (BatteryManager's
-    // charger keepalive, batterymanager.cpp:26). At the old budget of 10 that
+    // charger keepalive, batterymanager.cpp:35). At the old budget of 10 that
     // came to exactly 60.0 s, so on a degraded link the next keepalive was
     // queued before the previous one was abandoned and the link never went
     // idle — measured dispatch→abandonment in #1691 at 60.06 s, with keepalive
@@ -152,7 +152,7 @@ private slots:
         // BatteryManager's charger keepalive is the fastest recurring writer.
         // Stated because this test silently goes vacuous if a faster one is
         // added without revisiting the name.
-        constexpr int kShortestPeriodicWriteMs = 60000;  // batterymanager.cpp:26
+        constexpr int kShortestPeriodicWriteMs = 60000;  // batterymanager.cpp:35
 
         constexpr int worstCaseMs =
             (BleTransport::MAX_WRITE_RETRIES + 1) * BleTransport::WRITE_TIMEOUT_MS
@@ -318,6 +318,27 @@ private slots:
         QTest::qWait(30);
         QCOMPARE(connectedSpy.count(), 0);
         QCOMPARE(queue.pendingCount(&transport), qsizetype(0));
+    }
+
+    // A Bengle's samples are subscribed once the machine is identified, after
+    // connected(): withholding the marker is no longer enough, the link has to go.
+    void aRequiredStreamThatFailsOnceConnectedEndsTheLink() {
+        BleGattQueue queue;
+        BleTransport transport(nullptr, &queue);
+        QSignalSpy connectedSpy(&transport, &DE1Transport::connected);
+        const auto failStream = [&] {
+            QTest::ignoreMessage(QtWarningMsg,
+                QRegularExpression("is a stream the machine cannot be used without"));
+            transport.subscribeRequired(DE1::Characteristic::SHOT_SAMPLE);
+        };
+
+        failStream();
+        QVERIFY(!transport.m_livenessTeardownStarted);
+
+        transport.submitReadyMarker();
+        QTRY_COMPARE(connectedSpy.count(), 1);
+        failStream();
+        QVERIFY(transport.m_livenessTeardownStarted);
     }
 
     // An OPTIONAL stream that cannot be enabled must NOT fail the connect, and

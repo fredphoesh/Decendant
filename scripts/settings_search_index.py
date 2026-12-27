@@ -447,12 +447,13 @@ TYPE_CLASSES = {
         "TranslationErrorToast", "StatusToast",
     },
     STRUCTURAL: {
-        "Text", "Tr", "Rectangle", "Item", "Image", "RowLayout", "ColumnLayout", "GridLayout",
+        "Text", "Tr", "Rectangle", "Item", "Image", "ThemedIcon", "RowLayout", "ColumnLayout", "GridLayout",
         "Row", "Column", "Flow", "Flickable", "ScrollView", "ScrollBar", "KeyboardAwareContainer",
-        "Connections", "Timer", "QtObject", "SharedMarkdownSource", "PreferenceWrite", "LayoutWrite", "ExternalUrlOpener", "LocalFileTransfer", "LocalFileDownload", "HostFileDownload", "LocalTextFileReader", "SystemLogDownload", "LanguageFileActions", "ProgressBar", "BusyIndicator", "Gradient",
+        "Connections", "Timer", "QtObject", "SharedMarkdownSource", "PreferenceWrite", "MachineFeatureWrite", "LayoutWrite", "ExternalUrlOpener", "LocalFileTransfer", "LocalFileDownload", "HostFileDownload", "LocalTextFileReader", "SystemLogDownload", "LanguageFileActions", "ProgressBar", "BusyIndicator", "Gradient",
         "GradientStop", "Behavior", "NumberAnimation", "SequentialAnimation", "PauseAnimation",
         "Component", "ListModel", "ListElement", "LayoutPreview", "DecentUploadStatus", "QrCode",
-        "ShotMapScreensaver", "ScrollDownIndicator", "BatteryLevelIndicator", "EquipmentSummary",
+        "ShotMapScreensaver", "ScrollDownIndicator", "BatteryLevelIndicator", "MachineSerialNumber",
+        "EquipmentSummary",
         # The whole of its card: found by the card's own title.
         "GrindCalibrationSection",
         # A checklist line: its children (the switch or button that meets it) are walked.

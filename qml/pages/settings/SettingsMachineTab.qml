@@ -1,9 +1,6 @@
-// The extraction-view Repeater delegate reads this file's `extractionViewCard` id;
-// Bound makes it statically resolvable. It and the charging-mode and refill-kit
-// delegates each declare the injected role they use required in the same edit (`model`
-// for the ListModel-backed extraction-view list, `modelData` for the other two) --
-// without that, Bound stops role injection and all three option rows render blank at
-// RUNTIME, silently.
+// The extraction-view delegate reads `extractionViewCard`; Bound makes it resolvable.
+// It and the charging-mode and refill-kit delegates declare their injected role required
+// (`model` / `modelData`), or all three option lists render blank at RUNTIME, silently.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -16,7 +13,6 @@ KeyboardAwareContainer {
     textFields: []
     targetFlickable: contentFlickable
 
-    // Local properties
     readonly property int postShotReviewTimeout: Number(RecipeContext.preferences.postShotReviewTimeout ?? 31)
     readonly property bool configurePageScaleEnabled: appPreferenceWrite.displayedValue(
         "configurePageScale", machineTab.scalarPreference("app.configurePageScale", Theme.configurePageScaleEnabled))
@@ -29,9 +25,8 @@ KeyboardAwareContainer {
 
     property var pendingThemeRequests: ({})
 
-    // Maintenance card actions. Tabs load through a Loader, which breaks `root`
-    // id resolution, so we emit signals that SettingsPage forwards to the global
-    // navigation functions (mirrors the themes tab's openSaveThemeDialog).
+    // Tabs load through a Loader, which breaks `root` id resolution, so SettingsPage
+    // forwards these as AppShell signals.
     signal openDescaling()
     signal openTransport()
 
@@ -271,7 +266,7 @@ KeyboardAwareContainer {
                                                     "chargingMode",
                                                     machineTab.scalarPreference("battery.chargingMode",
                                                         HostStatusService.state.chargingMode)) === chargingModeButton.modelData.value ?
-                                               Theme.primaryContrastColor : Theme.textColor
+                                               Theme.primaryContentColor : Theme.textColor
                                         font.pixelSize: Theme.scaled(14)
                                         font.bold: true
                                         Layout.alignment: Qt.AlignHCenter
@@ -283,7 +278,7 @@ KeyboardAwareContainer {
                                                     "chargingMode",
                                                     machineTab.scalarPreference("battery.chargingMode",
                                                         HostStatusService.state.chargingMode)) === chargingModeButton.modelData.value ?
-                                               Qt.rgba(1, 1, 1, 0.7) : Theme.textSecondaryColor
+                                               Theme.primaryContentColor : Theme.textSecondaryColor
                                         font.pixelSize: Theme.scaled(10)
                                         Layout.alignment: Qt.AlignHCenter
                                     }
@@ -377,16 +372,10 @@ KeyboardAwareContainer {
                         font.pixelSize: Theme.scaled(12)
                     }
 
-                    // Two settings, not one three-way choice: they answer
-                    // different questions and compose. "Keep warm when idle"
-                    // is the baseline; "Let the recipe decide" is whether an
-                    // active recipe's pitcher may override it.
-                    //
-                    // Each carries a caption because neither name says what
-                    // it DOES to the boiler, and the pair's combined effect is
-                    // the part users get wrong. The captions are the same
-                    // sentences as the manual's four-state table, in the
-                    // reader's own two rows rather than as a grid.
+                    // Two settings, not one three-way choice: "Keep warm when idle" is the baseline; "Let
+                    // the recipe decide" is whether an active recipe's pitcher may override it. Each has a
+                    // caption because neither name says what it does to the boiler; the captions match the
+                    // manual's four-state table.
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.scaled(2)
@@ -412,8 +401,7 @@ KeyboardAwareContainer {
                                              machineTab.scalarPreference("brew.keepWarmWhenIdle", true))
                                 enabled: brewPreferenceWrite.ready
                                 accessibleName: TranslationManager.translate("settings.preferences.keepWarmWhenIdle", "Keep warm when idle")
-                                // Spoken after the name, so a screen-reader user
-                                // gets the same explanation the caption gives.
+                                // Spoken after the name, matching the caption.
                                 Accessible.description: keepWarmCaption.text
                                 onClicked: {
                                     brewPreferenceWrite.submit("keepWarmWhenIdle", checked)
@@ -483,10 +471,8 @@ KeyboardAwareContainer {
                         }
                     }
 
-                    // What the two settings resolve to RIGHT NOW. The pair is
-                    // where users get lost — the combination is not readable
-                    // off two independent switches — so state the outcome
-                    // rather than leaving it to be inferred.
+                    // What the two settings resolve to right now: the combination is not readable off
+                    // two independent switches.
                     Text {
                         Layout.fillWidth: true
                         text: {
@@ -528,22 +514,22 @@ KeyboardAwareContainer {
                             to: 60
                             stepSize: 1
                             decimals: 0
-                            enabled: brewPreferenceWrite.ready
+                            enabled: brewPreferenceWrite.connected
+                            saving: brewPreferenceWrite.busy
                             value: brewPreferenceWrite.displayedValue(
                                        "steamAutoFlushSeconds",
                                        machineTab.scalarPreference("brew.steamAutoFlushSeconds", 0))
-                            valueColor: value > 0 ? Theme.primaryColor : Theme.textSecondaryColor
-                            displayText: value === 0 ? TranslationManager.translate("common.off", "Off") : value + TranslationManager.translate("common.unit.seconds", "s")
+                            valueColor: effectiveValue > 0 ? Theme.primaryTextColor : Theme.textSecondaryColor
+                            displayText: effectiveValue === 0 ? TranslationManager.translate("common.off", "Off") : effectiveValue + TranslationManager.translate("common.unit.seconds", "s")
                             accessibleName: TranslationManager.translate("settings.preferences.autoFlushDuration", "Auto flush duration")
-                            onValueModified: function(newValue) {
+                            onValueCommitted: function(newValue) {
                                 brewPreferenceWrite.submit("steamAutoFlushSeconds", newValue)
                             }
                         }
                     }
 
-                    // Two-tap stop: first tap puffs/soft-stops, second tap purges.
-                    // Drives both the GHC firmware (via MMR) and the headless
-                    // on-screen stop button. Default off (matches de1app firmware default).
+                    // Two-tap stop: first tap puffs/soft-stops, second purges. Drives the GHC firmware
+                    // (via MMR) and the headless stop button. Default off, matching de1app's firmware.
                     RowLayout {
                         Layout.fillWidth: true
 
@@ -633,6 +619,27 @@ KeyboardAwareContainer {
                         description: TranslationManager.translate("settings.maintenance.transport.desc", "Drain all water before storage or transport")
                         accessibleName: TranslationManager.translate("settings.maintenance.transport.accessible", "Open transport mode")
                         onTriggered: machineTab.openTransport()
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        visible: PistonPurgeStatus.required
+                        text: PistonPurgeStatus.requiredText
+                        color: Theme.warningColor
+                        font: Theme.labelFont
+                        wrapMode: Text.WordWrap
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: text
+                    }
+
+                    SettingsActionRow {
+                        visible: SettingsSearchRegistry.isAvailable("pistonPurge")
+                        emoji: "🔩"
+                        title: TranslationManager.translate("pistonPurge.title", "Piston Purge")
+                        description: TranslationManager.translate("settings.maintenance.pistonPurge.desc", "Free the pistons of the machine's pumps")
+                        accessibleName: TranslationManager.translate("settings.maintenance.pistonPurge.accessible", "Open piston purge")
+                        SettingsSearch.keywords: ["pump"]
+                        onTriggered: AppShell.pistonPurgeRequested()
                     }
                 }
 
@@ -726,9 +733,7 @@ KeyboardAwareContainer {
                         }
                     }
 
-                    // Glass chrome — an option rather than a theme, because
-                    // translucency is orthogonal to light/dark: any theme can be
-                    // glass. Works with the user's own colours, not just a built-in.
+                    // An option rather than a theme: translucency is orthogonal to light/dark.
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.scaled(15)
@@ -774,11 +779,8 @@ KeyboardAwareContainer {
                         }
 
                         AccessibleButton {
-                            // "Change" once anything is set — colour, image or shot
-                            // chart; they are one choice made in one chooser. Asked of
-                            // the SOURCE, not the individual parameters: testing the
-                            // two legacy properties said "Choose…" while the shot-chart
-                            // background was active, because that source sets neither.
+                            // Asked of the SOURCE: the shot-chart background sets neither legacy property, so
+                            // testing those said "Choose…" while it was active.
                             text: ThemeManagementService.backgroundSource !== "none"
                                 ? TranslationManager.translate("settings.preferences.backgroundChange", "Change…")
                                 : TranslationManager.translate("settings.preferences.backgroundChoose", "Choose…")
@@ -842,10 +844,10 @@ KeyboardAwareContainer {
                                 anchors.rightMargin: Theme.scaled(12)
                                 spacing: Theme.scaled(10)
 
-                                Image {
+                                ThemedIcon {
                                     source: viewOptionCard.model.icon
-                                    sourceSize.width: Theme.scaled(20)
-                                    sourceSize.height: Theme.scaled(20)
+                                    iconSize: Theme.scaled(20)
+                                    color: Theme.textColor
                                     Layout.alignment: Qt.AlignVCenter
                                 }
 
@@ -864,7 +866,7 @@ KeyboardAwareContainer {
                                     Layout.preferredHeight: Theme.scaled(18)
                                     radius: Theme.scaled(9)
                                     border.color: extractionViewCard.currentMode === viewOptionCard.model.mode
-                                        ? Theme.primaryColor : Theme.textSecondaryColor
+                                        ? Theme.primaryTextColor : Theme.textSecondaryColor
                                     border.width: Theme.scaled(2)
                                     color: "transparent"
                                     Layout.alignment: Qt.AlignVCenter
@@ -874,7 +876,7 @@ KeyboardAwareContainer {
                                         width: Theme.scaled(8)
                                         height: Theme.scaled(8)
                                         radius: Theme.scaled(4)
-                                        color: Theme.primaryColor
+                                        color: Theme.primaryTextColor
                                         visible: extractionViewCard.currentMode === viewOptionCard.model.mode
                                     }
                                 }
@@ -925,15 +927,16 @@ KeyboardAwareContainer {
                         decimals: 0
                         value: contextPreferenceWrite.displayedValue(
                                    "postShotReviewTimeout", machineTab.postShotReviewTimeout)
-                        enabled: contextPreferenceWrite.ready
-                        displayText: value === 0
+                        enabled: contextPreferenceWrite.connected
+                        saving: contextPreferenceWrite.busy
+                        displayText: effectiveValue === 0
                             ? TranslationManager.translate("settings.preferences.instant", "Instant")
-                            : value === 31
+                            : effectiveValue === 31
                                 ? TranslationManager.translate("settings.preferences.never", "Never")
-                                : (value + " " + TranslationManager.translate("settings.preferences.min", "min"))
+                                : (effectiveValue + " " + TranslationManager.translate("settings.preferences.min", "min"))
                         accessibleName: TranslationManager.translate("settings.machine.shotReviewTimer", "Shot Review Timer")
 
-                        onValueModified: function(newValue) {
+                        onValueCommitted: function(newValue) {
                             contextPreferenceWrite.submit("postShotReviewTimeout", newValue)
                         }
                     }
@@ -1040,7 +1043,7 @@ KeyboardAwareContainer {
                         visible: machineTab.configurePageScaleEnabled
                         Layout.fillWidth: true
                         text: TranslationManager.translate("settings.machine.zoomHint", "Navigate to each screen and use the floating control to adjust its zoom.")
-                        color: Theme.primaryColor
+                        color: Theme.primaryTextColor
                         font.family: Theme.captionFont.family
                         font.pixelSize: Theme.captionFont.pixelSize
                         wrapMode: Text.WordWrap
@@ -1088,6 +1091,16 @@ KeyboardAwareContainer {
                         font.pixelSize: Theme.captionFont.pixelSize
                         wrapMode: Text.WordWrap
                     }
+                }
+
+                LightsCard {
+                    searchId: "lights"
+                    availability: "lights"
+                    title: TranslationManager.translate("lights.title", "Lights")
+                    description: TranslationManager.translate("lights.desc", "Tap a colour to change the machine's front or rear light.")
+                    showDescription: true
+                    keywords: ["light", "lights", "led", "colour", "color", "front", "rear", "awake", "asleep"]
+                    onFailed: message => preferenceError.show(message)
                 }
 
             }
@@ -1286,12 +1299,13 @@ KeyboardAwareContainer {
                         to: 70
                         stepSize: 1
                         decimals: 0
-                        enabled: appPreferenceWrite.ready
+                        enabled: appPreferenceWrite.connected
+                        saving: appPreferenceWrite.busy
                         value: appPreferenceWrite.displayedValue(
                                    "waterRefillPoint", machineTab.scalarPreference("app.waterRefillPoint", 5))
                         suffix: " mm"
                         accessibleName: TranslationManager.translate("settings.options.waterRefillLevelAccessible", "Water refill level")
-                        onValueModified: function(newValue) {
+                        onValueCommitted: function(newValue) {
                             appPreferenceWrite.submit("waterRefillPoint", newValue)
                         }
                     }
@@ -1352,7 +1366,7 @@ KeyboardAwareContainer {
                                     Text {
                                         text: refillKitButton.modelData.label
                                         color: appPreferenceWrite.displayedValue("refillKitOverride", machineTab.scalarPreference("app.refillKitOverride", 2)) === refillKitButton.modelData.value ?
-                                               Theme.primaryContrastColor : Theme.textColor
+                                               Theme.primaryContentColor : Theme.textColor
                                         font.pixelSize: Theme.scaled(14)
                                         font.bold: true
                                         Layout.alignment: Qt.AlignHCenter
@@ -1361,7 +1375,7 @@ KeyboardAwareContainer {
                                     Text {
                                         text: refillKitButton.modelData.desc
                                         color: appPreferenceWrite.displayedValue("refillKitOverride", machineTab.scalarPreference("app.refillKitOverride", 2)) === refillKitButton.modelData.value ?
-                                               Qt.rgba(1, 1, 1, 0.7) : Theme.textSecondaryColor
+                                               Theme.primaryContentColor : Theme.textSecondaryColor
                                         font.pixelSize: Theme.scaled(10)
                                         Layout.alignment: Qt.AlignHCenter
                                     }
@@ -1380,6 +1394,16 @@ KeyboardAwareContainer {
                             }
                         }
                     }
+                }
+
+                CupWarmerCard {
+                    searchId: "cupWarmer"
+                    availability: "cupWarmer"
+                    title: TranslationManager.translate("cupWarmer.title", "Cup Warmer")
+                    description: TranslationManager.translate("cupWarmer.desc", "Keep cups warm on top of the machine")
+                    keywords: ["cup", "cups", "warmer", "warm", "heat", "plate", "mat", "temperature", "ahead", "wake"]
+                    wakeScheduled: Array.from(machineTab.scalarPreference("screensaver.autoWakeSchedule", [])).some(day => day.enabled)
+                    onFailed: message => preferenceError.show(message)
                 }
 
 
@@ -1418,7 +1442,7 @@ KeyboardAwareContainer {
                                 id: statusLabel
                                 anchors.centerIn: parent
                                 text: TranslationManager.translate("settings.preferences.simulationActive", "Active")
-                                color: Theme.primaryColor
+                                color: Theme.primaryTextColor
                                 font.family: Theme.captionFont.family
                                 font.pixelSize: Theme.captionFont.pixelSize
                                 font.bold: true
@@ -1437,7 +1461,7 @@ KeyboardAwareContainer {
                                   && machineTab.scalarPreference("app.simulatorAvailable", false)
                             accessibleName: TranslationManager.translate("settings.machine.simulationMode", "Simulation Mode")
                             onToggled: {
-                                // Save to persistent Settings — takes effect on next launch
+                                // Takes effect on next launch
                                 appPreferenceWrite.submit("simulationMode", checked)
                             }
                         }
@@ -1459,12 +1483,10 @@ KeyboardAwareContainer {
 
             }
 
-                        // Spacer
             Item { Layout.fillWidth: true }
         }
     }
 
-    // Scroll indicator — shows when more content is below
     ScrollDownIndicator {
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
@@ -1472,7 +1494,6 @@ KeyboardAwareContainer {
         flickable: contentFlickable
     }
 
-    // Map Test Popup
     DecenzaDialog {
         id: mapTestPopup
         parent: Overlay.overlay

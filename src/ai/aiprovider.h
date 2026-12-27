@@ -5,14 +5,16 @@
 #include <QObject>
 #include <QString>
 #include <QJsonArray>
+#include <QJsonObject>
 #include <QList>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <QNetworkRequest>
+#include <QUrl>
 #include <functional>
 
 class TranslationManager;
 
-// Abstract base class for AI providers
 class AIProvider : public QObject {
     Q_OBJECT
 
@@ -20,8 +22,7 @@ public:
     enum class Status { Ready, Busy, Error };
     Q_ENUM(Status)
 
-    // One selectable model offered by a provider. `id` is the wire model
-    // string sent to the API; `displayName` is the short label shown in the UI.
+    // `id` is the wire model string; `displayName` is the short UI label.
     struct ModelOption {
         QString id;
         QString displayName;
@@ -30,13 +31,10 @@ public:
     explicit AIProvider(QNetworkAccessManager* networkManager, QObject* parent = nullptr);
     virtual ~AIProvider() = default;
 
-    // Inject the TranslationManager so user-visible error/status strings
-    // localize. Set by AIManager for every provider it owns; until injected,
-    // tr_() returns the English fallback.
     void setTranslationManager(TranslationManager* tm) { m_translationManager = tm; }
 
     virtual QString name() const = 0;
-    virtual QString id() const = 0;  // "openai", "anthropic", "gemini", "openrouter", "ollama"
+    virtual QString id() const = 0;
     virtual QString modelName() const = 0;
     // The catalog display name for modelName(), else modelName() itself.
     virtual QString shortModelName() const;
@@ -48,45 +46,35 @@ public:
     // Empty (Ollama) means a free-form model of the provider's own.
     virtual QList<ModelOption> availableModels() const { return {}; }
 
-    // One-line guidance on the catalog, shown in the app's AI settings and on
-    // the ShotServer page. Empty = no hint.
+    // Shown in the app's AI settings and on the ShotServer page. Empty = no hint.
     virtual QString modelHint() const { return {}; }
 
-    // Running-cost line for one of this provider's models, empty for a model it
-    // does not offer or has no line for. Takes the model explicitly so the
-    // ShotServer page can price the whole catalog up front.
+    // Empty for a model it does not offer or has no line for. Takes the model
+    // explicitly so the ShotServer page can price the whole catalog up front.
     QString costHintFor(const QString& modelId) const;
 
-    // The estimate for whatever model is selected right now.
     QString costHint() const { return costHintFor(modelName()); }
 
     Status status() const { return m_status; }
     void setDiagnosticOperation(const AIOperationLog::Ptr& operation) { m_logOperation = operation; }
 
-    // Main analysis method
     virtual void analyze(const QString& systemPrompt, const QString& userPrompt) = 0;
 
     // One-shot extraction (the recipe wizard's stage-1 bag text). Not advisor
-    // analysis, so a provider that thinks for the advisor keeps thinking off here.
+    // analysis, so thinking stays at the model's minimum here.
     virtual void extract(const QString& systemPrompt, const QString& userPrompt) { analyze(systemPrompt, userPrompt); }
 
-    // Multi-turn conversation method (messages = array of {role, content} objects)
-    virtual void analyzeConversation(const QString& systemPrompt, const QJsonArray& messages);
+    // `messages` is an array of {role, content} objects.
+    virtual void analyzeConversation(const QString& systemPrompt, const QJsonArray& messages) = 0;
 
-    // Server-side URL retrieval (add-recipe-wizard-tea, stage-2 extraction):
-    // analyze() with the provider's web-fetch tool enabled, so the PROVIDER
-    // fetches a URL named in the user prompt — the fallback when the local
-    // page fetch got nothing (JS-rendered shops). Anthropic (web_fetch),
-    // OpenAI (Responses API web_search), and Gemini (url_context) support
-    // it; providers without a server-side fetch tool (Ollama, OpenRouter)
-    // keep the default (unsupported).
+    // Stage-2 extraction (add-recipe-wizard-tea): analyze() with the
+    // provider's server-side fetch tool, so the PROVIDER fetches a URL named
+    // in the user prompt when the local fetch got nothing (JS-rendered shops).
     virtual bool supportsUrlAnalysis() const { return false; }
 
-    // Searching the web is NOT the same capability as fetching a URL the
-    // prompt already names, and only one provider's tool does both. Anthropic's
-    // web_fetch and Gemini's url_context are fetch-only — asked to FIND a page
-    // they answer from memory, which is a hallucinated URL wearing a tool's
-    // credibility. So the search path gets its own tool per provider:
+    // Searching is NOT fetching a URL the prompt names. Anthropic's web_fetch
+    // and Gemini's url_context are fetch-only — asked to FIND a page they
+    // answer from memory with a hallucinated URL. So search gets its own tool:
     // web_search_20250305 (Anthropic), web_search on the Responses API
     // (OpenAI), google_search grounding (Gemini).
     virtual bool supportsWebSearch() const { return false; }
@@ -102,7 +90,6 @@ public:
         emit analysisFailed(tr_("ai.error.urlNotSupported", "URL analysis not supported by this provider"));
     }
 
-    // Test connection
     virtual void testConnection() = 0;
 
 signals:
@@ -143,88 +130,113 @@ protected:
     // does not offer is logged and ignored, so a stale stored value can't break a request.
     void selectCatalogModel(QString& model, const QString& modelId);
 
-    // Map Qt network errors to user-friendly messages (localized via tr_).
-    QString friendlyNetworkError(QNetworkReply* reply) const;
-
-    // Translate a user-visible string via the injected TranslationManager,
-    // falling back to the English source when none is set.
+    // Falls back to the English source when no TranslationManager is set.
     QString tr_(const char* key, const char* fallback) const;
 
-    // Build OpenAI-compatible messages array: system message + conversation messages
     static QJsonArray buildOpenAIMessages(const QString& systemPrompt, const QJsonArray& messages);
+    static QJsonObject userMessage(const QString& text);
 
-    // Retry support: each sendRequest() assigns m_retryFn; each onAnalysisReply() calls tryScheduleRetry()
-    bool tryScheduleRetry(QNetworkReply* reply);  // returns true if retry was scheduled
-
-    // What to do when a reply stops because it hit the output cap.
-    //
-    // A one-shot analysis (analyze/analyzeUrl) is parsed by machine: the caller
-    // reads a trailing fenced `nextShot` JSON block (#1054, parsed by
-    // AIManager::parseStructuredNext), which a cut-off reply has lost. A
-    // half-parsed result is worse than no result, so those paths fail.
-    //
-    // A conversation turn (analyzeConversation) is prose the user reads, so
-    // several thousand useful tokens beat an error — show them with a notice
-    // appended. Each analyze*() sets the policy before sending; the shared
-    // reply handler reads it.
+    // What to do when a reply hits the output cap. A one-shot analysis is
+    // parsed by machine for a trailing fenced `nextShot` block (#1054,
+    // AIManager::parseStructuredNext), which a cut-off reply has lost, so it
+    // fails. A conversation turn is prose, so the partial is shown with a
+    // notice.
     enum class TruncationPolicy { Fail, ShowPartial };
-    TruncationPolicy m_truncationPolicy = TruncationPolicy::Fail;
 
-    // User-visible error for a reply that hit MAX_OUTPUT_TOKENS. Shared across
-    // providers: every one of them can truncate, and the user's remedy is the
-    // same regardless of which API produced it.
+    // Every analyze*() opens with this. False (after emitting
+    // notConfiguredMessage()) when the provider has no key or endpoint.
+    bool beginAnalysis(TruncationPolicy policy);
+    virtual QString notConfiguredMessage() const = 0;
+    // "<Provider> error: %1", for an error the API itself reported.
+    virtual QString apiErrorText(const QString& message) const = 0;
+
+    // Posts an analysis request; a retry resends this same request, with the
+    // key, endpoint and model it was first sent with. Transport errors and a
+    // root-level API error are reported here, so parse never sees either.
+    using ReplyParser = std::function<void(const QJsonObject& root)>;
+    void postAnalysis(const QNetworkRequest& request, const QJsonObject& body, const ReplyParser& parse);
+
+    // For a reply that hit MAX_OUTPUT_TOKENS; the remedy is the same on every API.
     QString truncatedResponseError() const;
 
     // Notice appended to a partial reply under TruncationPolicy::ShowPartial.
     QString truncationNotice() const;
 
-    // Shared exit for "the reply is empty, or was cut off, or both". Returns
-    // true when it has emitted (analysisComplete for an allowed partial,
-    // analysisFailed otherwise) and the caller must return; false when the
-    // reply is fine and the caller should carry on to emit it.
-    //
-    // Factored out because all five providers need identical policy on top of
-    // five different vendor spellings of "why I stopped" — the divergence
-    // belongs in each handler's parsing, not in what we do about it.
+    // Shared exit for an empty or cut-off reply. True when it has emitted
+    // (analysisComplete for an allowed partial, analysisFailed otherwise) and
+    // the caller must return; false when the caller should emit the reply.
     bool dispatchTruncatedOrEmpty(const QString& text, bool truncated,
                                   const QString& emptyMessage);
 
-    // Error bodies can echo prompts and secrets in any field. Log only shape
-    // and byte count; numeric HTTP/network status is carried by the operation.
-    static QString logSafeErrorBody(const QByteArray& body);
-
-    static constexpr int ANALYSIS_TIMEOUT_MS = 60000;   // 60s for cloud AI analysis
-    static constexpr int TEST_TIMEOUT_MS = 15000;        // 15s for connection tests
+    static constexpr int ANALYSIS_TIMEOUT_MS = 60000;
+    static constexpr int TEST_TIMEOUT_MS = 15000;
     static constexpr int MAX_RETRIES = 3;                // max retries for 429/502/503/504
 
-    // Output cap for every analysis request, on every provider.
-    //
-    // Was 1024, which was too tight for the job: a dial-in reply plus the
-    // trailing fenced `nextShot` JSON block (#1054) lands right at that edge,
-    // and no provider inspected its stop/finish reason — so a capped reply was
-    // emitted as if complete, silently missing the JSON block.
-    //
-    // #1691 was the acute form, on Anthropic; the mechanism is recorded once at
-    // disableAnthropicThinking() in aiprovider.cpp rather than restated here.
-    //
-    // Raising the cap is close to free: it is a ceiling, not a reservation —
-    // billing is on tokens actually produced.
+    // Output cap for every analysis request, on every provider. 1024 was too
+    // tight: a dial-in reply plus the `nextShot` block (#1054) lands at that
+    // edge. #1691 was the acute form, on Anthropic (see
+    // minimizeAnthropicThinking() in airequestshape.h). The cap is a ceiling,
+    // not a reservation: billing is on tokens produced.
     static constexpr int MAX_OUTPUT_TOKENS = AIRequestShape::kMaxOutputTokens;
 
     QNetworkAccessManager* m_networkManager = nullptr;
-    TranslationManager* m_translationManager = nullptr;
-    Status m_status = Status::Ready;
-    std::function<void()> m_retryFn;  // set by each sendRequest() to re-send the pending request
-    int m_retryCount = 0;             // reset to 0 before each new analyze() / analyzeConversation() call
-    int m_reqGen = 0;                 // incremented on each new request; guards against stale retry timers
+
+    // The API's own error text: an object carrying `message`, or a plain
+    // string as Ollama sends. Empty when the reply carries none.
+    static QString apiErrorMessage(const QJsonObject& root);
 
 private:
+    QString friendlyNetworkError(QNetworkReply* reply) const;
+    // Error bodies can echo prompts and secrets in any field. Log only shape
+    // and byte count; numeric HTTP/network status is carried by the operation.
+    static QString logSafeErrorBody(const QByteArray& body);
+    bool tryScheduleRetry(QNetworkReply* reply);
     static bool isRetryableHttpStatus(int httpStatus, int retryCount);
     static int computeRetryDelayMs(int retryCount, QNetworkReply* reply);
+
+    TranslationManager* m_translationManager = nullptr;
+    Status m_status = Status::Ready;
+    TruncationPolicy m_truncationPolicy = TruncationPolicy::Fail;
+    std::function<void()> m_retryFn;  // set by postAnalysis() to re-send the pending request
+    int m_retryCount = 0;
+    int m_reqGen = 0;                 // guards against stale retry timers
 };
 
-// OpenAI provider
-class OpenAIProvider : public AIProvider {
+// The four cloud providers: an API key, an optional base URL, and a model from
+// the provider's catalog.
+class CloudAIProvider : public AIProvider {
+    Q_OBJECT
+
+public:
+    QString modelName() const override { return m_model; }
+    bool isConfigured() const override { return !m_apiKey.isEmpty(); }
+
+    void setApiKey(const QString& key) { m_apiKey = key; }
+    // Empty keeps the provider's own host. Tests point it at a canned-response server.
+    void setBaseUrl(const QString& url) { m_baseUrl = url; }
+    void setModel(const QString& modelId) { selectCatalogModel(m_model, modelId); }
+
+protected:
+    CloudAIProvider(QNetworkAccessManager* networkManager, const QString& apiKey, QObject* parent)
+        : AIProvider(networkManager, parent), m_apiKey(apiKey) {}
+
+    // An empty body sends a GET. Gemini answers a bad key with 403, the others
+    // with 401, hence forbiddenMeansBadKey.
+    void sendConnectionTest(QNetworkRequest request, const QJsonObject& body,
+                            const QString& connectedMessage, bool forbiddenMeansBadKey);
+
+    QString m_apiKey;
+    QString m_baseUrl;
+    // Each constructor sets defaultCatalogModel(): this one cannot, since a base
+    // constructor does not see the derived catalog.
+    QString m_model;
+
+private:
+    void reportConnectionTest(QNetworkReply* reply, const QString& connectedMessage,
+                              bool forbiddenMeansBadKey);
+};
+
+class OpenAIProvider : public CloudAIProvider {
     Q_OBJECT
 
 public:
@@ -234,46 +246,32 @@ public:
 
     QString name() const override { return "OpenAI"; }
     QString id() const override { return "openai"; }
-    QString modelName() const override { return m_model; }
-    bool isConfigured() const override { return !m_apiKey.isEmpty(); }
     QList<ModelOption> availableModels() const override;
     QString modelHint() const override;
 
-    void setApiKey(const QString& key) { m_apiKey = key; }
-    // empty → keeps default upstream URL
-    void setBaseUrl(const QString& url) { m_baseUrl = url.endsWith(QLatin1Char('/')) ? url.chopped(1) : url; }
-    void setModel(const QString& modelId) { selectCatalogModel(m_model, modelId); }
-
     void analyze(const QString& systemPrompt, const QString& userPrompt) override;
     void analyzeConversation(const QString& systemPrompt, const QJsonArray& messages) override;
-    // OpenAI web search on the Responses API (chat/completions has no general
-    // web tool): the model can open a specific URL from the prompt via the
-    // tool's open_page action. Uses reasoning effort "low", the lowest
-    // gpt-6.1-sol accepts and so the value valid across the catalog.
+    // Web search on the Responses API (chat/completions has no web tool); it
+    // opens a URL from the prompt via open_page. Reasoning effort "low", the
+    // lowest gpt-6.2-sol accepts and so valid across the catalog.
     bool supportsUrlAnalysis() const override { return true; }
     void analyzeUrl(const QString& systemPrompt, const QString& userPrompt) override;
     bool supportsWebSearch() const override { return true; }
     void searchWeb(const QString& systemPrompt, const QString& userPrompt) override;
     void testConnection() override;
 
-private slots:
-    void onAnalysisReply(QNetworkReply* reply);
-    void onResponsesReply(QNetworkReply* reply);
-    void onTestReply(QNetworkReply* reply);
+protected:
+    QString notConfiguredMessage() const override;
+    QString apiErrorText(const QString& message) const override;
 
 private:
-    void sendRequest(const QJsonObject& requestBody);
-    void sendResponsesRequest(const QJsonObject& requestBody);
-
-    QString m_apiKey;
-    QString m_baseUrl;
-    QString m_model;  // defaultCatalogModel() until the user picks one
-    static constexpr const char* API_URL = "https://api.openai.com/v1/chat/completions";
-    static constexpr const char* RESPONSES_API_URL = "https://api.openai.com/v1/responses";
+    QNetworkRequest request(const QString& path, int timeoutMs) const;
+    void sendChat(const QJsonArray& messages);
+    void onChatReply(const QJsonObject& root);
+    void onResponsesReply(const QJsonObject& root);
 };
 
-// Anthropic provider
-class AnthropicProvider : public AIProvider {
+class AnthropicProvider : public CloudAIProvider {
     Q_OBJECT
 
 public:
@@ -283,53 +281,41 @@ public:
 
     QString name() const override { return "Anthropic"; }
     QString id() const override { return "anthropic"; }
-    QString modelName() const override { return m_model; }
-    bool isConfigured() const override { return !m_apiKey.isEmpty(); }
     QList<ModelOption> availableModels() const override;
     QString modelHint() const override;
-
-    void setApiKey(const QString& key) { m_apiKey = key; }
-    // empty → keeps default upstream URL
-    void setBaseUrl(const QString& url) { m_baseUrl = url.endsWith(QLatin1Char('/')) ? url.chopped(1) : url; }
-    void setModel(const QString& modelId) { selectCatalogModel(m_model, modelId); }
 
     void analyze(const QString& systemPrompt, const QString& userPrompt) override;
     void extract(const QString& systemPrompt, const QString& userPrompt) override;
     void analyzeConversation(const QString& systemPrompt, const QJsonArray& messages) override;
-    // Anthropic web_fetch server tool (web_fetch_20250910): the API fetches
-    // the URL named in the user prompt during the request — no client-side
-    // round trip. URL validation requires the URL to appear in the message,
-    // which the extraction prompt guarantees.
+    // web_fetch_20250910 server tool. It requires the URL to appear in the
+    // message, which the extraction prompt guarantees.
     bool supportsUrlAnalysis() const override { return true; }
     void analyzeUrl(const QString& systemPrompt, const QString& userPrompt) override;
     bool supportsWebSearch() const override { return true; }
     void searchWeb(const QString& systemPrompt, const QString& userPrompt) override;
     void testConnection() override;
 
-private slots:
-    void onAnalysisReply(QNetworkReply* reply);
-    void onTestReply(QNetworkReply* reply);
+protected:
+    QString notConfiguredMessage() const override;
+    QString apiErrorText(const QString& message) const override;
 
 private:
-    void sendOneShot(const QString& systemPrompt, const QString& userPrompt, bool advisor);
+    QNetworkRequest request(int timeoutMs) const;
+    QJsonObject requestBody(const QString& systemPrompt, const QJsonArray& messages,
+                            bool advisorThinking) const;
     // betaFeature sets `anthropic-beta` for a body carrying a beta tool
     // (web_fetch); empty for the GA paths.
     void sendRequest(const QJsonObject& requestBody, const QByteArray& betaFeature = {});
+    void onAnalysisReply(const QJsonObject& root);
     static QJsonArray buildCachedSystemPrompt(const QString& systemPrompt);
 
     // Wrap the first user message's content in a structured block carrying
     // cache_control when its content is a plain string, so follow-up turns on
     // the same shot read the per-shot payload from cache (TTL: ephemeralCache()).
     static QJsonArray messagesWithCachedFirstUser(const QJsonArray& messages);
-
-    QString m_apiKey;
-    QString m_baseUrl;
-    QString m_model;  // defaultCatalogModel() until the user picks one
-    static constexpr const char* API_URL = "https://api.anthropic.com/v1/messages";
 };
 
-// Google Gemini provider
-class GeminiProvider : public AIProvider {
+class GeminiProvider : public CloudAIProvider {
     Q_OBJECT
 
 public:
@@ -339,44 +325,32 @@ public:
 
     QString name() const override { return "Google Gemini"; }
     QString id() const override { return "gemini"; }
-    QString modelName() const override { return m_model; }
-    bool isConfigured() const override { return !m_apiKey.isEmpty(); }
     QList<ModelOption> availableModels() const override;
     QString modelHint() const override;
-
-    void setApiKey(const QString& key) { m_apiKey = key; }
-    // empty → keeps default upstream URL. Matches OpenAI/Anthropic; exists so
-    // the truncation/finish-reason handling is reachable from a test against a
-    // canned-response server (the branch shipped untested and was broken).
-    void setBaseUrl(const QString& url) { m_baseUrl = url.endsWith(QLatin1Char('/')) ? url.chopped(1) : url; }
-    void setModel(const QString& modelId) { selectCatalogModel(m_model, modelId); }
 
     void analyze(const QString& systemPrompt, const QString& userPrompt) override;
     void analyzeConversation(const QString& systemPrompt, const QJsonArray& messages) override;
     // Gemini url_context server tool: the API fetches URLs named in the
-    // prompt during generateContent (supported by every catalog model —
-    // 2.5 and 3.5 families).
+    // prompt during generateContent.
     bool supportsUrlAnalysis() const override { return true; }
     void analyzeUrl(const QString& systemPrompt, const QString& userPrompt) override;
     bool supportsWebSearch() const override { return true; }
     void searchWeb(const QString& systemPrompt, const QString& userPrompt) override;
     void testConnection() override;
 
-private slots:
-    void onAnalysisReply(QNetworkReply* reply);
-    void onTestReply(QNetworkReply* reply);
+protected:
+    QString notConfiguredMessage() const override;
+    QString apiErrorText(const QString& message) const override;
 
 private:
-    void sendRequest(const QJsonObject& requestBody);
-
-    QString m_apiKey;
-    QString m_baseUrl;
-    QString m_model;  // defaultCatalogModel() until the user picks one
-    QString apiUrl() const;
+    QNetworkRequest request(int timeoutMs) const;
+    QJsonObject oneShotBody(const QString& systemPrompt, const QString& userPrompt) const;
+    void sendRequest(QJsonObject requestBody);
+    void onAnalysisReply(const QJsonObject& root);
 };
 
-// OpenRouter provider (multiple models via OpenAI-compatible API)
-class OpenRouterProvider : public AIProvider {
+// Multiple models via an OpenAI-compatible API.
+class OpenRouterProvider : public CloudAIProvider {
     Q_OBJECT
 
 public:
@@ -386,36 +360,23 @@ public:
 
     QString name() const override { return "OpenRouter"; }
     QString id() const override { return "openrouter"; }
-    QString modelName() const override { return m_model; }
-    bool isConfigured() const override { return !m_apiKey.isEmpty(); }
     QList<ModelOption> availableModels() const override;
     QString modelHint() const override;
-
-    void setApiKey(const QString& key) { m_apiKey = key; }
-    void setModel(const QString& modelId) { selectCatalogModel(m_model, modelId); }
-    // empty → keeps default upstream URL. See GeminiProvider::setBaseUrl for
-    // why this exists.
-    void setBaseUrl(const QString& url) { m_baseUrl = url.endsWith(QLatin1Char('/')) ? url.chopped(1) : url; }
 
     void analyze(const QString& systemPrompt, const QString& userPrompt) override;
     void analyzeConversation(const QString& systemPrompt, const QJsonArray& messages) override;
     void testConnection() override;
 
-private slots:
-    void onAnalysisReply(QNetworkReply* reply);
-    void onTestReply(QNetworkReply* reply);
+protected:
+    QString notConfiguredMessage() const override;
+    QString apiErrorText(const QString& message) const override;
 
 private:
-    void sendRequest(const QJsonObject& requestBody);
-    QUrl chatCompletionsUrl() const;
-
-    QString m_apiKey;
-    QString m_baseUrl;
-    QString m_model;  // defaultCatalogModel() until the user picks one
-    static constexpr const char* API_URL = "https://openrouter.ai/api/v1/chat/completions";
+    QNetworkRequest request(int timeoutMs) const;
+    void sendChat(const QJsonArray& messages);
+    void onAnalysisReply(const QJsonObject& root);
 };
 
-// Ollama local LLM provider
 class OllamaProvider : public AIProvider {
     Q_OBJECT
 
@@ -439,21 +400,22 @@ public:
     void analyzeConversation(const QString& systemPrompt, const QJsonArray& messages) override;
     void testConnection() override;
 
-    // Get available models from Ollama
     void refreshModels();
 
 signals:
     void modelsRefreshed(const QStringList& models);
 
-private slots:
-    void onAnalysisReply(QNetworkReply* reply);
-    void onTestReply(QNetworkReply* reply);
-    void onModelsReply(QNetworkReply* reply);
+protected:
+    QString notConfiguredMessage() const override;
+    QString apiErrorText(const QString& message) const override;
 
 private:
-    void sendRequest(const QUrl& url, const QJsonObject& requestBody);
+    QUrl url(const char* path) const;
+    void sendRequest(const char* path, const QJsonObject& requestBody);
+    void onAnalysisReply(const QJsonObject& root);
+    void onModelsReply(QNetworkReply* reply);
 
-    static constexpr int LOCAL_ANALYSIS_TIMEOUT_MS = 120000;  // 120s for local models
+    static constexpr int LOCAL_ANALYSIS_TIMEOUT_MS = 120000;
     QString m_endpoint;
     QString m_model;
 };

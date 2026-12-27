@@ -1,7 +1,6 @@
-// The string-list delegate reads this file's ids (`stringBrowserPage`,
-// `stringListView`); Bound makes them statically resolvable. It declares both injected
-// roles it uses, `model` and `index`, required in the same edit -- without that, Bound
-// stops role injection and every string row renders blank at RUNTIME, silently.
+// The string-list delegate reads `stringBrowserPage` and `stringListView`; Bound makes
+// them resolvable, so it declares `model` and `index` required. Without them every row
+// renders blank at RUNTIME, silently.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -11,9 +10,7 @@ import Decenza
 
 T.Page {
     id: stringBrowserPage
-    // Declarative so it re-evaluates on a language change. This used to be an
-    // imperative assignment in onCompleted/onActivated, which ran once and left
-    // page titles in the previous language until you navigated away and back.
+    // Declarative so it re-evaluates on a language change.
     readonly property string pageTitle: isEnglish ? TranslationManager.translate("stringBrowser.titleCustomizer", "String Customizer") : TranslationManager.translate("stringBrowser.titleBrowser", "Translation Browser")
 
     objectName: "stringBrowserPage"
@@ -130,7 +127,6 @@ T.Page {
         }
     }
 
-    // Grouped string list model
     ListModel {
         id: stringModel
 
@@ -154,12 +150,10 @@ T.Page {
             for (let i = 0; i < groups.length; i++) {
                 let group = groups[i]
 
-                // Filter by mode
-                if (filterMode === 1 && group.isTranslated) continue  // Missing/Uncustomized
-                if (filterMode === 2 && !group.isAiGenerated) continue  // AI Generated
-                if (filterMode === 3 && !group.isTranslated) continue  // Customized (English)
+                if (filterMode === 1 && group.isTranslated) continue
+                if (filterMode === 2 && !group.isAiGenerated) continue
+                if (filterMode === 3 && !group.isTranslated) continue
 
-                // Filter by search
                 if (search && !group.fallback.toLowerCase().includes(search) &&
                     !(group.translation && group.translation.toLowerCase().includes(search)) &&
                     !(group.aiTranslation && group.aiTranslation.toLowerCase().includes(search))) {
@@ -220,7 +214,6 @@ T.Page {
         }
     }
 
-    // Main content area - properly positioned between status bar and bottom bar
     Item {
         id: contentArea
         anchors.fill: parent
@@ -229,7 +222,6 @@ T.Page {
         anchors.leftMargin: Theme.spacingSmall
         anchors.rightMargin: Theme.spacingSmall
 
-        // Header section - hidden when editing
         Column {
             id: headerSection
             anchors.left: parent.left
@@ -279,7 +271,7 @@ T.Page {
                         }
                     }
 
-                    // Clear All AI button (hidden for English)
+                    // Clear All AI button
                     Rectangle {
                         visible: !stringBrowserPage.isEnglish
                         width: Theme.scaled(80)
@@ -297,7 +289,7 @@ T.Page {
                             anchors.centerIn: parent
                             text: TranslationManager.translate("stringBrowser.clearAiButton", "Clear AI")
                             font: Theme.bodyFont
-                            color: Theme.primaryContrastColor
+                            color: Theme.textOnFill(Theme.warningColor)
                             Accessible.ignored: true
                         }
 
@@ -308,7 +300,7 @@ T.Page {
                         }
                     }
 
-                    // AI Translate button (hidden for English)
+                    // AI Translate button
                     Rectangle {
                         visible: !stringBrowserPage.isEnglish
                         width: Theme.scaled(120)
@@ -328,7 +320,7 @@ T.Page {
                             anchors.centerIn: parent
                             text: LanguageService.autoTranslating ? TranslationManager.translate("stringBrowser.translating", "Translating...") : TranslationManager.translate("stringBrowser.aiTranslateButton", "AI Translate")
                             font: Theme.bodyFont
-                            color: Theme.primaryContrastColor
+                            color: Theme.primaryContentColor
                             Accessible.ignored: true
                         }
 
@@ -471,7 +463,7 @@ T.Page {
                                 anchors.centerIn: parent
                                 text: filterChip.modelData.text
                                 font: Theme.labelFont
-                                color: stringModel.filterMode === filterChip.modelData.mode ? Theme.primaryContrastColor : Theme.textColor
+                                color: stringModel.filterMode === filterChip.modelData.mode ? Theme.primaryContentColor : Theme.textColor
                                 Accessible.ignored: true
                             }
 
@@ -496,7 +488,6 @@ T.Page {
             }
         }
 
-        // Column headers - hidden when editing
         Rectangle {
             id: columnHeaders
             anchors.left: parent.left
@@ -508,8 +499,8 @@ T.Page {
             radius: Theme.scaled(4)
             visible: !stringBrowserPage.isEditing
 
-            // Calculate widths to match delegate columns
-            readonly property real headerRowWidth: width - Theme.scaled(16)  // same as delegate rowWidth
+            // Widths match the delegate's columns
+            readonly property real headerRowWidth: width - Theme.scaled(16)
             readonly property real col1Width: stringBrowserPage.isEnglish ? headerRowWidth * 0.5 : headerRowWidth * 0.35
             readonly property real col2Width: headerRowWidth * 0.3
             readonly property real col3Width: stringBrowserPage.isEnglish ? headerRowWidth * 0.5 - Theme.scaled(8) : headerRowWidth * 0.35 - Theme.scaled(8)
@@ -541,7 +532,7 @@ T.Page {
                     font.family: Theme.labelFont.family
                     font.pixelSize: Theme.labelFont.pixelSize
                     font.bold: true
-                    color: Theme.primaryColor
+                    color: Theme.primaryTextColor
                 }
 
                 Text {
@@ -558,7 +549,6 @@ T.Page {
             }
         }
 
-        // String list
         ListView {
             id: stringListView
             anchors.left: parent.left
@@ -586,7 +576,6 @@ T.Page {
             Accessible.description: TranslationManager.translate("stringBrowser.accessible.stringsSwipeToNavigate", "%1 strings. Swipe to navigate, double tap to edit.").replace("%1", stringModel.count)
 
 
-            // Center editing item in visible area (accounting for keyboard)
             function centerOnItem(idx: int, reason: string): void {
                 const centerId = ++stringBrowserPage.diagnosticNextCenterId
                 stringBrowserPage.trace("centerBegin", { centerId: centerId, index: idx, reason: reason })
@@ -616,14 +605,11 @@ T.Page {
                     const visibleHeight = keyboardOverlaps
                         ? Math.max(0, Math.min(height, mapFromItem(null, kbRect.x, kbRect.y).y)) : height
 
-                    // Get item center position in content coordinates
                     var itemCenter = item.y + item.height / 2
 
-                    // Target: put item center at center of visible area
                     var visibleCenter = visibleHeight / 2
                     var targetY = itemCenter - visibleCenter
 
-                    // Clamp to valid range
                     var minY = originY
                     var maxY = Math.max(minY, originY + contentHeight - height)
                     stringBrowserPage.trace("centerAdjustBegin", {
@@ -662,7 +648,6 @@ T.Page {
                 Component.onDestruction: traceRow("rowDestroyed", {})
 
                 width: stringListView.width
-                // Calculate height based on tallest column content
                 height: Math.max(Theme.scaled(48), rowHeight + Theme.scaled(16))
                 Rectangle {
                     anchors.fill: parent
@@ -696,9 +681,8 @@ T.Page {
                         setEditing(false, -1)
                 }
 
-                // Accessibility: announce the English text and translation status.
-                // Grouping, not ListItem: on Wasm a ListItem's NameChanged removes
-                // the nested editor (QTBUG-151770, fixed in 6.12.2).
+                // Grouping, not ListItem: on Wasm a ListItem's NameChanged removes the nested editor
+                // (QTBUG-151770, fixed in 6.12.2).
                 Accessible.role: Accessible.Grouping
                 Accessible.name: {
                     var name = TranslationManager.translate("stringBrowser.accessible.english", "English: ") + delegateRoot.model.fallback + ". "
@@ -725,7 +709,6 @@ T.Page {
                 Accessible.focusable: true
                 Accessible.onPressAction: finalInput.activateEditor()
 
-                // Calculate the row width for column sizing
                 readonly property real rowWidth: width - Theme.scaled(16)  // margins
                 readonly property real col1Width: stringBrowserPage.isEnglish ? rowWidth * 0.5 : rowWidth * 0.35
                 readonly property real col2Width: rowWidth * 0.3
@@ -751,25 +734,21 @@ T.Page {
                 Text {
                     id: measureCol3
                     width: delegateRoot.col3Width - Theme.scaled(8)
-                    // Use live text from TextEdit when editing this row, otherwise model value
                     text: (finalInput.activeFocus ? finalInput.text : delegateRoot.model.translation) || "Tap..."
                     font: Theme.bodyFont
                     wrapMode: Text.Wrap
                     visible: false
                 }
 
-                // Calculate max height needed
                 readonly property real rowHeight: stringBrowserPage.isEnglish
                     ? Math.max(measureCol1.implicitHeight, measureCol3.implicitHeight)
                     : Math.max(measureCol1.implicitHeight, measureCol2.implicitHeight, measureCol3.implicitHeight)
 
-                // Content row
                 Item {
                     id: contentRow
                     anchors.fill: parent
                     anchors.margins: Theme.scaled(8)
 
-                    // English/Default column
                     Text {
                         id: englishText
                         anchors.left: parent.left
@@ -783,7 +762,6 @@ T.Page {
                         verticalAlignment: Text.AlignVCenter
                     }
 
-                    // AI Translation column (hidden for English)
                     Rectangle {
                         id: aiColumn
                         visible: !stringBrowserPage.isEnglish
@@ -808,13 +786,12 @@ T.Page {
                             anchors.margins: Theme.scaled(4)
                             text: delegateRoot.model.aiTranslation || "-"
                             font: Theme.bodyFont
-                            color: delegateRoot.model.aiTranslation ? Theme.primaryColor : Theme.textSecondaryColor
+                            color: delegateRoot.model.aiTranslation ? Theme.primaryTextColor : Theme.textSecondaryColor
                             wrapMode: Text.Wrap
                             verticalAlignment: Text.AlignVCenter
                             opacity: delegateRoot.model.aiTranslation ? 1.0 : 0.5
                         }
 
-                        // Clear AI translation button
                         Item {
                             id: aiClearButton
                             anchors.right: parent.right
@@ -861,7 +838,6 @@ T.Page {
                         }
                     }
 
-                    // Final/Custom column (editable)
                     Rectangle {
                         id: finalColumn
                         anchors.left: stringBrowserPage.isEnglish ? englishText.right : aiColumn.right
@@ -874,7 +850,7 @@ T.Page {
                         border.width: finalInput.activeFocus ? 2 : 0
                         border.color: Theme.successColor
 
-                        // AI indicator badge (not for English)
+                        // AI indicator badge
                         Rectangle {
                             visible: !stringBrowserPage.isEnglish && delegateRoot.model.isAiGenerated
                             anchors.right: parent.right
@@ -891,7 +867,7 @@ T.Page {
                                 text: "AI"
                                 font.pixelSize: Theme.scaled(8)
                                 font.bold: true
-                                color: Theme.primaryContrastColor
+                                color: Theme.primaryContentColor
                             }
                         }
 
@@ -976,7 +952,6 @@ T.Page {
                             }
 
                             Keys.onReturnPressed: function(event) {
-                                // Shift+Enter for newline, Enter alone to confirm
                                 if (event.modifiers & Qt.ShiftModifier) {
                                     event.accepted = false  // Let it insert newline
                                 } else {
@@ -1002,8 +977,7 @@ T.Page {
                             // Focus loss submits the single save request after IME commit.
                             function exitEditing() {
                                 delegateRoot.traceRow("exitEditRequested", {})
-                                // Commit any IME pre-edit text before changing focus; the
-                                // focus-loss handler below is the single save path.
+                                // Commit IME pre-edit text before changing focus.
                                 Keyboard.commit()
                                 Keyboard.hide()
                                 focus = false
@@ -1100,7 +1074,7 @@ T.Page {
                     width: parent.width
                     text: LanguageService.lastTranslatedText || TranslationManager.translate("stringBrowser.starting", "Starting...")
                     font: Theme.labelFont
-                    color: Theme.primaryColor
+                    color: Theme.primaryTextColor
                     horizontalAlignment: Text.AlignHCenter
                     elide: Text.ElideMiddle
                 }
@@ -1142,7 +1116,7 @@ T.Page {
                         anchors.centerIn: parent
                         text: TranslationManager.translate("common.button.cancel", "Cancel")
                         font: Theme.bodyFont
-                        color: Theme.primaryContrastColor
+                        color: Theme.textOnFill(Theme.warningColor)
                         Accessible.ignored: true
                     }
 
@@ -1156,7 +1130,6 @@ T.Page {
         }
     }
 
-    // API Key missing popup
     DecenzaDialog {
         id: apiKeyPopup
         parent: Overlay.overlay
@@ -1187,7 +1160,7 @@ T.Page {
 
             Text {
                 width: parent.width
-                text: TranslationManager.translate("stringBrowser.aiProviderDescription", "To use AI translation, configure an AI provider with a valid API key.\n\nGo to Settings → AI to set up:\n• OpenAI (GPT-4o-mini)\n• Anthropic (Claude)\n• Google (Gemini)\n• Ollama (local)")
+                text: TranslationManager.translate("stringBrowser.aiProviderDescription.v2", "To use AI translation, configure an AI provider with a valid API key.\n\nGo to Settings → AI to set up:\n• OpenAI (GPT)\n• Anthropic (Claude)\n• Google (Gemini)\n• Ollama (local)")
                 font: Theme.bodyFont
                 color: Theme.textColor
                 wrapMode: Text.Wrap
@@ -1240,7 +1213,7 @@ T.Page {
                         anchors.centerIn: parent
                         text: TranslationManager.translate("stringBrowser.goToAiSettings", "Go to AI Settings")
                         font: Theme.bodyFont
-                        color: Theme.primaryContrastColor
+                        color: Theme.primaryContentColor
                         Accessible.ignored: true
                     }
 
@@ -1259,7 +1232,6 @@ T.Page {
         }
     }
 
-    // All translated popup
     DecenzaDialog {
         id: allTranslatedPopup
         parent: Overlay.overlay
@@ -1312,7 +1284,7 @@ T.Page {
                     anchors.centerIn: parent
                     text: TranslationManager.translate("common.button.ok", "OK")
                     font: Theme.bodyFont
-                    color: Theme.primaryContrastColor
+                    color: Theme.textOnFill(Theme.successColor)
                     Accessible.ignored: true
                 }
 
@@ -1325,7 +1297,6 @@ T.Page {
         }
     }
 
-    // Clear AI translations confirmation popup
     DecenzaDialog {
         id: clearAiPopup
         parent: Overlay.overlay
@@ -1409,7 +1380,7 @@ T.Page {
                         anchors.centerIn: parent
                         text: TranslationManager.translate("stringBrowser.clearAllButton", "Clear All")
                         font: Theme.bodyFont
-                        color: Theme.primaryContrastColor
+                        color: Theme.textOnFill(Theme.warningColor)
                         Accessible.ignored: true
                     }
 
@@ -1426,15 +1397,13 @@ T.Page {
         }
     }
 
-    // Bottom bar - anchored to page bottom
     BottomBar {
         id: bottomBar
         title: stringBrowserPage.isEnglish ? TranslationManager.translate("stringBrowser.titleCustomizer", "String Customizer") : TranslationManager.translate("stringBrowser.titleBrowser", "Translation Browser")
         onBackClicked: stringBrowserPage.handleBack()
     }
 
-    // Refusals from TranslationManager reach the user here instead of only the log. Without this
-    // a guarded save looks exactly like a broken button — which is how it was found: an edit was
-    // correctly refused, nothing said so, and the tester had to ask whether the feature worked.
+    // Refusals from TranslationManager reach the user here, not only the log; otherwise a
+    // guarded save looks exactly like a broken button.
     TranslationErrorToast {}
 }

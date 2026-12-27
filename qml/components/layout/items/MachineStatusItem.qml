@@ -5,12 +5,9 @@ import Decenza
 LayoutWidgetItem {
     id: root
 
-    // Per-instance display mode (composable-status-bar): "text" (default, status
-    // dot + text) or "icon" (DE1 icon ahead of the text). Read from stored props.
+    // composable-status-bar: "text" (dot + text) or "icon".
     readonly property string displayMode: (modelData && modelData.displayMode) ? modelData.displayMode : "text"
 
-    // Per-instance color override. "default"/unset keeps the dynamic phase color
-    // (statusColor); a named choice forces a static tint over every phase.
     readonly property string colorChoice: (modelData && modelData.color) ? modelData.color : "default"
     readonly property color readoutColor: WidgetColor.resolve(colorChoice, root.statusColor)
 
@@ -40,6 +37,7 @@ LayoutWidgetItem {
             case MachineState.Phase.Cleaning:            return Theme.accentColor
             case MachineState.Phase.Transport:           return Theme.accentColor
             case MachineState.Phase.SteamPurge:          return Theme.accentColor
+            case MachineState.Phase.PistonPurge:         return Theme.accentColor
             default:                                         return Theme.textSecondaryColor
         }
     }
@@ -63,6 +61,7 @@ LayoutWidgetItem {
             case MachineState.Phase.Cleaning:            return TranslationManager.translate("machineStatus.cleaning", "Cleaning")
             case MachineState.Phase.Transport:           return TranslationManager.translate("machineStatus.transport", "Transport")
             case MachineState.Phase.SteamPurge:          return TranslationManager.translate("machineStatus.steamPurge", "Purging")
+            case MachineState.Phase.PistonPurge:         return TranslationManager.translate("pistonPurge.title", "Piston Purge")
             default:                                         return TranslationManager.translate("machineStatus.unknown", "Unknown")
         }
     }

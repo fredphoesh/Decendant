@@ -1,8 +1,6 @@
-// The two pitcher Repeaters below declare their model roles with `required property`
-// instead of taking them from an injected delegate context, so `steamPage` and the
-// file's other ids resolve statically inside them. See PresetPillRow.qml for the same
-// treatment. This page also names its own root explicitly so bindings do not depend on
-// the StackView creation context.
+// The pitcher Repeaters declare their model roles as `required property`, so the
+// file's ids resolve statically inside them (as in PresetPillRow.qml). The root is
+// named so bindings do not depend on the StackView creation context.
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -17,8 +15,7 @@ import QtCore as QC
 T.Page {
     id: steamPage
     objectName: "steamPage"
-    // suppressShotChart: this page draws its own graph, and the last-shot chart
-    // background would put a second set of curves behind it.
+    // This page draws its own graph; the last-shot chart would add a second set of curves.
     background: ThemedPageBackground { suppressShotChart: true }
 
     property string pageTitle: steamPageTitle.text
@@ -35,12 +32,9 @@ T.Page {
         })
     }
 
-    // Use StackView.onActivated (not Component.onCompleted) so side effects
-    // run when the page is actually shown, not during construction. This
-    // also re-fires on pop-back if the page is ever pushed below another.
-    // Gate selected-preset application and heater-start on !isSteaming so a re-activation
-    // mid-session doesn't clobber the user's in-progress settings or re-issue
-    // a redundant BLE write.
+    // onActivated, not Component.onCompleted, so side effects run when shown (and
+    // again on pop-back). Gated on !isSteaming so a mid-session re-activation does
+    // not clobber in-progress settings or re-issue a BLE write.
     StackView.onActivated: {
         steamPage.syncActiveSafetyWarnings()
         if (openedFromSettingsSearch)
@@ -85,6 +79,8 @@ T.Page {
                     || operation === "steam-select-pitcher"
                     || operation === "steam-adjust-time"
             const settingAction = operation === "set-steam-view-mode"
+                    || operation === "set-milk-target"
+                    || operation === "step-milk-target"
                     || operation === "set-steam-coach-visual"
                     || operation === "set-steam-coach-audio"
                     || operation === "set-steam-graph-trace"
@@ -96,7 +92,7 @@ T.Page {
     }
 
     property bool isSteaming: SteamService.state.isSteaming || AppShell.debugLiveView
-    property int editingPitcherIndex: -1  // For the edit popup
+    property int editingPitcherIndex: -1
     // Weight timing sets the steam time from weighed milk, so a preset Duration is only the fallback.
     readonly property bool weightTimingActive: SteamService.state.milkAutoCaptureEnabled
                                               && currentPitcherRate > 0
@@ -105,8 +101,8 @@ T.Page {
     property string pendingEditorRequestId: ""
     property string pendingEditorOperation: ""
     property string pendingEditorPresetName: ""
-    readonly property bool editorReady: SteamService.ready && !SteamService.busy
-        && pendingEditorRequestId.length === 0
+    readonly property bool saving: SteamService.busy || pendingEditorRequestId.length > 0
+    readonly property bool editorReady: SteamService.ready && !saving
     property bool debugSteamSoftStopped: false
     readonly property bool debugStopPreview: AppShell.debugLiveView && SteamService.state.deviceState !== 5
     readonly property bool steamSoftStopped: debugStopPreview
@@ -239,18 +235,14 @@ T.Page {
                              weightG: value }, preset ? preset.name : "")
     }
 
-    // A real (weighing) scale is present. Keep the policy in one place so each
-    // scale-dependent widget agrees on what readings are usable.
+    // A weighing scale is present. One definition so every scale-dependent widget agrees.
     readonly property bool realScaleConnected: SteamService.state.scaleConnected && !SteamService.state.scaleIsFlowScale
 
-    // Repeater.itemAt() is typed QQuickItem, so reaching the delegate's own `focusTarget`
-    // needs the cast to its declared root type. Kept to this one place rather than
-    // repeated at the sites that need it.
+    // Repeater.itemAt() is typed QQuickItem, so reaching `focusTarget` needs the cast.
     function pitcherFocusTarget(i: int): Item {
-        // Range-checked as well as null-checked: Repeater.count is the MODEL size and is
-        // emitted before the delegates exist (regenerate() returns early until
-        // componentComplete(), qquickrepeater.cpp:434-438), so `count > 0` with a null
-        // itemAt() is normal while a creation-time binding first evaluates.
+        // Repeater.count is the MODEL size and is emitted before the delegates exist
+        // (regenerate() returns early until componentComplete(), qquickrepeater.cpp:434-438),
+        // so `count > 0` with a null itemAt() is normal during creation.
         if (i < 0 || i >= pitcherRepeater.count) return null
         var it = pitcherRepeater.itemAt(i) as RepeaterDelegateItem
         return it ? it.focusTarget : null
@@ -262,36 +254,74 @@ T.Page {
             target.forceActiveFocus()
     }
 
-    // Check if steam heater needs heating
     readonly property real currentSteamTemp: SteamService.state.steamTemperatureActual
     // Resolved state, not the measured temperature — a boiler that was switched
     // off minutes ago still reads hot on its way down.
     readonly property bool steamHeaterOff: !SteamService.state.steamHeaterOn
     readonly property string heaterOffLabel: SteamLabels.offReadout
-    // The bare current-temperature readout, and the "current / target" pair.
     readonly property string currentSteamTempText:
         SteamLabels.temperatureText(steamPage.steamHeaterOff, steamPage.currentSteamTemp)
     readonly property string steamTempPairText:
         SteamLabels.temperaturePairText(steamPage.steamHeaterOff,
                                         steamPage.currentSteamTemp, steamPage.targetSteamTemp)
     readonly property real targetSteamTemp: SteamService.state.steamTemperature
-    // A cold boiler nobody asked to heat is not "heating up". Without the
-    // steamHeaterOff term this banner animated "Heating steam..." over a
-    // progress bar climbing towards a target that was never commanded — on the
-    // same row whose right-hand readout said "Off".
+    // A cold boiler nobody asked to heat is not "heating up": without steamHeaterOff
+    // the banner climbs towards a target that was never commanded.
     readonly property bool isHeatingUp: !isSteaming && !steamHeaterOff
                                         && currentSteamTemp < (targetSteamTemp - 5)  // 5°C tolerance
 
-    // Check if DE1 is in Steam state but still heating (FinalHeating/Heating substate)
-    // DE1::State::Steam = 5
+    // DE1::State::Steam = 5, still in a heating substate
     readonly property bool isSteamHeating: SteamService.state.deviceState === 5 && !isSteaming
 
-    // Check if DE1 is in Puffing state (waiting for user to press STOP or auto-flush)
-    // DE1::SubState::Puffing = 20
+    // DE1::SubState::Puffing = 20: waiting for STOP or auto-flush
     readonly property bool isPuffing: SteamService.state.deviceState === 5 && SteamService.state.deviceSubState === 20
 
-    // Reads steamPitcherPresets so the binding also re-evaluates when the
-    // preset list itself is edited, not only on a selection change.
+    // True while a milk probe reads. Nothing here asks which machine it is.
+    readonly property bool milkProbePresent: SteamService.state.milkProbePresent
+    // The milk temperature ends the steam, not the time.
+    readonly property bool milkStopActive: SteamService.state.milkStopActive
+
+    function milkText(celsius) {
+        return TranslationManager.translate("steam.milk.temperature", "Milk %1")
+            .arg(Theme.formatTemperature(celsius, 0))
+    }
+
+    function requestMilkTarget(celsius) {
+        SteamService.request("set-milk-target",
+            { value: celsius, expectedValue: SteamService.state.milkTargetC }, "")
+    }
+
+    // The live view's -/+ buttons move whatever will end the steam.
+    function adjustSteamEnd(direction) {
+        // A debug live preview must not dispatch a machine operation.
+        if (AppShell.debugLiveView && !SteamService.state.isSteaming)
+            return
+        // Both send a step: quick taps in the web client outrun the value it shows.
+        if (milkStopActive)
+            SteamService.request("step-milk-target", { delta: Theme.displayToCDelta(direction) }, "")
+        else
+            requestPageAction("steam-adjust-time", { delta: 5 * direction })
+    }
+
+    // Shared by the timer and chart views.
+    readonly property bool flushCountdownShown: isPuffing && SteamService.state.steamAutoFlushCountdown > 0
+    readonly property string elapsedText: SteamService.state.shotTime.toFixed(1) + "s"
+    readonly property string liveProgressText: {
+        if (isSteamHeating)
+            return steamTempPairText
+        if (flushCountdownShown)
+            return SteamService.state.steamAutoFlushCountdown.toFixed(1) + "s / " + SteamService.state.steamAutoFlushSeconds + "s"
+        if (milkStopActive)
+            return SteamLabels.temperaturePairText(false, SteamService.state.milkTemperatureC,
+                                                   SteamService.state.milkTargetC)
+        return elapsedText + " / " + SteamService.state.steamTimeout + "s"
+    }
+    // Shown only with a probe: whichever of time and milk temperature the line above leaves out.
+    readonly property string liveMilkDetailText:
+        milkStopActive && !isSteamHeating && !flushCountdownShown
+            ? elapsedText : milkText(SteamService.state.milkTemperatureC)
+
+    // Reads steamPitcherPresets so the binding re-evaluates when the list is edited.
     readonly property var currentPitcher: {
         var _list = SteamService.state.steamPitcherPresets
         return SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher) || ({})
@@ -304,55 +334,30 @@ T.Page {
     readonly property real maxEnteredRate: 2.0
     readonly property string currentPitcherName: currentPitcherDisabled ? "" : (currentPitcher.name ?? "")
 
-    // PreparationController applies steam timing and preset reset once per host phase
-    // transition. This page owns only its transient warnings and presentation state.
+    // PreparationController applies steam timing and preset reset per phase
+    // transition; this page owns only transient warnings and presentation state.
     onIsSteamingChanged: {
         if (isSteaming) {
             debugSteamSoftStopped = false
-            // Same for the post-session modal warning. A new session takes
-            // precedence; the dialog's onClosed checks isSteaming and skips
-            // the navigation back to idle so we stay on the steam page.
+            // A new session closes the post-session warning; its onClosed checks
+            // isSteaming and skips the navigation back to idle.
             if (steamWarningDialog.opened) {
                 steamWarningDialog.close()
             }
         }
     }
 
-    // Helper to format flow as readable value (handles undefined/NaN)
-    // Steam flow is stored as 0.01 ml/s units (e.g., 150 = 1.5 ml/s)
+    // Steam flow is stored in 0.01 ml/s units (150 = 1.5 ml/s)
     function flowToDisplay(flow) {
         if (flow === undefined || flow === null || isNaN(flow)) {
-            return "1.50"  // Default
+            return "1.50"
         }
         return (flow / 100).toFixed(2)
     }
 
-    // Get current pitcher's values with defaults. "Off" (disabled) presets
-    // don't carry duration/flow, so fall back to the global values so the
-    // sliders don't jump when the user switches to an Off preset.
-    function getCurrentPitcherDuration() {
-        var preset = SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher)
-        if (!preset || preset.disabled) return SteamService.state.steamTimeout ?? 30
-        return preset.duration
-    }
-
-    function getCurrentPitcherFlow() {
-        var preset = SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher)
-        if (!preset || preset.disabled) return SteamService.state.steamFlow ?? 150
-        return (preset.flow !== undefined) ? preset.flow : 150
-    }
-
-    function getCurrentPitcherName() {
-        return SteamLabels.pitcherName(
-            SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher))
-    }
-
     // --- Live-view action row focus targets ----------------------------------
-    // The action row holds only the headless Stop button (GHC machines stop from
-    // the physical button, so the row is empty there). Every tab/backtab handler
-    // that enters the row asks here for the button that is actually showing, so the
-    // choice lives once instead of being repeated at each call site. Both return
-    // null when the row is empty; callers fall back.
+    // The row holds only the headless Stop button (empty on GHC machines, which stop
+    // from the physical button). Both return null when the row is empty.
     function firstLiveActionButton() {
         if (steamStopButton.visible) return steamStopButton
         return null
@@ -363,10 +368,8 @@ T.Page {
         return null
     }
 
-    // An "Off" preset's pill is hidden while steaming, and KeyNavigation silently
-    // refuses to focus an invisible target — Tab then does nothing at all, because
-    // the pills navigate via Keys handlers and so offer no chain to fall through to.
-    // Never target a pill by raw index; ask for one that is actually showing.
+    // An "Off" pill is hidden while steaming, and KeyNavigation silently refuses an
+    // invisible target, so Tab would do nothing. Never target a pill by raw index.
     function firstVisiblePresetPill() {
         for (let i = 0; i < livePresetRepeater.count; i++) {
             let pill = livePresetRepeater.itemAt(i)
@@ -386,21 +389,14 @@ T.Page {
 
 
     // What follows the preset pills going forward. The timer view leads into the
-    // -5s/+5s pair (which hide during heating and puffing, leaving the flow slider
-    // as the first stop); the chart view has neither, so focus goes straight to the
-    // action row. Without this the pills jumped over the whole timer column and the
-    // -5s/+5s buttons were reachable only by Shift+Tab.
+    // -5s/+5s pair (hidden during heating and puffing, leaving the flow slider);
+    // the chart view has neither, so focus goes to the action row.
     function firstLiveControlAfterPresets() {
         if (steamViewMode === "timer")
             return decreaseTimeBtn.visible ? decreaseTimeBtn : steamingFlowSlider
         return firstLiveActionButton()
     }
 
-    // Weighing an empty pitcher stores the reading straight away and confirms with a
-    // toast — the value also appears in the pitcher-weight field, so no dialog is
-    // needed. (The old confirm dialog rendered white-on-white in dark themes and just
-    // added friction.) The button's accessible name and the toast carry the "empty
-    // pitcher" wording that the confirm used to state.
     function showPitcherToast(message, isError) {
         pitcherToast.show(message, isError === true)
         if (AccessibilityManager.enabled)
@@ -408,7 +404,7 @@ T.Page {
     }
     StatusToast { id: pitcherToast; parent: Overlay.overlay; durationMs: 2500 }
 
-    // Steam view mode: "timer" (default) or "chart".
+    // "timer" or "chart"
     readonly property string steamViewMode: SteamService.state.steamViewMode
 
     function toggleSteamView() {
@@ -416,11 +412,9 @@ T.Page {
         SteamService.request("set-steam-view-mode", { value: next, expectedValue: steamViewMode }, "")
     }
 
-    // Live safety warning banner. Restore it from the tracker's active state on
-    // activation and snapshot changes; the live signals only prompt a refresh.
-    // Each warning is latched once per steam session, so dismissal is session-scoped.
-    // (The three other SteamService signals handled below are
-    // post-session modal dialogs, not this banner.)
+    // Live safety warning banner, restored from the tracker's active state on
+    // activation and snapshot changes. Each warning latches once per steam session,
+    // so dismissal is session-scoped.
     property string warningText: ""
     property bool warningVisible: false
     property string warningSessionId: ""
@@ -475,9 +469,9 @@ T.Page {
         warningVisible = false
     }
 
-    // Switch controls update their own checked value on activation. Re-evaluate
-    // these host-backed bindings immediately after dispatch so a browser toggle
-    // stays at the confirmed value until the next session snapshot arrives.
+    // A Switch sets its own checked value on activation; toggling a refresh flag
+    // re-evaluates these bindings so a browser toggle stays at the confirmed value
+    // until the next snapshot arrives.
     property bool coachVisualBindingRefresh: false
     property bool coachAudioBindingRefresh: false
     readonly property bool coachVisualChecked: {
@@ -491,7 +485,6 @@ T.Page {
         return SteamService.state.steamCoachAudioEnabled
     }
 
-    // Warning connections
     Connections {
         target: SteamService
 
@@ -524,17 +517,12 @@ T.Page {
         function onActiveWarningSessionIdChanged() { steamPage.syncActiveSafetyWarnings() }
     }
 
-    // The three SteamService post-session signals above fire after the
-    // session ends, which is the same moment main.qml's completion overlay is
-    // counting down to navigate back to idle (#1302). If we let that timer
-    // navigate, the dialog gets destroyed mid-display along with this page.
-    // Suspend the completion overlay and let Dialog.onClosed drive the
-    // navigation once the user acknowledges the warning.
+    // The post-session signals fire while main.qml's completion overlay counts down
+    // to idle, which would destroy the dialog with this page (#1302); suspend it and
+    // let Dialog.onClosed navigate.
     //
-    // checkTrend() can emit both the pressure and the temperature trend warning
-    // in the same call. Dialog.open() on an already-open Dialog is a no-op, so
-    // simply setting warningMessage would silently drop the second message —
-    // concatenate instead so the user sees every warning that was emitted.
+    // checkTrend() can emit two warnings in one call, and open() on an open Dialog is
+    // a no-op, so concatenate rather than drop the second.
     function openPostSessionWarning(msg) {
         if (steamWarningDialog.opened) {
             if (steamWarningDialog.warningMessage.indexOf(msg) < 0) {
@@ -547,7 +535,6 @@ T.Page {
         steamWarningDialog.open()
     }
 
-    // Post-session warning dialog
     DecenzaDialog {
         id: steamWarningDialog
         property string warningMessage: ""
@@ -559,9 +546,7 @@ T.Page {
         padding: Theme.spacingMedium
         onOpened: warningOkButton.forceActiveFocus()
         onClosed: {
-            // If a new session started while the dialog was up (user hit the
-            // hardware GHC button while still acknowledging the prior session's
-            // warning), don't navigate to idle — they're steaming again.
+            // A new session (GHC button) started while the dialog was up.
             if (steamPage.isSteaming) return
             AppShell.completionFinishRequested()
         }
@@ -599,12 +584,10 @@ T.Page {
         anchors.fill: parent
         anchors.margins: Theme.standardMargin
         anchors.topMargin: Theme.pageTopMargin
-        anchors.bottomMargin: Theme.pageTopMargin  // Space for bottom bar
+        anchors.bottomMargin: Theme.pageTopMargin
         spacing: Theme.scaled(15)
 
-        // === STEAMING VIEW ===
-        // Also shown during steam heating (DE1 in Steam state but FinalHeating substate)
-        // Stay visible during soft-stop (waiting for purge) and Puffing (auto-flush countdown)
+        // === STEAMING VIEW === (also heating, soft-stop and puffing)
         ColumnLayout {
             visible: steamPage.isSteaming || steamPage.steamSoftStopped || steamPage.isSteamHeating || steamPage.isPuffing
             Layout.fillWidth: true
@@ -618,7 +601,7 @@ T.Page {
 
                 Item { Layout.fillWidth: true }
 
-                // Preset pills for quick switching during steaming
+                // Preset pills
                 Row {
                     spacing: Theme.scaled(8)
 
@@ -635,8 +618,7 @@ T.Page {
                             readonly property bool pitcherDisabled: livePitcherPill.modelData.disabled === true
                             readonly property bool pitcherSelected: SteamLabels.pitcherIsSelected(livePitcherPill.index)
 
-                            // Hide "Off" presets from the mid-session preset row — there's no
-                            // meaningful action when tapped mid-steam, so don't show the pill.
+                            // An "Off" pill has no meaningful action mid-steam.
                             visible: !(steamPage.isSteaming && livePitcherPill.pitcherDisabled)
 
                             width: livePitcherText.implicitWidth + 24
@@ -666,8 +648,7 @@ T.Page {
 
                             Keys.onReturnPressed: function(event) { livePitcherMa.clicked(null); event.accepted = true }
                             Keys.onSpacePressed:  function(event) { livePitcherMa.clicked(null); event.accepted = true }
-                            // Step over hidden ("Off") pills the same way Tab does, rather
-                            // than parking focus on one the user cannot see.
+                            // Step over hidden ("Off") pills, as Tab does.
                             Keys.onLeftPressed: function(event) {
                                 for (let i = livePitcherPill.index - 1; i >= 0; i--) {
                                     let prior = livePresetRepeater.itemAt(i)
@@ -716,7 +697,7 @@ T.Page {
                                 anchors.centerIn: parent
                                 text: SteamLabels.pitcherName(livePitcherPill.modelData)
                                 color: livePitcherPill.pitcherSelected
-                                    ? Theme.primaryContrastColor
+                                    ? Theme.textOnFill(livePitcherPill.color)
                                     : (livePitcherPill.pitcherDisabled ? Theme.textSecondaryColor : Theme.textColor)
                                 font: Theme.bodyFont
                                 Accessible.ignored: true
@@ -726,17 +707,12 @@ T.Page {
                                 id: livePitcherMa
                                 anchors.fill: parent
                                 onClicked: {
-                                    // Off pills are hidden during steaming (visible binding
-                                    // above), so ignore any tap that slips through mid-session.
                                     if (steamPage.isSteaming && livePitcherPill.pitcherDisabled) return
-                                    // A debug live preview is presentation only. Do not let
-                                    // it dispatch a machine operation while the real machine
-                                    // is idle or in another phase.
+                                    // A debug live preview must not dispatch a machine operation.
                                     if (AppShell.debugLiveView
                                             && !SteamService.state.isSteaming)
                                         return
                                     steamPage.requestPageAction("steam-select-pitcher", { index: livePitcherPill.index })
-                                    steamingFlowSlider.value = Qt.binding(function() { return SteamService.state.steamFlow })
                                 }
                             }
                         }
@@ -745,7 +721,6 @@ T.Page {
 
                 Item { Layout.fillWidth: true }
 
-                // View toggle button (graph/timer)
                 Rectangle {
                     id: viewToggleBtn
                     Layout.preferredWidth: Theme.scaled(44)
@@ -801,7 +776,6 @@ T.Page {
                 }
             }
 
-            // Warning banner (live warnings during steaming). Tap to dismiss.
             Rectangle {
                 id: warningBanner
                 Layout.fillWidth: true
@@ -810,8 +784,7 @@ T.Page {
                 radius: Theme.cardRadius
                 color: Theme.errorColor
 
-                // Composed banner text — a single translatable template so
-                // translators control word order relative to the warning.
+                // One template so translators control word order.
                 readonly property string composedText: TranslationManager.translate(
                     "steam.warning.withTapHint", "%1  (tap to dismiss)").arg(steamPage.warningText)
 
@@ -820,7 +793,7 @@ T.Page {
                     anchors.centerIn: parent
                     width: parent.width - Theme.spacingMedium * 2
                     text: warningBanner.composedText
-                    color: Theme.primaryContrastColor
+                    color: Theme.textOnFill(Theme.errorColor)
                     font: Theme.bodyFont
                     horizontalAlignment: Text.AlignHCenter
                     wrapMode: Text.WordWrap
@@ -835,13 +808,9 @@ T.Page {
                 }
             }
 
-            // Live during-steam coaching cues (stretch -> roll -> almost -> done).
-            // In-layout right below the warning banner slot — between the preset
-            // pills and the countdown — so it never overlaps other content. It
-            // self-hides when no cue is active (visible tracks its fade), so it
-            // takes no space most of the time. Purely visual, gated on its own
-            // opt-in; voice is the coach service's job (separate
-            // steamCoachAudioEnabled setting).
+            // Coaching cues (stretch -> roll -> almost -> done), in-layout so they never
+            // overlap; self-hides when no cue is active. Visual only: voice is the coach
+            // service's, under steamCoachAudioEnabled.
             LiveCoachingBanner {
                 Layout.fillWidth: true
                 Layout.preferredHeight: implicitHeight
@@ -858,7 +827,7 @@ T.Page {
 
             Item { Layout.fillHeight: true }
 
-            // Timer with target and adjustment buttons
+            // Timer with adjustment buttons
             Column {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: Theme.scaled(8)
@@ -867,56 +836,48 @@ T.Page {
                     anchors.horizontalCenter: parent.horizontalCenter
                     spacing: Theme.spacingMedium
 
-                    // Hidden during heating and puffing
                     LiveAdjustButton {
                         id: decreaseTimeBtn
                         visible: !steamPage.isSteamHeating && !steamPage.isPuffing
-                        text: TranslationManager.translate("steam.button.subtract5", "-5 s")
-                        accessibleName: TranslationManager.translate("steam.decreaseTime", "Decrease steam time by 5 seconds")
+                        text: steamPage.milkStopActive
+                            ? TranslationManager.translate("steam.button.subtractDegree", "-1°")
+                            : TranslationManager.translate("steam.button.subtract5", "-5 s")
+                        accessibleName: steamPage.milkStopActive
+                            ? TranslationManager.translate("steam.decreaseMilkTarget", "Decrease milk temperature target by 1 degree")
+                            : TranslationManager.translate("steam.decreaseTime", "Decrease steam time by 5 seconds")
                         KeyNavigation.tab: increaseTimeBtn
-                        // Back to the pills, closing the loop. This used to point at the
-                        // flow slider, which sits AFTER this button going forward, so the
-                        // chain doubled back on itself and never reached the pills.
                         KeyNavigation.backtab: steamPage.lastVisiblePresetPill() ?? steamingFlowSlider
-                        enabled: !SteamService.busy
-                        onClicked: {
-                            if (AppShell.debugLiveView && !SteamService.state.isSteaming)
-                                return
-                            steamPage.requestPageAction("steam-adjust-time", { delta: -5 })
-                        }
+                        onClicked: steamPage.adjustSteamEnd(-1)
                     }
 
                     Text {
                         id: steamProgressText
-                        // Show temperature during heating, countdown during puffing, time during steaming
-                        text: {
-                            if (steamPage.isSteamHeating) {
-                                return steamPage.steamTempPairText
-                            } else if (steamPage.isPuffing && SteamService.state.steamAutoFlushCountdown > 0) {
-                                return SteamService.state.steamAutoFlushCountdown.toFixed(1) + "s / " + SteamService.state.steamAutoFlushSeconds + "s"
-                            } else {
-                                return SteamService.state.shotTime.toFixed(1) + "s / " + SteamService.state.steamTimeout + "s"
-                            }
-                        }
+                        text: steamPage.liveProgressText
                         color: Theme.textColor
                         font: Theme.timerFont
                     }
 
-                    // Hidden during heating and puffing
                     LiveAdjustButton {
                         id: increaseTimeBtn
                         visible: !steamPage.isSteamHeating && !steamPage.isPuffing
-                        text: TranslationManager.translate("steam.button.add5", "+5 s")
-                        accessibleName: TranslationManager.translate("steam.increaseTime", "Increase steam time by 5 seconds")
+                        text: steamPage.milkStopActive
+                            ? TranslationManager.translate("steam.button.addDegree", "+1°")
+                            : TranslationManager.translate("steam.button.add5", "+5 s")
+                        accessibleName: steamPage.milkStopActive
+                            ? TranslationManager.translate("steam.increaseMilkTarget", "Increase milk temperature target by 1 degree")
+                            : TranslationManager.translate("steam.increaseTime", "Increase steam time by 5 seconds")
                         KeyNavigation.tab: steamingFlowSlider
                         KeyNavigation.backtab: decreaseTimeBtn
-                        enabled: !SteamService.busy
-                        onClicked: {
-                            if (AppShell.debugLiveView && !SteamService.state.isSteaming)
-                                return
-                            steamPage.requestPageAction("steam-adjust-time", { delta: 5 })
-                        }
+                        onClicked: steamPage.adjustSteamEnd(1)
                     }
+                }
+
+                Text {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    visible: steamPage.milkProbePresent
+                    text: steamPage.liveMilkDetailText
+                    color: Theme.textSecondaryColor
+                    font: Theme.subtitleFont
                 }
 
                 // Progress bar
@@ -928,13 +889,13 @@ T.Page {
                     color: Theme.surfaceColor
 
                     Rectangle {
-                        // Show temperature progress during heating, countdown during puffing, time during steaming
                         width: {
                             if (steamPage.isSteamHeating) {
                                 return parent.width * Math.min(1, steamPage.currentSteamTemp / steamPage.targetSteamTemp)
                             } else if (steamPage.isPuffing && SteamService.state.steamAutoFlushSeconds > 0) {
-                                // Countdown: progress goes from full to empty
                                 return parent.width * Math.min(1, SteamService.state.steamAutoFlushCountdown / SteamService.state.steamAutoFlushSeconds)
+                            } else if (steamPage.milkStopActive) {
+                                return parent.width * Math.min(1, SteamService.state.milkTemperatureC / SteamService.state.milkTargetC)
                             } else {
                                 return parent.width * Math.min(1, SteamService.state.shotTime / SteamService.state.steamTimeout)
                             }
@@ -966,7 +927,8 @@ T.Page {
 
                 ValueInput {
                     id: steamingFlowSlider
-                    enabled: steamPage.editorReady
+                    enabled: SteamService.ready
+                    saving: steamPage.saving
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.scaled(80)
                     from: 40
@@ -974,34 +936,21 @@ T.Page {
                     stepSize: 5
                     decimals: 0
                     value: SteamService.state.steamFlow
-                    displayText: steamPage.flowToDisplay(value)
+                    displayText: steamPage.flowToDisplay(effectiveValue)
                     accessibleName: TranslationManager.translate("steam.label.steamFlow", "Steam Flow")
                     KeyNavigation.tab: steamPage.firstLiveActionButton()
                                        ?? steamPage.firstVisiblePresetPill()
                                        ?? steamingFlowSlider
-                    // +5s hides during heating and puffing; fall back to the pills rather
-                    // than at an invisible target, which KeyNavigation refuses to focus.
+                    // KeyNavigation refuses an invisible target, and +5s hides during
+                    // heating and puffing.
                     KeyNavigation.backtab: increaseTimeBtn.visible
                                            ? increaseTimeBtn
                                            : (steamPage.lastVisiblePresetPill() ?? steamingFlowSlider)
-                    // BLE write deferred to commit (PR Kulitorum/Decenza#782 pattern): the drag
-                    // updates the local value and the pitcher record, and only
-                    // the commit writes MMR.
-                    //
-                    // This used to say the single commit-time write was
-                    // "reliable because setSteamFlowImmediate routes through
-                    // writeMMRVerified — write, read-back, retry on mismatch".
-                    // That mechanism is gone (it cost a second a005 write plus
-                    // a retry ladder on the link whose failures were the only
-                    // reason to want it, and neither de1app nor decaid verifies
-                    // an MMR write at all). What holds the single write up now
-                    // is narrower and worth stating plainly: on-device testing
-                    // across many slider drags recorded zero retries needed,
-                    // and a write that IS abandoned after its retries now drops
-                    // its dedup-cache entry (DE1Device::onWriteAbandoned), so
-                    // the next commit of the same value is actually re-sent
-                    // rather than skipped as unchanged. A lost write costs one
-                    // more commit, not a stuck setting.
+                    // BLE write deferred to commit (PR Kulitorum/Decenza#782 pattern); only the
+                    // commit writes MMR, unverified (neither de1app nor decaid verifies one).
+                    // On-device testing across many slider drags needed zero retries, and an
+                    // abandoned write drops its dedup-cache entry (DE1Device::onWriteAbandoned),
+                    // so the next commit re-sends: a lost write costs one more commit.
                     onValueCommitted: function(newValue) { steamPage.requestCurrentPresetFlow(newValue) }
                 }
 
@@ -1035,16 +984,16 @@ T.Page {
                     spacing: Theme.spacingLarge
 
                     Text {
-                        text: {
-                            if (steamPage.isSteamHeating) {
-                                return steamPage.steamTempPairText
-                            } else if (steamPage.isPuffing && SteamService.state.steamAutoFlushCountdown > 0) {
-                                return SteamService.state.steamAutoFlushCountdown.toFixed(1) + "s / " + SteamService.state.steamAutoFlushSeconds + "s"
-                            } else {
-                                return SteamService.state.shotTime.toFixed(1) + "s / " + SteamService.state.steamTimeout + "s"
-                            }
-                        }
+                        text: steamPage.liveProgressText
                         color: Theme.textColor
+                        font: Theme.subtitleFont
+                        Accessible.ignored: true
+                    }
+
+                    Text {
+                        visible: steamPage.milkProbePresent
+                        text: steamPage.liveMilkDetailText
+                        color: Theme.textSecondaryColor
                         font: Theme.subtitleFont
                         Accessible.ignored: true
                     }
@@ -1065,51 +1014,41 @@ T.Page {
                 }
             }
 
-            // The action row holds only the headless Stop button. On machines with a
-            // group-head controller (GHC) steam is stopped from the physical button, so
-            // there is no on-screen stop control here. This view has no Flickable — the
-            // only one on the page wraps the settings editor — so content past the bottom
-            // edge clips instead of scrolling. The row sits outside the timer/chart view
-            // switch, so Stop is available in both views.
+            // This view has no Flickable (the page's only one wraps the settings editor),
+            // so content past the bottom edge clips. The row sits outside the timer/chart
+            // switch so Stop is in both views.
             RowLayout {
                 id: liveActionRow
                 Layout.alignment: Qt.AlignHCenter
-                // Only the headless Stop button lives here, so the row is shown exactly
-                // when that button is. Mirrors the child's own condition rather than
-                // reading its `.visible`: an EFFECTIVE-visibility read would latch the row
-                // off permanently the first time it existed while hidden and never re-arm.
+                // Mirrors the child's condition rather than reading its `.visible`: an
+                // EFFECTIVE-visibility read would latch the row off permanently the first
+                // time it existed while hidden.
                 visible: SteamService.state.isHeadless
                 spacing: Theme.spacingMedium
 
-                // Defines the Stop button box size.
                 readonly property int buttonWidth: Theme.scaled(200)
                 readonly property int buttonHeight: Theme.scaled(60)
 
-            // Stop button for headless machines.
-            // When SteamService.state.steamTwoTapStop is on (default off), behaves as a
-            // two-stage button: first tap soft-stops, second tap purges.
-            // When off, a single tap stops and triggers the hose purge.
+            // With steamTwoTapStop on, the first tap soft-stops and the second purges;
+            // otherwise one tap stops and purges.
             Rectangle {
                 id: steamStopButton
                 Layout.preferredWidth: liveActionRow.buttonWidth
                 Layout.preferredHeight: liveActionRow.buttonHeight
                 visible: SteamService.state.isHeadless
                 radius: Theme.cardRadius
-                color: stopTapHandler.isPressed
-                    ? Qt.darker((steamPage.steamSoftStopped && SteamService.state.steamTwoTapStop) ? Theme.primaryColor : Theme.errorColor, 1.2)
-                    : ((steamPage.steamSoftStopped && SteamService.state.steamTwoTapStop) ? Theme.primaryColor : Theme.errorColor)
+                readonly property bool isPurge: steamPage.steamSoftStopped && SteamService.state.steamTwoTapStop
+                readonly property color baseFill: isPurge ? Theme.primaryColor : Theme.errorColor
+                color: stopTapHandler.isPressed ? Qt.darker(baseFill, 1.2) : baseFill
                 border.color: Theme.primaryContrastColor
                 border.width: Theme.scaled(2)
 
                 activeFocusOnTab: true
-                // stopTapHandler carries role/name/focusable, so this Rectangle must step
-                // out of the accessibility tree rather than sit in it unnamed.
+                // stopTapHandler carries role/name/focusable.
                 Accessible.ignored: true
                 Keys.onReturnPressed: function(event) { stopTapHandler.accessibleClicked(); event.accepted = true }
                 Keys.onSpacePressed:  function(event) { stopTapHandler.accessibleClicked(); event.accepted = true }
-                // Only swallow the key when there is somewhere to send focus. Accepting
-                // it unconditionally traps focus on this button when no preset pill
-                // exists to receive it.
+                // Accepting unconditionally would trap focus here when no pill exists.
                 Keys.onTabPressed: function(event) {
                     var next = steamPage.firstVisiblePresetPill()
                     if (next) {
@@ -1118,12 +1057,7 @@ T.Page {
                     }
                 }
                 Keys.onBacktabPressed: function(event) {
-                    // Mirror the forward path into this button. In timer view the flow
-                    // slider (and the -5s/+5s pair before it) precede Stop, so reversing
-                    // out of it must land on the flow slider — otherwise Shift+Tab would
-                    // skip those controls. The chart view has neither, so fall back to the
-                    // last preset pill. (This mirrors the backtab the removed Purge button
-                    // used to carry.)
+                    // Mirrors the forward path: the flow slider precedes Stop in timer view.
                     var back = steamPage.steamViewMode === "timer"
                                ? steamingFlowSlider
                                : steamPage.lastVisiblePresetPill()
@@ -1136,28 +1070,20 @@ T.Page {
                 Text {
                     id: stopButtonText
                     anchors.centerIn: parent
-                    // DO NOT use steam.button.purge here. It labelled this button's
-                    // second-press state back when that state meant "stop", so the shipped
-                    // community translations for it literally say Stop — de "Stopp",
-                    // da "Stop", ar "إيقاف". Only steam.label.purge is translated as a
-                    // purge: de "Reinigen", fr "Purger", da "Rens", ar "تنظيف".
-                    // steam.button.stop is correct and matches espresso/flush/hotwater/
-                    // descaling/transport.
-                    text: (steamPage.steamSoftStopped && SteamService.state.steamTwoTapStop)
+                    // DO NOT use steam.button.purge: its shipped translations say Stop
+                    // (de "Stopp", ar "إيقاف"). Only steam.label.purge is translated as a purge.
+                    text: steamStopButton.isPurge
                           ? TranslationManager.translate("steam.label.purge", "Purge")
                           : TranslationManager.translate("steam.button.stop", "STOP")
-                    color: Theme.primaryContrastColor
+                    color: Theme.textOnFill(steamStopButton.baseFill)
                     font.pixelSize: Theme.scaled(24)
                     font.weight: Font.Bold
-                    // The shouted look is applied here rather than baked into the source
-                    // string, so the sentence-case purge key can be shouted for this
-                    // button's second-tap state without baking the casing in. Case-less
-                    // scripts (ar) are unaffected.
+                    // Uppercased here so the sentence-case purge key can be shouted.
                     font.capitalization: Font.AllUppercase
                     Accessible.ignored: true
                 }
 
-                // Using TapHandler for better touch responsiveness
+                // TapHandler for touch responsiveness
                 AccessibleTapHandler {
                     id: stopTapHandler
                     anchors.fill: parent
@@ -1174,7 +1100,6 @@ T.Page {
         }
 
         // === SETTINGS VIEW ===
-        // Hide during soft-stop (waiting for purge), steam heating, and puffing
         ColumnLayout {
             visible: !steamPage.isSteaming && !steamPage.steamSoftStopped && !steamPage.isSteamHeating && !steamPage.isPuffing
             Layout.fillWidth: true
@@ -1194,16 +1119,7 @@ T.Page {
                     anchors.margins: Theme.scaled(12)
                     spacing: Theme.scaled(15)
 
-                    // Heating icon (animated).
-                    //
-                    // Was `text: "\ue88a"` in font.family "Material Icons" — a
-                    // private-use codepoint in a font this app does not bundle
-                    // (resources/fonts/ carries only Decenza Sans and Noto Sans
-                    // Math). It was the ONLY Material Icons reference left in the
-                    // tree, so nothing supplied that family and the glyph
-                    // resolved to whatever the host happened to have, or to a
-                    // missing-glyph box. Now a themed SVG, which is what the rest
-                    // of the app's chrome uses and which follows Theme colours.
+                    // Heating icon
                     ThemedIcon {
                         source: "qrc:/icons/temperature.svg"
                         iconSize: Theme.scaled(28)
@@ -1245,7 +1161,6 @@ T.Page {
                         }
                     }
 
-                    // Temperature display
                     Text {
                         text: steamPage.steamTempPairText
                         color: Theme.textSecondaryColor
@@ -1331,8 +1246,7 @@ T.Page {
                                             label += ", " + TranslationManager.translate("accessibility.selected", "selected")
                                         return label
                                     }
-                                    // Don't invite a gesture that will be refused: the
-                                    // built-in "Heater off" entry cannot be edited.
+                                    // The built-in "Heater off" entry cannot be edited.
                                     Accessible.description: pitcherPill.pitcherDisabled
                                         ? ""
                                         : TranslationManager.translate("steam.accessibility.pitcherEditHint", "Double-tap or long-press to edit preset.")
@@ -1388,7 +1302,7 @@ T.Page {
                                         anchors.centerIn: parent
                                         text: SteamLabels.pitcherName(pitcherDelegate.modelData)
                                         color: pitcherPill.pitcherSelected
-                                            ? Theme.primaryContrastColor
+                                            ? Theme.textOnFill(pitcherPill.color)
                                             : (pitcherPill.pitcherDisabled ? Theme.textSecondaryColor : Theme.textColor)
                                         font: Theme.bodyFont
                                         Accessible.ignored: true
@@ -1412,7 +1326,6 @@ T.Page {
                                         onReleased: {
                                             holdTimer.stop()
                                             if (!dragArea.moved && !dragArea.held) {
-                                                // Simple click - select the pitcher
                                                 pitcherPill.applyPitcher()
                                             }
                                             pitcherPill.Drag.drop()
@@ -1426,18 +1339,14 @@ T.Page {
                                             }
                                         }
 
-                                        // The built-in "Heater off" entry is not in the
-                                        // stored array: SettingsBrew refuses to rename,
-                                        // delete or reorder it with a qWarning and a void
-                                        // return. That refusal is invisible from here — the
-                                        // dialog opened on a nameless entry and CLOSED as if
-                                        // Save/Delete had worked. Refuse at the gesture, so
-                                        // the affordance is never offered.
+                                        // The built-in "Heater off" entry is not in the stored
+                                        // array, and SettingsBrew's refusal to edit it is invisible
+                                        // here, so refuse at the gesture.
                                         onDoubleClicked: {
                                             holdTimer.stop()
                                             if (pitcherPill.pitcherDisabled)
                                                 return
-                                            dragArea.held = true  // Prevent single-click selection on release
+                                            dragArea.held = true  // suppresses selection on release
                                             steamPage.editingPitcherIndex = pitcherDelegate.itemIndex
                                             editPitcherNameInput.text = pitcherDelegate.modelData.name
                                             editPitcherPopup.open()
@@ -1461,11 +1370,8 @@ T.Page {
                                 DropArea {
                                     anchors.fill: parent
                                     onEntered: function(drag) {
-                                        // Guarded like the DelegateModel drop targets in
-                                        // FavoritesListView / LayoutEditorZone. `itemIndex` is a
-                                        // SHARED property now, so a drag from an unrelated
-                                        // reorderable list would answer with a plausible integer
-                                        // instead of undefined and silently reorder this list.
+                                        // The pitcher pills are this page's only drag source; the cast
+                                        // drops anything else.
                                         var src = drag.source as RepeaterDelegateItem
                                         if (!src || src === pitcherDelegate) return
                                         var fromIndex = src.itemIndex
@@ -1483,7 +1389,6 @@ T.Page {
                             }
                         }
 
-                        // Add button
                         Rectangle {
                             id: addPitcherButton
                             width: Theme.scaled(36)
@@ -1494,11 +1399,9 @@ T.Page {
                             border.width: 1
 
                             activeFocusOnTab: true
-                            // Its AccessibleTapHandler carries role/name/focusable, so this
-                            // Rectangle must step out of the accessibility tree rather than
-                            // sit in it unnamed.
+                            // Its AccessibleTapHandler carries role/name/focusable.
                             Accessible.ignored: true
-                            KeyNavigation.tab: durationSlider
+                            KeyNavigation.tab: milkTargetInput.visible ? milkTargetInput : durationSlider
                             KeyNavigation.backtab: pitcherRepeater.count > 0
                                 ? steamPage.pitcherFocusTarget(pitcherRepeater.count - 1)
                                 : durationSlider
@@ -1513,7 +1416,7 @@ T.Page {
                                 Accessible.ignored: true
                             }
 
-                            // Using TapHandler for better touch responsiveness
+                            // TapHandler for touch responsiveness
                             AccessibleTapHandler {
                                 anchors.fill: parent
                                 accessibleName: TranslationManager.translate("steam.accessible.addPreset", "Add new steam preset")
@@ -1554,16 +1457,14 @@ T.Page {
 
                 ColumnLayout {
                     id: editorColumn
-                    enabled: steamPage.editorReady
+                    // Not editorReady: the number boxes take taps during a save.
+                    enabled: SteamService.ready
                     // The attached scrollbar sits over the Flickable's right edge (qtquicktemplates
-                    // qquickscrollbar.cpp:1139-1146), so end before it. Reserved even while the bar is
-                    // hidden, so the controls never shift sideways.
+                    // qquickscrollbar.cpp:1139-1146); reserved even while hidden so controls never shift.
                     width: editorFlick.width - editorFlick.ScrollBar.vertical.width - Theme.scaled(8)
                     spacing: Theme.scaled(8)
 
-                    // Centered placeholder when the selected preset is an "Off" pill —
-                    // duration/flow/temperature/weight don't apply, so the slider rows
-                    // below are all hidden and we show this in their place.
+                    // Placeholder for an "Off" preset, whose rows below are hidden
                     Item {
                         visible: steamPage.currentPitcherDisabled
                         Layout.fillWidth: true
@@ -1579,13 +1480,72 @@ T.Page {
                         }
                     }
 
+                    // Milk temperature that ends the steam, one for every pitcher
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.scaled(16)
+                        visible: steamPage.milkProbePresent
+
+                        Column {
+                            Layout.fillWidth: true
+                            spacing: Theme.scaled(4)
+                            Tr {
+                                width: parent.width
+                                elide: Text.ElideRight
+                                key: "steam.label.milkTarget"
+                                fallback: "Stop at milk temperature"
+                                color: Theme.textColor
+                                font.pixelSize: Theme.scaled(24)
+                                Accessible.ignored: true
+                            }
+                            Text {
+                                width: parent.width
+                                elide: Text.ElideRight
+                                text: steamPage.milkText(SteamService.state.milkTemperatureC)
+                                color: Theme.textSecondaryColor
+                                font: Theme.labelFont
+                            }
+                        }
+
+                        ValueInput {
+                            id: milkTargetInput
+                            Layout.preferredWidth: Theme.scaled(180)
+                            // One step below the lowest target is Off, which is how the host reads it.
+                            from: Theme.cToDisplay(SteamService.state.minMilkTargetC) - 1
+                            to: Theme.cToDisplay(SteamService.state.maxMilkTargetC)
+                            stepSize: 1
+                            decimals: 0
+                            suffix: Theme.tempUnitSuffix()
+                            readonly property bool off: effectiveValue <= from
+                            saving: steamPage.saving
+                            value: SteamService.state.milkTargetC > 0
+                                ? Theme.cToDisplay(SteamService.state.milkTargetC) : from
+                            displayText: off ? TranslationManager.translate("common.off", "Off") : ""
+                            rangeText: TranslationManager.translate("common.off", "Off") + " \u2014 "
+                                       + Theme.formatTemperature(SteamService.state.maxMilkTargetC, 0)
+                            valueColor: off ? Theme.textSecondaryColor : Theme.temperatureColor
+                            accessibleName: TranslationManager.translate("steam.label.milkTarget", "Stop at milk temperature")
+                            KeyNavigation.tab: durationSlider
+                            KeyNavigation.backtab: addPitcherButton
+                            onValueCommitted: function(newValue) {
+                                steamPage.requestMilkTarget(Theme.displayToC(newValue))
+                            }
+                        }
+                    }
+
+                    Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.textSecondaryColor; opacity: 0.3; visible: steamPage.milkProbePresent }
+
                     // Duration (per-pitcher, auto-saves)
                     RowLayout {
+                        id: durationRow
                         Layout.fillWidth: true
                         spacing: Theme.scaled(16)
                         visible: !steamPage.currentPitcherDisabled
 
                         Tr { id: durationFallbackHint; key: "steam.hint.durationFallback"; fallback: "Used when milk isn't weighed"; visible: false }
+                        Tr { id: durationMilkStopHint; key: "steam.hint.durationMilkStop"; fallback: "Not used: milk temperature stops the steam"; visible: false }
+                        readonly property string durationHint: steamPage.milkStopActive ? durationMilkStopHint.text
+                            : steamPage.weightTimingActive ? durationFallbackHint.text : ""
 
                         Column {
                             // Fills the row up to the value box, so the hint line elides instead of running under it.
@@ -1600,10 +1560,10 @@ T.Page {
                             }
                             Text {
                                 // Opacity, not visible: the line stays reserved so toggling never shifts the layout.
-                                opacity: steamPage.weightTimingActive ? 1 : 0
+                                opacity: durationRow.durationHint !== "" ? 1 : 0
                                 width: parent.width
                                 elide: Text.ElideRight
-                                text: durationFallbackHint.text
+                                text: durationRow.durationHint || durationFallbackHint.text
                                 color: Theme.textSecondaryColor
                                 font: Theme.labelFont
                                 Accessible.ignored: true
@@ -1621,14 +1581,13 @@ T.Page {
                             stepSize: 1
                             decimals: 0
                             suffix: " s"
-                            value: steamPage.getCurrentPitcherDuration()
-                            valueColor: Theme.primaryColor
+                            saving: steamPage.saving
+                            value: steamPage.currentPitcher.duration ?? SteamService.state.steamTimeout
+                            valueColor: Theme.primaryTextColor
                             accessibleName: TranslationManager.translate("steam.label.duration", "Duration")
-                                + (steamPage.weightTimingActive
-                                   ? ", " + durationFallbackHint.text
-                                   : "")
+                                + (durationRow.durationHint !== "" ? ", " + durationRow.durationHint : "")
                             KeyNavigation.tab: flowSlider
-                            KeyNavigation.backtab: addPitcherButton
+                            KeyNavigation.backtab: milkTargetInput.visible ? milkTargetInput : addPitcherButton
                             onValueCommitted: function(newValue) {
                                 steamPage.requestCurrentPresetDuration(newValue)
                             }
@@ -1670,9 +1629,10 @@ T.Page {
                             to: 250
                             stepSize: 5
                             decimals: 0
-                            value: steamPage.getCurrentPitcherFlow()
-                            displayText: steamPage.flowToDisplay(value)
-                            valueColor: Theme.primaryColor
+                            saving: steamPage.saving
+                            value: steamPage.currentPitcher.flow ?? SteamService.state.steamFlow
+                            displayText: steamPage.flowToDisplay(effectiveValue)
+                            valueColor: Theme.primaryTextColor
                             accessibleName: TranslationManager.translate("steam.label.steamFlow", "Steam Flow")
                             KeyNavigation.tab: steamTempSlider
                             KeyNavigation.backtab: durationSlider
@@ -1684,7 +1644,7 @@ T.Page {
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.textSecondaryColor; opacity: 0.3; visible: !steamPage.currentPitcherDisabled }
 
-                    // Temperature (global setting)
+                    // Temperature (per-pitcher, auto-saves)
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.scaled(16)
@@ -1718,6 +1678,7 @@ T.Page {
                             stepSize: 1
                             decimals: 0
                             suffix: Theme.tempUnitSuffix()
+                            saving: steamPage.saving
                             // Stored in Celsius; shown and entered in the user's unit.
                             value: Theme.cToDisplay(SteamService.state.steamTemperature)
                             valueColor: Theme.temperatureColor
@@ -1732,10 +1693,8 @@ T.Page {
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.textSecondaryColor; opacity: 0.3; visible: !steamPage.currentPitcherDisabled }
 
-                    // Milk pitcher (per-pitcher): the empty-pitcher weight, used to
-                    // work out net milk (scale − pitcher) and, when a reference milk is
-                    // set, to scale the steam time. Type it, or Tare then Weigh the empty
-                    // pitcher on the scale (Weigh confirms; with the scale at ~0 it Clears).
+                    // Milk pitcher (per-pitcher): empty weight, for net milk (scale − pitcher)
+                    // and weight-timed steaming.
                     RowLayout {
                         Layout.fillWidth: true
                         spacing: Theme.scaled(16)
@@ -1763,17 +1722,15 @@ T.Page {
                                 lineHeightMode: Text.FixedHeight
                                 lineHeight: Math.ceil(Theme.labelFont.pixelSize * 1.5)
                                 text: {
-                                    // Preview of the weight-timed steam at the last measured milk. Gated on
-                                    // weightTimingActive, since effectiveSteamDurationSec returns the preset's
-                                    // fixed duration otherwise. Uses the live lastSteamMilkG, not the retired
-                                    // per-preset calibMilkG, which has no UI left to edit.
+                                    // Gated on weightTimingActive: effectiveSteamDurationSec returns the
+                                    // preset's fixed duration otherwise.
                                     var milk = SteamService.state.lastSteamMilkG
                                     var duration = SteamService.state.lastSteamEffectiveDurationSec
                                     if (steamPage.weightTimingActive && milk > 0 && duration > 0)
                                         return TranslationManager.translate("steam.hint.weightTimed", "Weight-timed") + ": " + milk.toFixed(0) + "g → " + duration + "s"
-                                    // Not "": with "" this line collapsed in the Wasm client (observed: the rows
-                                    // below moved up 22px when weight timing was toggled), although
-                                    // qquicktext.cpp:457-470 gives an empty Text an implicit height. Cause unknown.
+                                    // Not "": "" collapsed this line in the Wasm client (rows below moved up
+                                    // 22px), although qquicktext.cpp:457-470 gives an empty Text an implicit
+                                    // height. Cause unknown.
                                     return "\u00a0"
                                 }
                                 Accessible.ignored: true
@@ -1782,8 +1739,7 @@ T.Page {
 
                         Item { Layout.fillWidth: true }
 
-                        // Editable empty-pitcher weight (type or ±). Writes through to the
-                        // same per-preset storage as the Weigh button below.
+                        // Same per-preset storage as the Weigh button below.
                         ValueInput {
                             id: pitcherWeightInput
                             SettingsSearch.route: "steam"
@@ -1795,12 +1751,11 @@ T.Page {
                             stepSize: 0.1
                             decimals: 1
                             suffix: " g"
+                            saving: steamPage.saving
                             value: steamPage.currentPitcher.pitcherWeightG ?? 0
                             valueColor: Theme.weightColor
                             accessibleName: TranslationManager.translate("steam.label.pitcherWeight.accessible", "Milk jug weight")
-                            // tareBtn lives in the scale-gated sub-row; skip straight to
-                            // the steam-rate field when no scale is connected so Tab
-                            // never lands on a hidden element.
+                            // tareBtn is hidden without a scale.
                             KeyNavigation.tab: (steamPage.realScaleConnected) ? tareBtn : steamRateInput
                             KeyNavigation.backtab: steamTempSlider
                             onValueCommitted: function(newValue) {
@@ -1808,10 +1763,11 @@ T.Page {
                             }
                         }
 
-                        // Scale controls: live reading + Tare + Weigh/Clear (only with a scale).
+                        // Scale controls: live reading + Tare + Weigh/Clear
                         RowLayout {
                             spacing: Theme.scaled(8)
                             visible: steamPage.realScaleConnected
+                            enabled: steamPage.editorReady
 
                             Text {
                                 text: SteamService.state.scaleWeight.toFixed(0) + "g"
@@ -1820,7 +1776,6 @@ T.Page {
                                 Accessible.ignored: true
                             }
 
-                            // Tare button
                             Rectangle {
                                 id: tareBtn
                                 Layout.preferredWidth: Theme.scaled(80)
@@ -1852,9 +1807,8 @@ T.Page {
                                 MouseArea { id: tareBtnMa; anchors.fill: parent; onClicked: SteamService.request("tare", {}, SteamService.state.controlContextId) }
                             }
 
-                            // Weigh the empty pitcher from the scale: the reading is stored
-                            // immediately and confirmed with a toast. When the scale reads ~0
-                            // the button becomes "Clear" (storing 0 disables the feature).
+                            // Stores the reading straight away and confirms with a toast. With the
+                            // scale at ~0 it becomes "Clear" (storing 0 disables the feature).
                             Rectangle {
                                 id: savePitcherWeightBtn
                                 readonly property bool isClear: SteamService.state.scaleWeight < 5.0
@@ -1885,7 +1839,7 @@ T.Page {
                                     text: savePitcherWeightBtn.isClear
                                         ? TranslationManager.translate("steam.label.clear", "Clear")
                                         : TranslationManager.translate("steam.label.weigh", "Weigh")
-                                    color: savePitcherWeightBtn.isClear ? Theme.textColor : Theme.primaryContrastColor
+                                    color: savePitcherWeightBtn.isClear ? Theme.textColor : Theme.primaryContentColor
                                     font: Theme.bodyFont
                                     Accessible.ignored: true
                                 }
@@ -1910,8 +1864,7 @@ T.Page {
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.textSecondaryColor; opacity: 0.3; visible: !steamPage.currentPitcherDisabled }
 
-                    // ── Weight-timed steaming: section header + one-line explanation,
-                    // then the master on/off, shown above the controls it governs. ──
+                    // ── Weight-timed steaming: header, explanation, master on/off ──
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.scaled(4)
@@ -1936,8 +1889,7 @@ T.Page {
                         }
                     }
 
-                    // Master on/off (off by default; calibrating turns it on). Off = plain
-                    // fixed-duration steaming; the calibration is kept for when you re-enable.
+                    // Off by default; calibrating turns it on. Off keeps the calibration.
                     StyledSwitch {
                         SettingsSearch.route: "steam"
                         SettingsSearch.title: TranslationManager.translate("steam.weightTimed.enable", "Enable weight-timed steaming")
@@ -1945,6 +1897,7 @@ T.Page {
                         Layout.fillWidth: true
                         text: TranslationManager.translate("steam.weightTimed.enable", "Enable weight-timed steaming")
                         accessibleName: text
+                        enabled: steamPage.editorReady
                         checked: SteamService.state.milkAutoCaptureEnabled
                         onToggled: {
                             steamPage.beginEditorRequest("set-milk-auto-capture",
@@ -2037,8 +1990,9 @@ T.Page {
                                 stepSize: 0.01
                                 decimals: 2
                                 suffix: TranslationManager.translate("steam.rate.suffix", " s/g")
+                                saving: steamPage.saving
                                 value: steamPage.currentPitcherRate
-                                valueColor: Theme.primaryColor
+                                valueColor: Theme.primaryTextColor
                                 accessibleName: TranslationManager.translate("steam.rate.title.accessible", "Steam rate seconds per gram")
                                 KeyNavigation.tab: pitcherRepeater.count > 0 ? steamPage.pitcherFocusTarget(0) : addPitcherButton
                                 KeyNavigation.backtab: (steamPage.realScaleConnected) ? savePitcherWeightBtn : pitcherWeightInput
@@ -2058,8 +2012,7 @@ T.Page {
                             }
                         }
 
-                        // Calibrate this pitcher from the last actual steam session
-                        // (milk + time); also turns weight-timing on.
+                        // Calibrate from the last steam session; also turns weight-timing on.
                         RowLayout {
                             id: useLastSteamRow
                             Layout.fillWidth: true
@@ -2084,7 +2037,7 @@ T.Page {
                                 text: TranslationManager.translate("steam.lastSteam.use", "Use last steam")
                                 accessibleName: TranslationManager.translate("steam.lastSteam.useAccessiblePitcher", "Calibrate this jug's steam rate from your last steam session")
                                 primary: true
-                                enabled: steamRateSection.lastIsThisPitcher
+                                enabled: steamRateSection.lastIsThisPitcher && steamPage.editorReady
                                 onClicked: {
                                     steamPage.beginEditorRequest("calibrate-from-last-steam", {}, "")
                                 }
@@ -2094,11 +2047,7 @@ T.Page {
 
                     Rectangle { Layout.fillWidth: true; Layout.preferredHeight: 1; color: Theme.textSecondaryColor; opacity: 0.3; visible: !steamPage.currentPitcherDisabled }
 
-                    // ── Coaching (GLOBAL — not per-pitcher): live cues while steaming.
-                    // Every row above changes with the selected pitcher preset; these two
-                    // toggles bind to Settings.app and stay put when presets switch, so
-                    // they are rendered as their own headed group, not more preset rows.
-                    // Banner and voice are independent opt-ins, both off by default. ──
+                    // ── Global, not per-pitcher: these stay put when presets switch. ──
                     AccessibleButton {
                         Layout.fillWidth: true
                         SettingsSearch.route: "steam"
@@ -2108,6 +2057,7 @@ T.Page {
                             ? TranslationManager.translate("steam.view.timer", "Steam view: Timer")
                             : TranslationManager.translate("steam.view.chart", "Steam view: Chart")
                         accessibleName: text
+                        enabled: steamPage.editorReady
                         onClicked: steamPage.toggleSteamView()
                     }
 
@@ -2157,6 +2107,7 @@ T.Page {
                         visible: !steamPage.currentPitcherDisabled
                         text: TranslationManager.translate("steam.coaching.banner", "Show coaching banner")
                         accessibleName: text
+                        enabled: steamPage.editorReady
                         checked: steamPage.coachVisualChecked
                         onToggled: {
                             SteamService.request("set-steam-coach-visual",
@@ -2174,6 +2125,7 @@ T.Page {
                         visible: !steamPage.currentPitcherDisabled
                         text: TranslationManager.translate("steam.coaching.voice", "Speak coaching cues")
                         accessibleName: text
+                        enabled: steamPage.editorReady
                         checked: steamPage.coachAudioChecked
                         onToggled: {
                             SteamService.request("set-steam-coach-audio",
@@ -2199,7 +2151,7 @@ T.Page {
             if (steamPage.StackView.status !== StackView.Active
                     || !SteamService.state.milkAutoCaptureEnabled)
                 return
-            steamPage.captureBannerText = t > 0
+            steamPage.captureBannerText = t > 0 && !steamPage.milkStopActive
                 ? TranslationManager.translate("steam.capture.locked", "Steam time set: %1s for %2g milk").arg(t).arg(milk.toFixed(0))
                 : TranslationManager.translate("scale.milkCaptured", "Milk captured: %1 g").arg(milk.toFixed(0))
             steamPage.captureBannerVisible = true
@@ -2209,7 +2161,7 @@ T.Page {
         }
     }
 
-    // Confirmation banner shown briefly after a milk-weight capture (auto-dismiss).
+    // Milk-capture confirmation banner
     property string captureBannerText: ""
     property bool   captureBannerVisible: false
     Timer { id: captureBannerTimer; interval: 3500; onTriggered: steamPage.captureBannerVisible = false }
@@ -2230,13 +2182,10 @@ T.Page {
             id: bannerLabel
             anchors.centerIn: parent
             text: steamPage.captureBannerText
-            color: Theme.primaryContrastColor
+            color: Theme.primaryContentColor
             font: Theme.bodyFont
         }
     }
-
-    // (During-steam coaching banner is provided by upstream's LiveCoachingBanner
-    // near the top of this page, gated on SteamService.state.steamCoachVisualEnabled.)
 
     // Explain the settling wait without depending on the optional capture sound.
     Text {
@@ -2280,7 +2229,8 @@ T.Page {
     Tr { id: noPitcherText; key: "steam.label.noPitcher"; fallback: "No jug"; visible: false }
 
     BottomBar {
-        title: steamPage.getCurrentPitcherName() || noPitcherText.text
+        id: steamBottomBar
+        title: SteamLabels.pitcherName(steamPage.currentPitcher) || noPitcherText.text
         backAccessibleName: steamPage.isSteaming || steamPage.steamSoftStopped
                             || steamPage.isSteamHeating || steamPage.isPuffing
             ? TranslationManager.translate("steam.accessible.stopAndGoBack", "Stop steaming and go back")
@@ -2288,28 +2238,23 @@ T.Page {
                                            "Back. Return to previous screen")
         onBackClicked: steamPage.backFromPage()
 
-        // The built-in "Heater off" entry carries no duration, flow or
-        // temperature. The sliders keep the LAST real pitcher's values while
-        // hidden, so these three read them out and the bar claimed "60s, Flow
-        // 1.00, 160°C" for an entry with none — numbers belonging to whichever
-        // pitcher happened to be selected before. Show the same word the
-        // readouts use instead. Keyed on the PRESET, not on the resolved heater
-        // state: with a real pitcher selected and the boiler merely idle-cold,
-        // these values still describe what you would steam with.
+        // Keyed on the PRESET, not the heater state: an idle-cold boiler with a real pitcher
+        // still steams with these values.
         Text {
             text: steamPage.heaterOffLabel
             visible: steamPage.currentPitcherDisabled
-            color: Theme.primaryContrastColor
+            color: steamBottomBar.contentColor
             font: Theme.bodyFont
         }
         Text {
-            text: durationSlider.value.toFixed(0) + "s"
+            text: steamPage.milkStopActive ? steamPage.milkText(SteamService.state.milkTargetC)
+                                           : SteamService.state.steamTimeout + "s"
             visible: !steamPage.currentPitcherDisabled
-            color: Theme.primaryContrastColor
+            color: steamBottomBar.contentColor
             font: Theme.bodyFont
         }
         Rectangle {
-            width: 1; height: Theme.scaled(30); color: Theme.primaryContrastColor; opacity: 0.3
+            width: 1; height: Theme.scaled(30); color: steamBottomBar.contentColor; opacity: 0.3
             visible: !steamPage.currentPitcherDisabled
         }
         Tr {
@@ -2319,25 +2264,24 @@ T.Page {
             visible: false
         }
         Text {
-            text: flowLabelText.text + " " + steamPage.flowToDisplay(flowSlider.value)
+            text: flowLabelText.text + " " + steamPage.flowToDisplay(flowSlider.effectiveValue)
             visible: !steamPage.currentPitcherDisabled
-            color: Theme.primaryContrastColor
+            color: steamBottomBar.contentColor
             font: Theme.bodyFont
         }
         Rectangle {
-            width: 1; height: Theme.scaled(30); color: Theme.primaryContrastColor; opacity: 0.3
+            width: 1; height: Theme.scaled(30); color: steamBottomBar.contentColor; opacity: 0.3
             visible: !steamPage.currentPitcherDisabled
         }
         Text {
-            text: steamTempSlider.value.toFixed(0) + Theme.tempUnitSuffix()
+            text: steamTempSlider.effectiveValue.toFixed(0) + Theme.tempUnitSuffix()
             visible: !steamPage.currentPitcherDisabled
-            color: Theme.primaryContrastColor
+            color: steamBottomBar.contentColor
             font: Theme.bodyFont
         }
     }
 
 
-    // Edit Pitcher Popup (rename/delete)
     DecenzaDialog {
         id: editPitcherPopup
         closePolicy: steamPage.pendingEditorRequestId.length > 0
@@ -2459,10 +2403,8 @@ T.Page {
                     primary: true
                     text: TranslationManager.translate("common.button.save", "Save")
                     accessibleName: text
-                    // Recipes snapshot the pitcher BY NAME, so a blank name is
-                    // one nothing can refer to and a duplicate makes two
-                    // pitchers indistinguishable. ignoreIndex is this preset —
-                    // keeping its own name is not a clash.
+                    // Recipes snapshot the pitcher BY NAME, so blank and duplicate
+                    // names are refused; keeping this preset's own name is not a clash.
                     enabled: steamPage.editorReady && editPitcherNameInput.text.trim().length > 0
                         && !SteamService.steamPitcherNameTaken(editPitcherNameInput.text, steamPage.editingPitcherIndex)
                     KeyNavigation.tab: editPitcherNameInput
@@ -2485,7 +2427,6 @@ T.Page {
         }
     }
 
-    // Add Pitcher Dialog
     DecenzaDialog {
         id: addPitcherDialog
         closePolicy: steamPage.pendingEditorRequestId.length > 0
@@ -2575,9 +2516,7 @@ T.Page {
 
                 Item { Layout.fillWidth: true }
 
-                // No "Off" button here any more: every machine has one built-in
-                // "Heater off" entry in the pitcher row, so a user-created one
-                // would be a duplicate switch with its own name to keep track of.
+                // No "Off" option: every machine has the built-in "Heater off" entry.
                 AccessibleButton {
                     id: addCancelPitcherButton
                     enabled: steamPage.pendingEditorRequestId.length === 0
@@ -2606,23 +2545,6 @@ T.Page {
                     }
                 }
             }
-        }
-    }
-
-    // Update sliders when the selected pitcher changes. SettingsBrew owns the
-    // corresponding temperature synchronization so this shared page stays read-only.
-    Connections {
-        target: SteamService.state
-        function onSelectedSteamPitcherChanged() {
-            durationSlider.value = steamPage.getCurrentPitcherDuration()
-            flowSlider.value = steamPage.getCurrentPitcherFlow()
-        }
-        function onSteamPitcherPresetsChanged() {
-            durationSlider.value = steamPage.getCurrentPitcherDuration()
-            flowSlider.value = steamPage.getCurrentPitcherFlow()
-        }
-        function onSteamTimeoutChanged() {
-            durationSlider.value = SteamService.state.steamTimeout
         }
     }
 }

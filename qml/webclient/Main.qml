@@ -281,8 +281,7 @@ ApplicationWindow {
 
     function handleBrowserPop(stateJson) {
         const target = BrowserRouteHistory.parseState(stateJson)
-        // A restoration or guarded route change is already in flight. Ignore
-        // additional popstate notifications instead of replacing its target.
+        // A restoration or guarded route change is in flight; don't replace its target.
         if (pendingBrowserPop) return
         if (!target || target.sessionId !== browserHistorySessionId
                 || target.index === browserHistoryIndex || !browserRouteHistoryReady)
@@ -319,8 +318,7 @@ ApplicationWindow {
     }
 
     function handleLocationHash(hash, stateJson) {
-        // popstate already handles marker-backed traversals. The companion
-        // hashchange event for those traversals is ignored by this check.
+        // popstate already handled this marker-backed traversal; ignore its hashchange.
         const marker = BrowserRouteHistory.parseState(stateJson)
         if (BrowserRouteHistory.stateMatchesLocationHash(marker, hash)) return
         if (!browserRouteHistoryReady || !browserHistorySessionId) return
@@ -361,10 +359,9 @@ ApplicationWindow {
         const pending = pendingBrowserPop
         pendingBrowserPop = null
         BrowserHistoryController.cancelRestoredPop()
-        // Any pages above the page that declined were already allowed to
-        // leave by their canonical guards. Keep the rejecting page instance
-        // alive, and make the restored browser entry describe the remaining
-        // stack rather than destroying that page to reconstruct the old one.
+        // Pages above the one that declined already passed their guards. Keep the
+        // rejecting page alive and make the browser entry describe the remaining
+        // stack, rather than destroying that page to rebuild the old one.
         if (pending.removed > 0)
             replaceBrowserState()
     }
@@ -398,8 +395,7 @@ ApplicationWindow {
             pendingBrowserPop.leaveRequestIssued = true
         }
         const profile = current as ProfileEditorPage
-        const simple = current as SimpleProfileEditorPage
-        const dflow = current as DFlowEditorPage
+        const paramsEditor = current as ParamsProfileEditorPage
         const review = current as PostShotReviewPage
         const strings = current as StringBrowserPage
         const settings = current as SettingsPage
@@ -411,8 +407,7 @@ ApplicationWindow {
         const flush = current as FlushPage
         const descaling = current as DescalingPage
         if (profile) profile.handleBack()
-        else if (simple) simple.handleBack()
-        else if (dflow) dflow.handleBack()
+        else if (paramsEditor) paramsEditor.handleBack()
         else if (review) review.handleBack()
         else if (strings) strings.handleBack()
         else if (settings) settings.handleBack()
@@ -438,7 +433,7 @@ ApplicationWindow {
         backend: session
         services: [PreparationService, HostStatusService, MachineControlService, LiveShotGraph, SteamService, EquipmentService, RecipeService, BagService,
                    ProfileService, CalibrationService, FlowCalibrationService, SensorCalibrationService,
-                   MaintenanceService, ShotUploadService, LanguageService, MqttService, UpdateService, AISettingsService, ShotServerSettingsService, ProfileImportService, VisualizerProfileImportService, BackupService, DataMigrationService, ImportService, DebugConversionService,
+                   MaintenanceService, ShotUploadService, LanguageService, MqttService, UpdateService, MachineFeaturesService, AISettingsService, ShotServerSettingsService, ProfileImportService, VisualizerProfileImportService, BackupService, DataMigrationService, ImportService, DebugConversionService,
                    RecipeContext, BeanUiService, BeanSearchService,
                    HistoryService, SettingsPreferencesService, SettingsConnectionsService, SystemLogService, LayoutService, LibraryService, ScreensaverService, ThemeManagementService, GlobalSupportService, GHCSimulatorService, ShotReviewActions, ComparisonService, ConversationSession]
     }
@@ -464,7 +459,6 @@ ApplicationWindow {
     }
     Binding { target: ScaleDevice; property: "session"; value: session }
     Binding { target: BLEManager; property: "session"; value: session }
-    Binding { target: UsbScaleManager; property: "session"; value: session }
     Binding { target: ProfileManager; property: "session"; value: session }
     Binding { target: DE1Device; property: "session"; value: session }
     Binding { target: MachineState; property: "session"; value: session }
@@ -769,8 +763,7 @@ ApplicationWindow {
         function onPhaseChanged() { window.synchronizeOperationNavigation() }
     }
 
-    // Transport failures belong to the platform entry point. Page layouts are
-    // instantiated from the same source files as the native application.
+    // Transport failures belong to the platform entry point, not to pages.
     ColumnLayout {
         anchors.centerIn: parent
         width: Math.min(parent.width - 32, 600)
@@ -784,21 +777,18 @@ ApplicationWindow {
                         || TranslationManager.translate("common.loading", "Loading…")
                     : session.status)
             font: Theme.bodyFont
+            color: Theme.textColor
             textFormat: Text.PlainText
             wrapMode: Text.WordWrap
             Accessible.role: Accessible.StaticText
             Accessible.name: text
         }
-        Button {
-            id: reconnectButton
+        AccessibleButton {
             text: session.reloadRequired
                 ? TranslationManager.translate("webclient.reload", "Reload interface")
                 : TranslationManager.translate("webclient.reconnect", "Reconnect")
+            accessibleName: text
             enabled: !session.busy
-            Accessible.role: Accessible.Button
-            Accessible.name: text
-            Accessible.focusable: true
-            Accessible.onPressAction: reconnectButton.clicked()
             onClicked: {
                 if (session.reloadRequired) session.reloadInterface()
                 else session.connectToHost()

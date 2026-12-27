@@ -3,16 +3,12 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import Decenza
 
-/**
- * ProfileEditorSection - A styled section container for the D-Flow/A-Flow profile editor
- * Shows a horizontal line with centered title, optional enable checkbox
- */
 Item {
     id: root
 
     property string title: ""
     property bool canEnable: false      // Show checkbox in header
-    property bool sectionEnabled: true  // Section enabled state (when canEnable is true)
+    property bool sectionEnabled: true  // only meaningful when canEnable
     default property alias content: contentColumn.children
 
     Accessible.role: Accessible.Section
@@ -56,7 +52,7 @@ Item {
                 implicitHeight: Theme.scaled(16)
                 radius: Theme.scaled(3)
                 color: "transparent"
-                border.color: enableCheckbox.checked ? Theme.primaryColor : Theme.textSecondaryColor
+                border.color: enableCheckbox.checked ? Theme.primaryTextColor : Theme.textSecondaryColor
                 border.width: 1
 
                 Rectangle {
@@ -64,7 +60,7 @@ Item {
                     width: Theme.scaled(10)
                     height: Theme.scaled(10)
                     radius: Theme.scaled(2)
-                    color: Theme.primaryColor
+                    color: Theme.primaryTextColor
                     visible: enableCheckbox.checked
                 }
             }
