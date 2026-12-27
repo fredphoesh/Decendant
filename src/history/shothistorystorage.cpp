@@ -1,4 +1,5 @@
 #include "core/diagnosticlogging.h"
+#include "core/referenceshot.h"
 #include <optional>
 #include "shothistorystorage.h"
 #include "shotcomparison.h"
@@ -2329,7 +2330,16 @@ QVariantMap ShotHistoryStorage::shotOutcomeStatic(QSqlDatabase& db, qint64 shotI
     const ShotRecord shot = loadShotRecordStatic(db, shotId, nullptr, Q_FUNC_INFO);
     if (shot.summary.id == 0) return {};
     QList<ShotProjection> pair;
-    const qint64 previousId = previousShotIdStatic(db, shotId);
+    // The user's reference shot for this profile when there is one, else the shot before.
+    const qint64 referenceId = ReferenceShot::forProfile(shot.summary.profileName).shotId;
+    bool againstReference = false;
+    if (referenceId > 0 && referenceId != shotId) {
+        QSqlQuery exists(db);
+        exists.prepare(QStringLiteral("SELECT 1 FROM shots WHERE id = ?"));
+        exists.addBindValue(referenceId);
+        againstReference = exists.exec() && exists.next();
+    }
+    const qint64 previousId = againstReference ? referenceId : previousShotIdStatic(db, shotId);
     QString previousWhen;
     if (previousId > 0) {
         // The previous shot is comparison context: its PORTAL analysis stays uncalibrated.
@@ -2344,6 +2354,7 @@ QVariantMap ShotHistoryStorage::shotOutcomeStatic(QSqlDatabase& db, qint64 shotI
     return QVariantMap{
         { QStringLiteral("previousShotId"), pair.size() > 1 ? previousId : qint64(0) },
         { QStringLiteral("previousDateTime"), previousWhen },
+        { QStringLiteral("againstReference"), againstReference && pair.size() > 1 },
         { QStringLiteral("comparison"), ShotComparison::compare(pair, 0, ShotComparison::MetricRows::Defaults).toVariantMap() },
         { QStringLiteral("portalAnalysis"), pair.last().portalAnalysis },
     };

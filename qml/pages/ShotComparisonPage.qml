@@ -396,7 +396,8 @@ T.Page {
     BottomBar {
         id: bottomBar
         compact: true
-        title: TranslationManager.translate("comparison.title", "Compare Shots")
+        backText: TranslationManager.translate("bottombar.button.back", "Back")
+        centerText: TranslationManager.translate("comparison.title", "Compare Shots")
         rightText: shotComparisonPage.comparisonModel.totalShots + " " + TranslationManager.translate("comparison.shots", "shots")
         onBackClicked: AppShell.backRequested()
     }

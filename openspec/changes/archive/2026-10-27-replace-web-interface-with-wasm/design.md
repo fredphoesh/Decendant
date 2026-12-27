@@ -388,7 +388,6 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/BeanThumbnail.qml` | 26 | native + Wasm | presentation; `RecipeWizardPage.qml` (26.2) |
 | `qml/components/BeanSuggestionsDialog.qml` | 15 / 26 | native + Wasm | presentation; `BeanInfoPage.qml` (26.2) |
 | `qml/components/BottomBar.qml` | 26 | native + Wasm | presentation; `AISettingsPage.qml` (16/24) |
-| `qml/components/BottomBarSubtitle.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/BrowserRouteHistory.js` | 16 | Wasm only | bounded browser route-state serialization and route-stack helpers |
 | `qml/components/LiveAdjustButton.qml` | 17, 26 | native + Wasm | presentation; `EspressoPage.qml` (14/17) |
 | `qml/components/BrewDialog.qml` | 17 | native + Wasm | presentation; `qml/main.qml` (16) |
@@ -460,7 +459,8 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/GraphSeries.qml` | 26 | native + Wasm | state/style/interaction producer; `AutoFavoriteInfoPage.qml` (18) |
 | `qml/components/GraphUtils.js` | 26 | native + Wasm | policy/data producer; `AutoFavoriteInfoPage.qml` (18) |
 | `qml/components/GlobalSupportDialogs.qml` | 24 / 26 | native + Wasm | presentation; `qml/main.qml` (16/24) |
-| `qml/components/GrindCalibrationSection.qml` | 16 / 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
+| `qml/components/GrindAnchorPicker.qml` | 26 | native + Wasm | presentation; `GrindCalibrationSection.qml` (26.3) |
+| `qml/components/GrindCalibrationSection.qml` | 16 / 26 | native + Wasm | presentation; `EquipmentCard.qml`, `SettingsCalibrationTab.qml` (26.3) |
 | `qml/components/GrindField.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/GrindPickerDialog.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/GrindRowSource.qml` | 26 | native + Wasm | state/style/interaction producer; `PostShotReviewPage.qml` (26.3) |
@@ -530,7 +530,6 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/RecipeDrinkCard.qml` | 26 | native + Wasm | presentation; `RecipeWizardPage.qml` (26.2) |
 | `qml/components/RecipeDrinkCardStyle.qml` | 26 | native + Wasm | state/style/interaction producer; `RecipeWizardPage.qml` (26.2) |
 | `qml/components/RecipeDrinkCardView.qml` | 26 | native + Wasm | presentation; `RecipeWizardPage.qml` (26.2) |
-| `qml/components/RecipeField.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/RecipeNameEditor.qml` | 26 | native + Wasm | presentation; `RecipeWizardPage.qml` (26.2) |
 | `qml/components/RecipeResolver.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/RecipeSearch.js` | 26 | native + Wasm | policy/data producer; `BeanInfoPage.qml` (26.2) |
@@ -587,7 +586,8 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/ShotMapGlobe.qml` | 25 | native + Wasm; native Quick3D conditional | presentation; `ScreensaverPage.qml` (25) |
 | `qml/components/ShotMapScreensaver.qml` | 25 | native + Wasm | presentation; `ScreensaverPage.qml` (25) |
 | `qml/components/ShotPlanText.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
-| `qml/components/ShotResultsCard.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
+| `qml/components/ShotCompareCard.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
+| `qml/components/ShotNumbersGrid.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/SortControls.qml` | 26 | native + Wasm | presentation; `BeanInfoPage.qml` (26.2) |
 | `qml/components/StatusBar.qml` | 16 | native + Wasm | presentation; `qml/main.qml` (16) |
 | `qml/components/StatusToast.qml` | 16 | native + Wasm | presentation; `AutoFavoriteInfoPage.qml` (18) |

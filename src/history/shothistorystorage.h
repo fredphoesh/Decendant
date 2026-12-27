@@ -160,11 +160,12 @@ public:
     // Async: runs on background thread, emits shotReady()
     Q_INVOKABLE void requestShot(qint64 shotId);
 
-    // Async: how the shot went and how it differs from the shot pulled just before
-    // it on the same profile, drink and equipment package. Emits
+    // Async: how the shot went and how it differs from the user's reference shot for
+    // the profile (againstReference), else the shot pulled just before it on the same
+    // profile, drink and equipment package. Emits
     // shotOutcomeReady(shotId, { previousShotId (0: none), previousDateTime (that
-    // shot's time as a label), comparison }), where comparison is
-    // ShotComparison::compare() with the previous shot as base, or of this shot
+    // shot's time as a label), againstReference, comparison }), where comparison is
+    // ShotComparison::compare() with that shot as base, or of this shot
     // alone. An empty map when the shot cannot be read; nothing before ready, so
     // callers ask from onShotReady.
     Q_INVOKABLE void requestShotOutcome(qint64 shotId);

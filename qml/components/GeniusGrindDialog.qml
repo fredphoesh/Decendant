@@ -374,14 +374,36 @@ DecenzaDialog {
     contentItem: ColumnLayout {
         spacing: Theme.spacingMedium
 
-        Text {
+        RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: Theme.scaled(16)
             Layout.leftMargin: Theme.scaled(20)
             Layout.rightMargin: Theme.scaled(20)
-            text: TranslationManager.translate("geniusGrind.title", "Genius Grind")
-            font: Theme.titleFont
-            color: Theme.textColor
+            Text {
+                Layout.fillWidth: true
+                text: TranslationManager.translate("geniusGrind.title", "Genius Grind")
+                font: Theme.titleFont
+                color: Theme.textColor
+            }
+            // Where the grinder's calibration is.
+            Text {
+                id: equipmentLink
+                text: TranslationManager.translate("shotdetail.equipment", "Equipment") + " ›"
+                font: Theme.labelFont
+                color: Theme.primaryColor
+                Accessible.ignored: true
+                AccessibleMouseArea {
+                    anchors.fill: parent
+                    anchors.margins: -Theme.scaled(10)
+                    enabled: !root.applying
+                    accessibleName: TranslationManager.translate("settings.equipment.openAccessible", "Open the Equipment page")
+                    accessibleItem: equipmentLink
+                    onAccessibleClicked: {
+                        root.close()
+                        AppShell.equipmentRequested()
+                    }
+                }
+            }
         }
         Text {
             Layout.fillWidth: true

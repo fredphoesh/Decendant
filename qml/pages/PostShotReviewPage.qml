@@ -582,11 +582,6 @@ T.Page {
         stepAnimation.restart()
     }
     function _loadSteppedShot(shotId) {
-        // Only the unsent UI intent belongs to this page's previous shot.
-        _pendingAnchorSide = ""
-        _pendingAnchorShotId = -1
-        _pendingAnchorPackageId = -1
-        _pendingAnchorReplace = false
         // Retain the current shot, draft and lease until the replacement loads.
         _stepping = true
         _pendingStepShotId = shotId
@@ -704,37 +699,15 @@ T.Page {
         sourceRecipeId: postShotReviewPage.editShotData.recipeId || -1
     }
 
-    // --- Read-only recipe-component row text (from the page's live edit state) ---
-    function recipeProfileText() {
-        var parts = []
-        if (editShotData.profileName) parts.push(editShotData.profileName)
-        var t = editShotData.temperatureOverrideC || 0
-        if (t > 0) parts.push(Math.round(Theme.cToDisplay(t)) + Theme.tempUnitSuffix())
-        return parts.join(" · ")
+    function recipeText(): string {
+        return [detailsCard.recipeName, DrinkType.shortLabel(DrinkType.fromRecipeMap(recipeResolver.recipe)),
+                recipeSteamText(), recipeWaterText()].filter(t => t !== "").join(" · ")
     }
-    function recipeDoseYieldText() {
-        // The dial-in card states the PLAN, the shot's recorded target; the
-        // achieved weight has its own editable field above. Falls back to the
-        // achieved weight only when no target was recorded (volume/timer profiles).
-        var dose = editDoseWeight || 0
-        var yieldG = (editShotData.targetWeightG || 0) > 0 ? editShotData.targetWeightG
-                                                           : (editDrinkWeight || 0)
-        if (dose > 0 && yieldG > 0) return dose.toFixed(1) + "g → " + yieldG.toFixed(1) + "g"
-        if (dose > 0) return dose.toFixed(1) + "g"
-        return ""
-    }
-    // Read-only dial-in for the recipe card: dose → yield · grind · rpm (rpm
-    // only for rpm-capable grinders). Grind itself is edited in the Dial-in row above.
-    function recipeDialInText() {
-        var _ = TranslationManager.translationVersion
-        var parts = []
-        var dy = recipeDoseYieldText()
-        if (dy !== "") parts.push(dy)
-        if (editGrinderSetting.length > 0)
-            parts.push(TranslationManager.translate("equipment.card.lastGrind", "Grind %1").arg(editGrinderSetting))
-        if (editRpm > 0 && editRpmCapable)
-            parts.push(TranslationManager.translate("equipment.card.lastRpm", "%1 rpm").arg(editRpm))
-        return parts.join(" · ")
+    // Grinder, basket and puck prep on one line.
+    function equipmentText(): string {
+        const grinder = editEquipmentName || [editGrinderBrand, editGrinderModel].filter(t => t !== "").join(" ")
+        return [grinder, [editBasketBrand, editBasketModel].filter(t => t !== "").join(" ")]
+            .concat(PuckPrepLabels.labelsFor(editPuckPrep)).filter(t => t !== "").join(" · ")
     }
     function recipeSteamText() {
         if (!editShotData.steamJson) return ""
@@ -759,15 +732,43 @@ T.Page {
         } catch (e) { WebDebugLogger.warn("Shot", "PostShotReviewPage", ["bad hotWaterJson on shot", editShotData.id, e].map(String).join(" ")); return "" }
     }
 
-    // RecipeField (labeled component row) is a shared component in
-    // qml/components/RecipeField.qml.
+    // The user's standard for this profile (Decendant): the Shot Summary, NEXT GRIND, the
+    // AI and Compare all measure other shots against it.
+    QtObject {
+        id: reference
+        readonly property var shot: postShotReviewPage.editShotData
+        readonly property string profile: String(shot.profileName || "")
+        readonly property var detectors: shot.detectorResults || ({})
+        readonly property bool usable: !!detectors.pourMetrics && profile !== ""
+        readonly property string beverage: (shot.beverageType || "espresso").toLowerCase()
+        readonly property int shotId: Number(shot.id || 0)
+        readonly property bool isReference: shotId > 0 && LabPrefs.referenceShotId(profile) === shotId
+        readonly property bool replaces: !isReference && LabPrefs.referenceShotId(profile) > 0
+        readonly property bool rescued: detectors.manualPressureRescue === true
+            || (Number(detectors.yieldToTargetRatio || 0) > 0
+                && (Number(detectors.yieldToTargetRatio) < 0.8 || Number(detectors.yieldToTargetRatio) > 1.15))
+        property bool confirming: false
+        onShotIdChanged: confirming = false
+        function mark(): void {
+            LabPrefs.setReferenceShot(profile, shot)
+            confirming = false
+            postShotReviewPage._neighbourShots = ({})
+            postShotReviewPage.refreshShotOutcome(shotId)
+        }
+        // Asks first when it would replace another, or the shot was rescued by hand.
+        function toggle(): void {
+            if (isReference) {
+                LabPrefs.clearReferenceShot(profile)
+                postShotReviewPage._neighbourShots = ({})
+                postShotReviewPage.refreshShotOutcome(shotId)
+            } else if (!confirming && (rescued || replaces)) {
+                confirming = true
+            } else {
+                mark()
+            }
+        }
+    }
 
-    Tr { id: trRowProfile; key: "recipes.wizard.rowProfile"; fallback: "Profile"; visible: false }
-    Tr { id: trRowBeans; key: "shotdetail.beaninfo"; fallback: "Beans"; visible: false }
-    Tr { id: trRowDialIn; key: "shotdetail.recipe.dialIn"; fallback: "Dial-in"; visible: false }
-    Tr { id: trRowSteam; key: "recipes.wizard.rowSteam"; fallback: "Steam / milk"; visible: false }
-    Tr { id: trRowWater; key: "recipes.wizard.rowHotWater"; fallback: "Hot water"; visible: false }
-    Tr { id: trRowEquipment; key: "shotdetail.equipment"; fallback: "Equipment"; visible: false }
 
     // Multi-reading refractometer runs. avgTotal > 0 means a run is in flight; both
     // reset when it finishes so the button returns to its resting label.
@@ -1133,19 +1134,9 @@ T.Page {
                                 function(spec) { return spec.bean && retryMetadata[spec.meta] !== undefined }))
                             postShotReviewPage._refreshShotBag()
                         postShotReviewPage.refreshShotOutcome(metadataShotId)
-                        if (Object.keys(postShotReviewPage._pendingMetadataWrites).length === 0
-                            && !postShotReviewPage._saveFailed)
-                            postShotReviewPage._sendPendingGrindAnchor()
                     } else if (result.refused && pendingMetadata !== undefined) {
                         postShotReviewPage._beanRefused(pendingMetadata)
-                        if (Object.keys(postShotReviewPage._pendingMetadataWrites).length === 0
-                            && !postShotReviewPage._saveFailed)
-                            postShotReviewPage._sendPendingGrindAnchor()
                     } else {
-                        postShotReviewPage._pendingAnchorSide = ""
-                        postShotReviewPage._pendingAnchorShotId = -1
-                        postShotReviewPage._pendingAnchorPackageId = -1
-                        postShotReviewPage._pendingAnchorReplace = false
                         WebDebugLogger.warn("Shot", "PostShotReviewPage", ["Failed to save metadata for shot", metadataShotId, reason].map(String).join(" "))
                         postShotReviewPage._saveFailed = true
                         if (AccessibilityManager.enabled)
@@ -1631,75 +1622,6 @@ T.Page {
         _committedState = captureEditState()
     }
 
-    // A grind-calibration mark is judged against the SAVED shot. The baseline advances
-    // when a save is sent, not when it lands, so the mark waits until every save this
-    // page sent has reported back.
-    property string _pendingAnchorSide: ""
-    property int _pendingAnchorShotId: -1
-    property int _pendingAnchorPackageId: -1
-    property bool _pendingAnchorReplace: false
-    // A recreate question was answered by the service for the saved shot. Editing any
-    // input the pair is judged on (unsaved, so the section cannot see it) withdraws it.
-    onEditEquipmentIdChanged: grindCalibrationSection.dropRecreate()
-    onEditBeanBrandChanged: grindCalibrationSection.dropRecreate()
-    onEditBeanTypeChanged: grindCalibrationSection.dropRecreate()
-    onEditRoastDateChanged: grindCalibrationSection.dropRecreate()
-    onEditRpmChanged: grindCalibrationSection.dropRecreate()
-    function markGrindAnchor(side, replacePair) {
-        if (hasUnsavedChanges)
-            saveEditedShot()
-        if (Object.keys(_pendingMetadataWrites).length > 0) {
-            _pendingAnchorSide = side
-            _pendingAnchorShotId = editShotId
-            _pendingAnchorPackageId = editEquipmentId
-            _pendingAnchorReplace = replacePair
-            return
-        }
-        if (!_saveFailed)
-            EquipmentService.requestSetGrindAnchor(editShotId, side, editEquipmentId, replacePair)
-    }
-    function _sendPendingGrindAnchor() {
-        if (_pendingAnchorSide === "") return
-        var side = _pendingAnchorSide
-        var shotId = _pendingAnchorShotId
-        var packageId = _pendingAnchorPackageId
-        var replacePair = _pendingAnchorReplace
-        _pendingAnchorSide = ""
-        _pendingAnchorShotId = -1
-        _pendingAnchorPackageId = -1
-        _pendingAnchorReplace = false
-        if (!_saveFailed && shotId === editShotId)
-            EquipmentService.requestSetGrindAnchor(shotId, side, packageId, replacePair)
-    }
-
-    Connections {
-        target: EquipmentService
-        function onGrindAnchorMarked(shotId, side, error, replaced, sentPackageId) {
-            if (shotId !== postShotReviewPage.editShotId) return
-            // A pair refusal of a plain mark becomes the in-place question, unless the
-            // shot's equipment changed while the mark was in flight.
-            if (!replaced && sentPackageId === postShotReviewPage.editEquipmentId
-                    && grindCalibrationSection.offerRecreate(side, error))
-                return
-            var msg = error === "" && replaced
-                ? (side === "fine"
-                   ? TranslationManager.translate("grindcalibration.markedFineNew",
-                       "Fine anchor set. Now mark a shot on a coarser profile as the coarse anchor.")
-                   : TranslationManager.translate("grindcalibration.markedCoarseNew",
-                       "Coarse anchor set. Now mark a shot on a finer profile as the fine anchor."))
-                : error === ""
-                ? (side === "fine"
-                   ? TranslationManager.translate("grindcalibration.markedFine", "Marked as the fine anchor")
-                   : TranslationManager.translate("grindcalibration.markedCoarse", "Marked as the coarse anchor"))
-                : TranslationManager.translate("grindcalibration.markRefused", "Not marked: %1")
-                      .arg(grindCalibrationSection.reasonText(error))
-            grindAnchorToast.error = error !== ""
-            grindAnchorToast.show(msg)
-            if (AccessibilityManager.enabled)
-                AccessibilityManager.announce(msg)
-        }
-    }
-
     // `fullRetry`: the write carries every field, so its success clears _saveFailed.
     function _sendShotMetadata(metadata, fullRetry): bool {
         const requestId = HistoryService.requestUpdateShotMetadata(editShotId, metadata)
@@ -2081,14 +2003,14 @@ T.Page {
                         postShotReviewPage.autosave("dose")
                     }
                 }
-                Text { text: TranslationManager.translate("postshotreview.label.out", "Out"); font: Theme.labelFont; color: Theme.textSecondaryColor }
+                Text { text: TranslationManager.translate("postshotreview.label.yield", "Yield"); font: Theme.labelFont; color: Theme.textSecondaryColor }
                 ValueInput {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Theme.scaled(40)
                     from: 0; to: 500; stepSize: 0.1; decimals: 1; suffix: "g"
                     valueColor: Theme.dyeOutputColor
                     value: postShotReviewPage.editDrinkWeight
-                    accessibleName: TranslationManager.translate("postshotreview.accessible.output", "Output")
+                    accessibleName: TranslationManager.translate("postshotreview.label.yield", "Yield")
                     onValueModified: function(newValue) {
                         postShotReviewPage.editDrinkWeight = newValue
                         postShotReviewPage.calculateEy()
@@ -2106,6 +2028,51 @@ T.Page {
     }
 
 
+    // A name with its value box beside it.
+    component DetailField: RowLayout {
+        id: detailField
+        property string label: ""
+        property bool dotVisible: false
+        property color dotColor: "transparent"
+        default property alias field: fieldHolder.data
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1   // equal columns
+        spacing: Theme.scaled(9)
+        Text {
+            text: detailField.label
+            font: Theme.subtitleFont
+            color: Theme.textColor
+            Accessible.ignored: true
+        }
+        Rectangle {
+            Layout.preferredWidth: Theme.scaled(6)
+            Layout.preferredHeight: Theme.scaled(6)
+            radius: Theme.scaled(3)
+            visible: detailField.dotVisible
+            color: detailField.dotColor
+            Accessible.ignored: true
+        }
+        RowLayout {
+            id: fieldHolder
+            Layout.fillWidth: true
+            Layout.maximumWidth: Theme.scaled(165)
+        }
+        Item { Layout.fillWidth: true }
+    }
+    component MadeWithRow: RowLayout {
+        id: madeWithRow
+        property string label: ""
+        Layout.fillWidth: true
+        spacing: Theme.spacingMedium
+        Text {
+            Layout.preferredWidth: Theme.scaled(85)
+            text: madeWithRow.label
+            font: Theme.labelFont
+            color: Theme.textSecondaryColor
+            Accessible.ignored: true
+        }
+    }
+
     KeyboardAwareContainer {
         id: keyboardContainer
         anchors.fill: parent
@@ -2117,6 +2084,7 @@ T.Page {
 
     Flickable {
         id: flickable
+        objectName: "shotReviewScroll"
         anchors.fill: parent
         anchors.topMargin: Theme.pageTopMargin
         anchors.bottomMargin: Theme.bottomBarHeight
@@ -2164,6 +2132,18 @@ T.Page {
                             text: TranslationManager.translate("lab.review.load", "Load")
                             accessibleName: TranslationManager.translate("lab.review.loadAccessible", "Load this shot as the next shot")
                             onClicked: postShotReviewPage.labLoadShot()
+                        }
+                        HeaderPillButton {
+                            visible: reference.shotId > 0 && reference.beverage === "espresso"
+                                     && (reference.usable || reference.isReference)
+                            highlighted: reference.isReference
+                            text: "★ " + (reference.isReference
+                                ? TranslationManager.translate("referenceShot.pillIs", "Reference shot")
+                                : TranslationManager.translate("referenceShot.pillUse", "Use as reference"))
+                            accessibleName: reference.isReference
+                                ? TranslationManager.translate("referenceShot.remove", "Stop using as reference")
+                                : TranslationManager.translate("referenceShot.use", "Use as reference for this profile")
+                            onClicked: reference.toggle()
                         }
                         Item { Layout.fillWidth: true }
 
@@ -2472,6 +2452,35 @@ T.Page {
 
                 // Graph display options (advanced curves, flow scale).
                 GraphOptionsButton {}
+            }
+
+            // The reference button's question.
+            RowLayout {
+                Layout.fillWidth: true
+                visible: reference.confirming
+                spacing: Theme.spacingMedium
+                Text {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    font: Theme.bodyFont
+                    color: Theme.textColor
+                    text: reference.rescued
+                        ? TranslationManager.translate("referenceShot.rescued", "This shot was rescued by hand: its pressure or yield was changed. Use it anyway?")
+                        : TranslationManager.translate("referenceShot.replace", "This replaces your current reference shot for %1.").arg(reference.profile)
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: text
+                }
+                AccessibleButton {
+                    text: TranslationManager.translate("common.button.cancel", "Cancel")
+                    accessibleName: text
+                    onClicked: reference.confirming = false
+                }
+                AccessibleButton {
+                    primary: true
+                    text: TranslationManager.translate("referenceShot.confirm", "Use this shot")
+                    accessibleName: text
+                    onClicked: reference.toggle()
+                }
             }
 
             // Shot Plan snapshot line — this shot's dial-in rendered as a
@@ -2824,310 +2833,6 @@ T.Page {
                 }
             }
 
-            // === Measurements (Dose, Out, Grind, TDS, EY, Temp) ===
-            Item {
-                Layout.fillWidth: true
-                Layout.preferredHeight: measurementsLabel.height + measurementsRow.height + 4
-
-                Tr {
-                    id: measurementsLabel
-                    anchors.left: parent.left
-                    anchors.top: parent.top
-                    key: "postshotreview.section.measurements"
-                    fallback: "Measurements"
-                    color: Theme.textColor
-                    font.pixelSize: Theme.scaled(11)
-                    Accessible.ignored: true
-                }
-
-                RowLayout {
-                    id: measurementsRow
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: measurementsLabel.bottom
-                    anchors.topMargin: Theme.scaled(2)
-                    spacing: Theme.scaled(6)
-
-                    // Dose (bean weight)
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1   // equal share of the row
-                        spacing: Theme.scaled(2)
-                        Tr {
-                            key: "postshotreview.label.dose"
-                            fallback: "Dose"
-                            color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(10)
-                            Accessible.ignored: true
-                        }
-                        ValueInput {
-                            id: doseInput
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(36)
-                            from: 0
-                            to: 40
-                            stepSize: 0.1
-                            decimals: 1
-                            suffix: "g"
-                            valueColor: Theme.dyeDoseColor
-                            value: postShotReviewPage.editDoseWeight
-                            accessibleName: TranslationManager.translate("postshotreview.label.dose", "Dose") + " " + value + " " + TranslationManager.translate("postshotreview.unit.grams", "grams")
-                            onValueModified: function(newValue) {
-                                doseInput.value = newValue
-                                postShotReviewPage.editDoseWeight = newValue
-                                postShotReviewPage.calculateEy()
-                                postShotReviewPage.autosave("dose")
-                            }
-                            // valueCommitted is ValueInput's real end-of-
-                            // interaction signal (drag release / +/- release /
-                            // typed commit) — touch interactions never change
-                            // active focus, so this is what flushes the
-                            // deferred coalesced value. The focus-loss branch
-                            // covers the keyboard/tab path.
-                            onValueCommitted: postShotReviewPage.finalizeEdit()
-                            onActiveFocusChanged: {
-                                if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
-                                else postShotReviewPage.finalizeEdit()
-                            }
-                        }
-                    }
-
-                    // Out (drink weight)
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        spacing: Theme.scaled(2)
-                        Tr {
-                            key: "postshotreview.label.out"
-                            fallback: "Out"
-                            color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(10)
-                            Accessible.ignored: true
-                        }
-                        ValueInput {
-                            id: outInput
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(36)
-                            from: 0
-                            to: 500
-                            stepSize: 0.1
-                            decimals: 1
-                            suffix: "g"
-                            valueColor: Theme.dyeOutputColor
-                            value: postShotReviewPage.editDrinkWeight
-                            accessibleName: TranslationManager.translate("postshotreview.accessible.output", "Output") + " " + value + " " + TranslationManager.translate("postshotreview.unit.grams", "grams")
-                            onValueModified: function(newValue) {
-                                outInput.value = newValue
-                                postShotReviewPage.editDrinkWeight = newValue
-                                postShotReviewPage.calculateEy()
-                                postShotReviewPage.autosave("out")
-                            }
-                            // valueCommitted is ValueInput's real end-of-
-                            // interaction signal (drag release / +/- release /
-                            // typed commit) — touch interactions never change
-                            // active focus, so this is what flushes the
-                            // deferred coalesced value. The focus-loss branch
-                            // covers the keyboard/tab path.
-                            onValueCommitted: postShotReviewPage.finalizeEdit()
-                            onActiveFocusChanged: {
-                                if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
-                                else postShotReviewPage.finalizeEdit()
-                            }
-                        }
-                    }
-
-                    // Grind + RPM (moved from the field grid — the most-adjusted
-                    // dial-in, now beside Dose/Out). One tap-to-open control for
-                    // both halves ("grind · rpm"): tapping opens the grind picker
-                    // (wheels + keyboard entry). Grinder context is the SHOT's
-                    // grinder (editGrinderBrand/Model, seeded from editShotData)
-                    // — step, candidates and notation follow the grinder this
-                    // shot was pulled on, not the currently active one. Commits
-                    // autosave immediately: Done is the commit event (a
-                    // tap-to-open control has no blur).
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        spacing: Theme.scaled(2)
-                        Tr {
-                            key: "shotdetail.grind"
-                            fallback: "Grind"
-                            color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(10)
-                            Accessible.ignored: true
-                        }
-                        GrindField {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(36)
-                            presentation: "field"
-                            fieldColor: Theme.cardBackgroundColor   // match the Dose/Out steppers
-                            grinderBrand: postShotReviewPage.editGrinderBrand
-                            grinderModel: postShotReviewPage.editGrinderModel
-                            grindSetting: postShotReviewPage.editGrinderSetting
-                            rpmValue: postShotReviewPage.editRpm
-                            accessibleName: TranslationManager.translate("shotdetail.grind", "Grind")
-                            onGrindCommitted: function(v) {
-                                postShotReviewPage.editGrinderSetting = v
-                                postShotReviewPage.autosave("grinderSetting", true)
-                            }
-                            onRpmCommitted: function(rpm) {
-                                postShotReviewPage.editRpm = rpm
-                                postShotReviewPage.autosave("rpm", true)
-                            }
-                        }
-                    }
-
-                    // TDS (advanced mode only)
-                    ColumnLayout {
-                        visible: Settings.graph.advancedMode
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        spacing: Theme.scaled(2)
-                        RowLayout {
-                            spacing: Theme.scaled(4)
-                            Tr {
-                                key: "postshotreview.label.tds"
-                                fallback: "TDS"
-                                color: Theme.textSecondaryColor
-                                font.pixelSize: Theme.scaled(10)
-                                Accessible.ignored: true
-                            }
-                            // Refractometer status dot (only when configured)
-                            Rectangle {
-                                Layout.preferredWidth: Theme.scaled(6)
-                                Layout.preferredHeight: Theme.scaled(6)
-                                radius: Theme.scaled(3)
-                                visible: ShotReviewActions.refractometerConfigured
-                                color: {
-                                    if (!ShotReviewActions.refractometerConnected) return Theme.textSecondaryColor
-                                    if (ShotReviewActions.refractometerTds > 0) return Theme.successColor
-                                    return Theme.accentColor
-                                }
-                                Accessible.ignored: true
-                            }
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.scaled(2)
-                            ValueInput {
-                                id: tdsInput
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: Theme.scaled(36)
-                                from: 0
-                                to: 20
-                                stepSize: 0.01
-                                decimals: 2
-                                suffix: ""
-                                valueColor: Theme.dyeTdsColor
-                                value: postShotReviewPage.editDrinkTds
-                                accessibleName: TranslationManager.translate("postshotreview.label.tds", "TDS") + " " + value + " " + TranslationManager.translate("postshotreview.unit.percent", "percent")
-                                onValueModified: function(newValue) {
-                                    postShotReviewPage.editDrinkTds = newValue
-                                    postShotReviewPage.editDrinkTdsTempC = 0
-                                    postShotReviewPage.calculateEy()
-                                    postShotReviewPage.autosave("tds")
-                                }
-                                // valueCommitted is ValueInput's real end-of-
-                            // interaction signal (drag release / +/- release /
-                            // typed commit) — touch interactions never change
-                            // active focus, so this is what flushes the
-                            // deferred coalesced value. The focus-loss branch
-                            // covers the keyboard/tab path.
-                            onValueCommitted: postShotReviewPage.finalizeEdit()
-                            onActiveFocusChanged: {
-                                if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
-                                else postShotReviewPage.finalizeEdit()
-                            }
-                            }
-                        }
-                    }
-
-                    // EY (advanced mode only)
-                    ColumnLayout {
-                        visible: Settings.graph.advancedMode
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        spacing: Theme.scaled(2)
-                        Tr {
-                            key: "postshotreview.label.ey"
-                            fallback: "EY%"
-                            color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(10)
-                            Accessible.ignored: true
-                        }
-                        ValueInput {
-                            id: eyInput
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(36)
-                            from: 0
-                            to: 30
-                            stepSize: 0.1
-                            decimals: 1
-                            suffix: ""
-                            valueColor: Theme.dyeEyColor
-                            value: postShotReviewPage.editDrinkEy
-                            accessibleName: TranslationManager.translate("postshotreview.accessible.extractionyield", "Extraction yield") + " " + value + " " + TranslationManager.translate("postshotreview.unit.percent", "percent")
-                            onValueModified: function(newValue) {
-                                postShotReviewPage.editDrinkEy = newValue
-                                postShotReviewPage.autosave("ey")
-                            }
-                            // valueCommitted is ValueInput's real end-of-
-                            // interaction signal (drag release / +/- release /
-                            // typed commit) — touch interactions never change
-                            // active focus, so this is what flushes the
-                            // deferred coalesced value. The focus-loss branch
-                            // covers the keyboard/tab path.
-                            onValueCommitted: postShotReviewPage.finalizeEdit()
-                            onActiveFocusChanged: {
-                                if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
-                                else postShotReviewPage.finalizeEdit()
-                            }
-                        }
-                    }
-
-                    // Sample temperature of the refractometer reading (advanced mode only)
-                    ColumnLayout {
-                        visible: Settings.graph.advancedMode
-                        Layout.fillWidth: true
-                        Layout.preferredWidth: 1
-                        spacing: Theme.scaled(2)
-                        Tr {
-                            key: "postshotreview.label.tdsTemp"
-                            fallback: "Temp"
-                            color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(10)
-                            Accessible.ignored: true
-                        }
-                        Rectangle {
-                            id: tdsTempField
-                            readonly property string valueText: postShotReviewPage.editDrinkTdsTempC > 0
-                                ? Theme.formatTemperature(postShotReviewPage.editDrinkTdsTempC, 1) : "—"
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: Theme.scaled(36)
-                            radius: Theme.scaled(8)
-                            color: Theme.cardBackgroundColor
-                            border.width: 1
-                            border.color: Theme.textSecondaryColor
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: TranslationManager.translate("postshotreview.accessible.tdsTemp", "Sample temperature")
-                                + " " + (postShotReviewPage.editDrinkTdsTempC > 0
-                                    ? valueText
-                                    : TranslationManager.translate("postshotreview.accessible.notMeasured", "not measured"))
-                            Text {
-                                anchors.centerIn: parent
-                                width: parent.width - Theme.scaled(8)
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                text: tdsTempField.valueText
-                                color: Theme.textColor
-                                font: Theme.bodyFont
-                                Accessible.ignored: true
-                            }
-                        }
-                    }
-                }
-            }
-
             // Belka PORTAL mass-weighted EC, integral, tail slopes, and refractometer-calibrated ~TDS% / ~EY%
             Rectangle {
                 id: portalMetricsCard
@@ -3412,63 +3117,448 @@ T.Page {
                 }
             }
 
-            ShotResultsCard {
-                Layout.fillWidth: true
-                includeWaterResults: false
-                comparison: postShotReviewPage.shotOutcome.comparison || ({})
-                previousWhen: postShotReviewPage.shotOutcome.previousDateTime || ""
-                onCompareRequested: {
-                    ComparisonService.setShots([postShotReviewPage.shotOutcome.previousShotId,
-                                                postShotReviewPage.editShotId])
-                    AppShell.shotComparisonRequested()
-                }
-            }
-
+            // Everything about the shot in one card: the values to correct, what was
+            // measured, what it was made with, and where it was uploaded.
             Rectangle {
-                id: addedWaterCard
-                readonly property var water: ComparisonText.waterForShot(postShotReviewPage.editShotData)
-                readonly property string amountText: ComparisonText.waterAmountText(water)
-                readonly property string temperatureText: ComparisonText.waterTemperatureText(water)
+                id: detailsCard
+                readonly property int columnCount: width >= Theme.scaled(620) ? 3 : width >= Theme.scaled(420) ? 2 : 1
+                readonly property real columnGap: Theme.scaled(25)
+                readonly property string recipeName: recipeResolver.recipe.name || ""
+                readonly property bool hasEquipment: postShotReviewPage.editEquipmentName.length > 0
+                    || postShotReviewPage.editGrinderBrand.length > 0 || postShotReviewPage.editGrinderModel.length > 0
+                readonly property bool onVisualizer: postShotReviewPage._visualizerId !== ""
+                readonly property string visualizerUrl: onVisualizer && postShotReviewPage.editShotData
+                    ? (postShotReviewPage.editShotData.visualizerUrl || "") : ""
+                readonly property bool decentUploaded: !!postShotReviewPage._decentState.uploaded
+                readonly property bool decentRejected: !!postShotReviewPage._decentState.rejected
+                readonly property string decentUrl: decentUploaded
+                    ? ShotReviewActions.decentShotViewUrl(postShotReviewPage._decentState.serial,
+                                                          postShotReviewPage._decentState.serverShotId)
+                    : ""
                 Layout.fillWidth: true
-                implicitHeight: waterColumn.implicitHeight + Theme.spacingMedium * 2
-                visible: water.visible === true
+                Layout.preferredHeight: detailsColumn.implicitHeight + Theme.spacingMedium * 2
                 color: Theme.cardBackgroundColor
                 radius: Theme.cardRadius
-                Accessible.role: Accessible.StaticText
-                Accessible.name: ComparisonText.txt("water.title") + ". " + amountText + ". " + temperatureText
-                Accessible.focusable: true
+
                 ColumnLayout {
-                    id: waterColumn
+                    id: detailsColumn
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
                     anchors.margins: Theme.spacingMedium
                     spacing: Theme.spacingSmall
-                    Text {
+
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: ComparisonText.txt("water.title")
-                        font: Theme.subtitleFont
-                        color: Theme.textColor
-                        wrapMode: Text.WordWrap
+                        Text {
+                            Layout.fillWidth: true
+                            text: TranslationManager.translate("shotDetails.title", "Shot Details")
+                            font: Theme.subtitleFont
+                            color: Theme.textColor
+                            Accessible.role: Accessible.Heading
+                            Accessible.name: text
+                        }
+                        AccessibleButton {
+                            visible: shotNumbers.visible && shotNumbers.hiddenCount > 0
+                            subtle: true
+                            text: shotNumbers.showMore
+                                ? ComparisonText.txt("ui.showLess")
+                                : ComparisonText.txt("ui.showMore").arg(shotNumbers.hiddenCount)
+                            accessibleName: text
+                            onClicked: shotNumbers.showMore = !shotNumbers.showMore
+                        }
+                    }
+
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: detailsCard.columnCount
+                        columnSpacing: detailsCard.columnGap
+                        rowSpacing: Theme.spacingSmall
+
+                        DetailField {
+                            label: TranslationManager.translate("postshotreview.label.dose", "Dose")
+                            ValueInput {
+                                id: doseInput
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Theme.scaled(36)
+                                from: 0
+                                to: 40
+                                stepSize: 0.1
+                                decimals: 1
+                                suffix: "g"
+                                valueColor: Theme.dyeDoseColor
+                                value: postShotReviewPage.editDoseWeight
+                                accessibleName: TranslationManager.translate("postshotreview.label.dose", "Dose") + " " + value + " " + TranslationManager.translate("postshotreview.unit.grams", "grams")
+                                onValueModified: function(newValue) {
+                                    doseInput.value = newValue
+                                    postShotReviewPage.editDoseWeight = newValue
+                                    postShotReviewPage.calculateEy()
+                                    postShotReviewPage.autosave("dose")
+                                }
+                                // valueCommitted is ValueInput's real end-of-
+                                // interaction signal (drag release / +/- release /
+                                // typed commit) — touch interactions never change
+                                // active focus, so this is what flushes the
+                                // deferred coalesced value. The focus-loss branch
+                                // covers the keyboard/tab path.
+                                onValueCommitted: postShotReviewPage.finalizeEdit()
+                                onActiveFocusChanged: {
+                                    if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
+                                    else postShotReviewPage.finalizeEdit()
+                                }
+                            }
+                        }
+                        DetailField {
+                            label: TranslationManager.translate("postshotreview.label.yield", "Yield")
+                            ValueInput {
+                                id: outInput
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Theme.scaled(36)
+                                from: 0
+                                to: 500
+                                stepSize: 0.1
+                                decimals: 1
+                                suffix: "g"
+                                valueColor: Theme.dyeOutputColor
+                                value: postShotReviewPage.editDrinkWeight
+                                accessibleName: TranslationManager.translate("postshotreview.label.yield", "Yield") + " " + value + " " + TranslationManager.translate("postshotreview.unit.grams", "grams")
+                                onValueModified: function(newValue) {
+                                    outInput.value = newValue
+                                    postShotReviewPage.editDrinkWeight = newValue
+                                    postShotReviewPage.calculateEy()
+                                    postShotReviewPage.autosave("out")
+                                }
+                                // valueCommitted is ValueInput's real end-of-
+                                // interaction signal (drag release / +/- release /
+                                // typed commit) — touch interactions never change
+                                // active focus, so this is what flushes the
+                                // deferred coalesced value. The focus-loss branch
+                                // covers the keyboard/tab path.
+                                onValueCommitted: postShotReviewPage.finalizeEdit()
+                                onActiveFocusChanged: {
+                                    if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
+                                    else postShotReviewPage.finalizeEdit()
+                                }
+                            }
+                        }
+                        DetailField {
+                            label: TranslationManager.translate("shotdetail.grind", "Grind")
+                            GrindField {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Theme.scaled(36)
+                                presentation: "field"
+                                fieldColor: Theme.cardBackgroundColor   // match the Dose/Yield steppers
+                                grinderBrand: postShotReviewPage.editGrinderBrand
+                                grinderModel: postShotReviewPage.editGrinderModel
+                                grindSetting: postShotReviewPage.editGrinderSetting
+                                rpmValue: postShotReviewPage.editRpm
+                                accessibleName: TranslationManager.translate("shotdetail.grind", "Grind")
+                                onGrindCommitted: function(v) {
+                                    postShotReviewPage.editGrinderSetting = v
+                                    postShotReviewPage.autosave("grinderSetting", true)
+                                }
+                                onRpmCommitted: function(rpm) {
+                                    postShotReviewPage.editRpm = rpm
+                                    postShotReviewPage.autosave("rpm", true)
+                                }
+                            }
+                        }
+                        DetailField {
+                            label: TranslationManager.translate("postshotreview.label.tds", "TDS")
+                            visible: Settings.graph.advancedMode
+                            dotVisible: ShotReviewActions.refractometerConfigured
+                            dotColor: !ShotReviewActions.refractometerConnected ? Theme.textSecondaryColor
+                                : ShotReviewActions.refractometerTds > 0 ? Theme.successColor : Theme.accentColor
+                            ValueInput {
+                                id: tdsInput
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Theme.scaled(36)
+                                from: 0
+                                to: 20
+                                stepSize: 0.01
+                                decimals: 2
+                                suffix: ""
+                                valueColor: Theme.dyeTdsColor
+                                value: postShotReviewPage.editDrinkTds
+                                accessibleName: TranslationManager.translate("postshotreview.label.tds", "TDS") + " " + value + " " + TranslationManager.translate("postshotreview.unit.percent", "percent")
+                                onValueModified: function(newValue) {
+                                    postShotReviewPage.editDrinkTds = newValue
+                                    postShotReviewPage.editDrinkTdsTempC = 0
+                                    postShotReviewPage.calculateEy()
+                                    postShotReviewPage.autosave("tds")
+                                }
+                                // valueCommitted is ValueInput's real end-of-
+                            // interaction signal (drag release / +/- release /
+                            // typed commit) — touch interactions never change
+                            // active focus, so this is what flushes the
+                            // deferred coalesced value. The focus-loss branch
+                            // covers the keyboard/tab path.
+                            onValueCommitted: postShotReviewPage.finalizeEdit()
+                            onActiveFocusChanged: {
+                                if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
+                                else postShotReviewPage.finalizeEdit()
+                            }
+                            }
+                        }
+                        DetailField {
+                            label: TranslationManager.translate("postshotreview.label.ey", "EY%")
+                            visible: Settings.graph.advancedMode
+                            ValueInput {
+                                id: eyInput
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Theme.scaled(36)
+                                from: 0
+                                to: 30
+                                stepSize: 0.1
+                                decimals: 1
+                                suffix: ""
+                                valueColor: Theme.dyeEyColor
+                                value: postShotReviewPage.editDrinkEy
+                                accessibleName: TranslationManager.translate("postshotreview.accessible.extractionyield", "Extraction yield") + " " + value + " " + TranslationManager.translate("postshotreview.unit.percent", "percent")
+                                onValueModified: function(newValue) {
+                                    postShotReviewPage.editDrinkEy = newValue
+                                    postShotReviewPage.autosave("ey")
+                                }
+                                // valueCommitted is ValueInput's real end-of-
+                                // interaction signal (drag release / +/- release /
+                                // typed commit) — touch interactions never change
+                                // active focus, so this is what flushes the
+                                // deferred coalesced value. The focus-loss branch
+                                // covers the keyboard/tab path.
+                                onValueCommitted: postShotReviewPage.finalizeEdit()
+                                onActiveFocusChanged: {
+                                    if (activeFocus) { Keyboard.commit(); Keyboard.hide() }
+                                    else postShotReviewPage.finalizeEdit()
+                                }
+                            }
+                        }
+                        DetailField {
+                            label: TranslationManager.translate("postshotreview.label.tdsTemp", "Temp")
+                            visible: Settings.graph.advancedMode
+                            Rectangle {
+                                id: tdsTempField
+                                readonly property string valueText: postShotReviewPage.editDrinkTdsTempC > 0
+                                    ? Theme.formatTemperature(postShotReviewPage.editDrinkTdsTempC, 1) : "—"
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: Theme.scaled(36)
+                                radius: Theme.scaled(8)
+                                color: Theme.cardBackgroundColor
+                                border.width: 1
+                                border.color: Theme.textSecondaryColor
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: TranslationManager.translate("postshotreview.accessible.tdsTemp", "Sample temperature")
+                                    + " " + (postShotReviewPage.editDrinkTdsTempC > 0
+                                        ? valueText
+                                        : TranslationManager.translate("postshotreview.accessible.notMeasured", "not measured"))
+                                Text {
+                                    anchors.centerIn: parent
+                                    width: parent.width - Theme.scaled(8)
+                                    horizontalAlignment: Text.AlignHCenter
+                                    elide: Text.ElideRight
+                                    text: tdsTempField.valueText
+                                    color: Theme.textColor
+                                    font: Theme.bodyFont
+                                    Accessible.ignored: true
+                                }
+                            }
+                        }
+                    }
+
+                    ShotNumbersGrid {
+                        id: shotNumbers
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.scaled(4)
+                        columnCount: detailsCard.columnCount
+                        columnGap: detailsCard.columnGap
+                        comparison: postShotReviewPage.shotOutcome.comparison || ({})
+                        water: ComparisonText.waterForShot(postShotReviewPage.editShotData)
+                    }
+
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 1
+                        color: Theme.borderColor
                         Accessible.ignored: true
                     }
-                    Text {
-                        Layout.fillWidth: true
-                        text: addedWaterCard.amountText
-                        font: Theme.bodyFont
-                        color: Theme.textColor
-                        wrapMode: Text.WordWrap
-                        Accessible.ignored: true
+
+                    MadeWithRow {
+                        label: TranslationManager.translate("shotdetail.beaninfo", "Beans")
+                        BeanSummary {
+                            id: reviewBeanSummary
+                            Layout.fillWidth: true
+                            Layout.alignment: Qt.AlignVCenter
+                            useShotData: true
+                            roasterName: postShotReviewPage.editBeanBrand
+                            coffeeName: postShotReviewPage.editBeanType
+                            roastDate: postShotReviewPage.editRoastDate
+                            roastLevel: postShotReviewPage.editRoastLevel
+                            beanBaseData: postShotReviewPage.editBeanBaseJson
+                            frozenDate: postShotReviewPage.editShotData.frozenDate || ""
+                            defrostDate: postShotReviewPage.editShotData.defrostDate || ""
+                            openedDate: postShotReviewPage.editShotData.openedDate || ""
+                            referenceDate: (postShotReviewPage.editShotData.timestampIso || "").substring(0, 10)
+                            linkable: true
+                            onLinkRequested: postShotReviewPage.requestBeanLink()
+                        }
+                        AccessibleButton {
+                            subtle: true
+                            text: reviewBeanSummary.hasBeans ? TranslationManager.translate("shotDetails.change", "Change")
+                                                             : TranslationManager.translate("shotDetails.choose", "Choose")
+                            accessibleName: TranslationManager.translate("beans.button.accessible.change", "Change the selected beans")
+                            onClicked: (changeBeansLoader.ensure() as ChangeBeansDialog)?.open()
+                        }
                     }
-                    Text {
+                    BeanBaseDetailsRow {
                         Layout.fillWidth: true
-                        visible: text.length > 0
-                        text: addedWaterCard.temperatureText
-                        font: Theme.bodyFont
-                        color: Theme.textSecondaryColor
-                        wrapMode: Text.WordWrap
-                        Accessible.ignored: true
+                        // Overrides the component's own gate, so an unlinked shot would
+                        // otherwise paint its fallback into a zero-height box.
+                        visible: postShotReviewPage.beanBaseLinked
+                        beanBaseJson: postShotReviewPage.editBeanBaseJson
                     }
+
+                    MadeWithRow {
+                        label: TranslationManager.translate("shotdetail.equipment", "Equipment")
+                        Text {
+                            Layout.fillWidth: true
+                            text: detailsCard.hasEquipment ? postShotReviewPage.equipmentText()
+                                : TranslationManager.translate("postshotreview.equipmentNotSet", "Not set")
+                            font: Theme.bodyFont
+                            color: detailsCard.hasEquipment ? Theme.textColor : Theme.textSecondaryColor
+                            wrapMode: Text.WordWrap
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: TranslationManager.translate("shotdetail.equipment", "Equipment") + ", " + text
+                        }
+                        AccessibleButton {
+                            subtle: true
+                            text: detailsCard.hasEquipment ? TranslationManager.translate("shotDetails.change", "Change")
+                                                           : TranslationManager.translate("shotDetails.choose", "Choose")
+                            accessibleName: detailsCard.hasEquipment
+                                ? TranslationManager.translate("postshotreview.changeEquipment", "Change Equipment")
+                                : TranslationManager.translate("postshotreview.addEquipment", "Add Equipment")
+                            onClicked: (equipmentDialogLoader.ensure() as SwitchEquipmentDialog)?.openPicker()
+                        }
+                    }
+
+                    MadeWithRow {
+                        visible: (postShotReviewPage.editShotData.recipeId || -1) > 0 && detailsCard.recipeName !== ""
+                        label: TranslationManager.translate("shotdetail.recipe", "Recipe")
+                        Text {
+                            Layout.fillWidth: true
+                            text: Theme.replaceEmojiWithImg(postShotReviewPage.recipeText(), Theme.bodyFont.pixelSize)
+                            font: Theme.bodyFont
+                            color: Theme.textColor
+                            wrapMode: Text.WordWrap
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: TranslationManager.translate("shotdetail.recipe", "Recipe") + ", "
+                                + postShotReviewPage.recipeText()
+                            textFormat: Text.StyledText
+                        }
+                    }
+
+                    ColumnLayout {
+                        id: uploadsColumn
+                        visible: detailsCard.onVisualizer || detailsCard.decentUploaded || detailsCard.decentRejected
+                        Layout.fillWidth: true
+                        Layout.topMargin: Theme.spacingSmall
+                        spacing: Theme.spacingSmall
+
+                        RowLayout {
+                            visible: detailsCard.onVisualizer
+                            Layout.fillWidth: true
+                            spacing: Theme.scaled(6)
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: TranslationManager.translate("shotdetail.uploadedtovisualizer", "Uploaded to Visualizer")
+                            ThemedIcon {
+                                source: "qrc:/icons/CloudUpload.svg"
+                                iconSize: Theme.labelFont.pixelSize
+                                color: Theme.successColor
+                                Accessible.ignored: true
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: TranslationManager.translate("shotdetail.uploadedtovisualizer", "Uploaded to Visualizer")
+                                font: Theme.labelFont
+                                color: Theme.successColor
+                                elide: Text.ElideRight
+                                Accessible.ignored: true
+                            }
+                            Text {
+                                id: visualizerViewLink
+                                visible: detailsCard.visualizerUrl.length > 0
+                                text: TranslationManager.translate("shotdetail.viewOnVisualizer", "View on Visualizer")
+                                font: Theme.captionFont
+                                color: Theme.primaryColor
+                                Accessible.ignored: true
+                                AccessibleMouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -Theme.scaled(6)
+                                    accessibleName: TranslationManager.translate("shotdetail.viewOnVisualizerAccessible",
+                                                                                 "View this shot on Visualizer. Opens web browser")
+                                    accessibleItem: visualizerViewLink
+                                    onAccessibleClicked: postShotReviewPage.openExternal(detailsCard.visualizerUrl)
+                                }
+                            }
+                        }
+
+                        RowLayout {
+                            visible: detailsCard.decentUploaded || detailsCard.decentRejected
+                            Layout.fillWidth: true
+                            spacing: Theme.scaled(6)
+                            ThemedIcon {
+                                source: "qrc:/icons/CloudUpload.svg"
+                                iconSize: Theme.labelFont.pixelSize
+                                color: detailsCard.decentUploaded ? Theme.successColor : Theme.errorColor
+                                Accessible.ignored: true
+                            }
+                            Text {
+                                Layout.fillWidth: true
+                                text: detailsCard.decentUploaded
+                                      ? TranslationManager.translate("shotdetail.uploadedToDecent", "Uploaded to Decent")
+                                      : TranslationManager.translate("shotdetail.rejectedByDecent", "Not accepted by Decent (HTTP %1)")
+                                            .arg(postShotReviewPage._decentState.rejectedStatus || 0)
+                                font: Theme.labelFont
+                                color: detailsCard.decentUploaded ? Theme.successColor : Theme.errorColor
+                                elide: Text.ElideRight
+                                Accessible.role: Accessible.StaticText
+                                Accessible.name: text
+                            }
+                            Text {
+                                id: decentViewLink
+                                visible: detailsCard.decentUrl.length > 0
+                                text: TranslationManager.translate("shotdetail.viewOnDecent", "View on decentespresso.com")
+                                font: Theme.captionFont
+                                color: Theme.primaryColor
+                                Accessible.ignored: true
+                                AccessibleMouseArea {
+                                    anchors.fill: parent
+                                    anchors.margins: -Theme.scaled(6)
+                                    accessibleName: TranslationManager.translate("shotdetail.viewOnDecentAccessible",
+                                                                                 "View this shot on decentespresso.com. Opens web browser")
+                                    accessibleItem: decentViewLink
+                                    onAccessibleClicked: postShotReviewPage.openExternal(detailsCard.decentUrl)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            ShotCompareCard {
+                id: compareCard
+                objectName: "shotCompare"
+                Layout.fillWidth: true
+                comparison: postShotReviewPage.shotOutcome.comparison || ({})
+                otherWhen: postShotReviewPage.shotOutcome.previousDateTime || ""
+                againstReference: postShotReviewPage.shotOutcome.againstReference === true
+                onCompareRequested: {
+                    ComparisonService.setShots([postShotReviewPage.shotOutcome.previousShotId,
+                                                postShotReviewPage.editShotId])
+                    AppShell.shotComparisonRequested()
+                }
+                // Every shot starts tidy.
+                Connections {
+                    target: postShotReviewPage
+                    function onEditShotIdChanged() { compareCard.open = false }
                 }
             }
 
@@ -3480,56 +3570,6 @@ T.Page {
             }
 
 
-
-            // Standalone bean summary (+ Change Beans) — shown ONLY when the
-            // shot used no recipe. With a recipe these fold into the recipe card
-            // above, so it reads as one cohesive recipe. Bean dialog + equipment
-            // picker live at page scope (shared with the recipe card).
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: Theme.scaled(8)
-                visible: (postShotReviewPage.editShotData.recipeId || -1) <= 0
-
-                BeanSummary {
-                    id: reviewBeanSummary
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignVCenter
-                    useShotData: true
-                    roasterName: postShotReviewPage.editBeanBrand
-                    coffeeName: postShotReviewPage.editBeanType
-                    roastDate: postShotReviewPage.editRoastDate
-                    roastLevel: postShotReviewPage.editRoastLevel
-                    beanBaseData: postShotReviewPage.editBeanBaseJson
-                    frozenDate: postShotReviewPage.editShotData.frozenDate || ""
-                    defrostDate: postShotReviewPage.editShotData.defrostDate || ""
-                    openedDate: postShotReviewPage.editShotData.openedDate || ""
-                    referenceDate: (postShotReviewPage.editShotData.timestampIso || "").substring(0, 10)
-                    linkable: true
-                    onLinkRequested: postShotReviewPage.requestBeanLink()
-                }
-
-                AccessibleButton {
-                    Layout.preferredHeight: Theme.scaled(44)
-                    Layout.alignment: Qt.AlignVCenter
-                    text: reviewBeanSummary.hasBeans
-                        ? TranslationManager.translate("beans.button.change", "Change Beans")
-                        : TranslationManager.translate("beans.button.select", "Select Beans")
-                    accessibleName: TranslationManager.translate("beans.button.accessible.change", "Change the selected beans")
-                    onClicked: (changeBeansLoader.ensure() as ChangeBeansDialog)?.open()
-                }
-            }
-
-            BeanBaseDetailsRow {
-                Layout.fillWidth: true
-                // Recipe-gate AND the bean-linked gate. This override replaces the
-                // component's own `visible: hasData`, so without beanBaseLinked an
-                // unlinked no-recipe shot forces the row visible: it then paints its
-                // "Linked to Bean Base / Tap for bean details" fallback into a
-                // zero-height box (implicitHeight is 0 when !hasData), overlapping
-                // the Barista field below with a dead tap target.
-                visible: (postShotReviewPage.editShotData.recipeId || -1) <= 0 && postShotReviewPage.beanBaseLinked
-                beanBaseJson: postShotReviewPage.editBeanBaseJson
-            }
 
             // Best-effort enrichment merge after a canonical pick (same
             // contract as BeanInfoPage, but into the SHOT's snapshot).
@@ -3572,487 +3612,6 @@ T.Page {
                 onVisibleChanged: if (visible && !postShotReviewPage._baristaHistoryLoaded) postShotReviewPage._refreshBaristaHistory()
                 onTextEdited: function(t) { postShotReviewPage.editBarista = t }
                 onInputBlurred: postShotReviewPage.autosave("barista", true)
-            }
-
-            // Recipe card (recipeId > 0): the recipe AND its components in
-            // one cohesive card, modelled on the recipe editor's summary.
-            // Beans and equipment are edited right here; profile, dial-in
-            // and steam/water are read-only echoes (grind/RPM are edited in
-            // the Dial-in row at the top). Every value is this page's live
-            // edit state. When a recipe is used this replaces the standalone
-            // bean and equipment controls (which gate to the no-recipe case).
-            Rectangle {
-                id: recipeCard
-                Layout.fillWidth: true
-                Layout.preferredHeight: recipeColumn.implicitHeight + Theme.scaled(24)
-                color: Theme.cardBackgroundColor
-                radius: Theme.cardRadius
-                border.width: 1
-                border.color: Theme.borderColor
-                visible: (postShotReviewPage.editShotData.recipeId || -1) > 0
-
-                readonly property string recipeName: recipeResolver.recipe.name || ""
-                readonly property string recipeDrinkLabel:
-                    DrinkType.shortLabel(DrinkType.fromRecipeMap(recipeResolver.recipe))
-
-                Accessible.role: Accessible.Grouping
-                Accessible.name: {
-                    var parts = [TranslationManager.translate("shotdetail.recipe", "Recipe")]
-                    if (recipeName !== "") parts.push(recipeName)
-                    if (recipeDrinkLabel !== "") parts.push(recipeDrinkLabel)
-                    var p = postShotReviewPage.recipeProfileText(); if (p !== "") parts.push(p)
-                    return parts.join(", ")
-                }
-
-                ColumnLayout {
-                    id: recipeColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Theme.scaled(12)
-                    spacing: Theme.spacingSmall
-
-                    // --- Hero: eyebrow + recipe name + drink type ---
-                    Tr {
-                        key: "shotdetail.recipe"
-                        fallback: "Recipe"
-                        font: Theme.captionFont
-                        color: Theme.textSecondaryColor
-                        Accessible.ignored: true
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        visible: recipeCard.recipeName !== ""
-                        textFormat: Text.StyledText
-                        text: Theme.replaceEmojiWithImg(recipeCard.recipeName, Theme.titleFont.pixelSize)
-                        font: Theme.titleFont
-                        color: Theme.textColor
-                        wrapMode: Text.WordWrap
-                        Accessible.ignored: true
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.scaled(6)
-                        visible: recipeCard.recipeDrinkLabel !== ""
-                        ColoredIcon {
-                            Layout.alignment: Qt.AlignVCenter
-                            source: DrinkType.icon(DrinkType.fromRecipeMap(recipeResolver.recipe))
-                            iconWidth: Theme.scaled(16)
-                            iconHeight: Theme.scaled(16)
-                            iconColor: Theme.textSecondaryColor
-                            Accessible.ignored: true
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: recipeCard.recipeDrinkLabel
-                            font: Theme.bodyFont
-                            color: Theme.textSecondaryColor
-                            wrapMode: Text.WordWrap
-                            Accessible.ignored: true
-                        }
-                    }
-                    Rectangle {
-                        Layout.fillWidth: true
-                        Layout.topMargin: Theme.scaled(2)
-                        Layout.bottomMargin: Theme.scaled(2)
-                        Layout.preferredHeight: Theme.scaled(1)
-                        color: Theme.borderColor
-                        Accessible.ignored: true
-                    }
-
-                    // Profile (read-only)
-                    RecipeField {
-                        fieldLabel: trRowProfile.text
-                        value: postShotReviewPage.recipeProfileText()
-                    }
-
-                    // Beans (editable — Change Beans opens the shared dialog)
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.scaled(2)
-                        Text {
-                            text: trRowBeans.text
-                            font: Theme.captionFont
-                            color: Theme.textSecondaryColor
-                            Accessible.ignored: true
-                        }
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: Theme.scaled(8)
-                            BeanSummary {
-                                id: reviewRecipeBeanSummary
-                                Layout.fillWidth: true
-                                Layout.alignment: Qt.AlignVCenter
-                                useShotData: true
-                                roasterName: postShotReviewPage.editBeanBrand
-                                coffeeName: postShotReviewPage.editBeanType
-                                roastDate: postShotReviewPage.editRoastDate
-                                roastLevel: postShotReviewPage.editRoastLevel
-                                beanBaseData: postShotReviewPage.editBeanBaseJson
-                                frozenDate: postShotReviewPage.editShotData.frozenDate || ""
-                                defrostDate: postShotReviewPage.editShotData.defrostDate || ""
-                                openedDate: postShotReviewPage.editShotData.openedDate || ""
-                                referenceDate: (postShotReviewPage.editShotData.timestampIso || "").substring(0, 10)
-                                linkable: true
-                                onLinkRequested: postShotReviewPage.requestBeanLink()
-                            }
-                            AccessibleButton {
-                                Layout.preferredHeight: Theme.scaled(44)
-                                Layout.alignment: Qt.AlignVCenter
-                                text: reviewRecipeBeanSummary.hasBeans
-                                    ? TranslationManager.translate("beans.button.change", "Change Beans")
-                                    : TranslationManager.translate("beans.button.select", "Select Beans")
-                                accessibleName: TranslationManager.translate("beans.button.accessible.change", "Change the selected beans")
-                                onClicked: (changeBeansLoader.ensure() as ChangeBeansDialog)?.open()
-                            }
-                        }
-                        BeanBaseDetailsRow {
-                            Layout.fillWidth: true
-                            beanBaseJson: postShotReviewPage.editBeanBaseJson
-                        }
-                    }
-
-                    // Dial-in (read-only) — grind/RPM are edited in the
-                    // Dial-in row above; echoed here as part of the overview.
-                    RecipeField {
-                        fieldLabel: trRowDialIn.text
-                        value: postShotReviewPage.recipeDialInText()
-                    }
-
-                    // Steam / Hot water (read-only)
-                    RecipeField {
-                        fieldLabel: trRowSteam.text
-                        value: postShotReviewPage.recipeSteamText()
-                    }
-                    RecipeField {
-                        fieldLabel: trRowWater.text
-                        value: postShotReviewPage.recipeWaterText()
-                    }
-
-                    // Equipment (editable — Change Equipment opens the picker)
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: Theme.scaled(2)
-                        Text {
-                            text: trRowEquipment.text
-                            font: Theme.captionFont
-                            color: Theme.textSecondaryColor
-                            Accessible.ignored: true
-                        }
-                        EquipmentSummary {
-                            id: reviewRecipeEquipment
-                            Layout.fillWidth: true
-                            visible: reviewRecipeEquipment.accessibleSummary !== ""
-                            grinderName: postShotReviewPage.editEquipmentName || ""
-                            grinderBrand: postShotReviewPage.editGrinderBrand
-                            grinderModel: postShotReviewPage.editGrinderModel
-                            grinderBurrs: postShotReviewPage.editGrinderBurrs
-                            basketBrand: postShotReviewPage.editBasketBrand
-                            basketModel: postShotReviewPage.editBasketModel
-                            puckPrepCanonical: postShotReviewPage.editPuckPrep
-                        }
-                        AccessibleButton {
-                            Layout.preferredHeight: Theme.scaled(36)
-                            _customFontSize: Theme.captionFont.pixelSize
-                            leftPadding: Theme.scaled(10)
-                            rightPadding: Theme.scaled(10)
-                            text: (postShotReviewPage.editEquipmentName.length > 0 || postShotReviewPage.editGrinderBrand.length > 0 || postShotReviewPage.editGrinderModel.length > 0)
-                                  ? TranslationManager.translate("postshotreview.changeEquipment", "Change Equipment")
-                                  : TranslationManager.translate("postshotreview.addEquipment", "Add Equipment")
-                            accessibleName: text
-                            onClicked: (equipmentDialogLoader.ensure() as SwitchEquipmentDialog)?.openPicker()
-                        }
-                    }
-                }
-            }
-
-            // Equipment identity card (grinder + basket + puck prep), styled
-            // like the inventory EquipmentCard and sharing its EquipmentSummary
-            // renderer: hardware context, after the per-shot dial-in and metadata
-            // it describes. Grind setting + RPM are omitted here — they are
-            // the per-shot dial-in edited in the fields above, so echoing them
-            // read-only would only duplicate. Re-point via the Change Equipment
-            // button (occupying the same action-button row the inventory card
-            // uses); all details live on the card, so there is no separate info
-            // button.
-            Rectangle {
-                id: equipmentCard
-                Layout.fillWidth: true
-                Layout.preferredHeight: equipmentCardColumn.implicitHeight + Theme.scaled(24)
-                // With a recipe, equipment folds into the recipe card above.
-                visible: (postShotReviewPage.editShotData.recipeId || -1) <= 0
-                readonly property bool hasEquipment: postShotReviewPage.editEquipmentName.length > 0
-                                                     || postShotReviewPage.editGrinderBrand.length > 0 || postShotReviewPage.editGrinderModel.length > 0
-                color: Theme.cardBackgroundColor
-                radius: Theme.cardRadius
-                border.width: 1
-                border.color: Theme.borderColor
-                Accessible.role: Accessible.Grouping
-                Accessible.name: TranslationManager.translate("postshotreview.label.equipment", "Equipment:")
-                    + " " + (hasEquipment ? equipmentSummary.accessibleSummary
-                                          : TranslationManager.translate("postshotreview.equipmentNotSet", "Not set"))
-
-                ColumnLayout {
-                    id: equipmentCardColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Theme.scaled(12)
-                    spacing: Theme.scaled(6)
-
-                    EquipmentSummary {
-                        id: equipmentSummary
-                        Layout.fillWidth: true
-                        visible: equipmentCard.hasEquipment
-                        grinderName: postShotReviewPage.editEquipmentName || ""
-                        grinderBrand: postShotReviewPage.editGrinderBrand
-                        grinderModel: postShotReviewPage.editGrinderModel
-                        grinderBurrs: postShotReviewPage.editGrinderBurrs
-                        basketBrand: postShotReviewPage.editBasketBrand
-                        basketModel: postShotReviewPage.editBasketModel
-                        puckPrepCanonical: postShotReviewPage.editPuckPrep
-                    }
-                    Text {
-                        Layout.fillWidth: true
-                        visible: !equipmentCard.hasEquipment
-                        elide: Text.ElideRight
-                        text: TranslationManager.translate("postshotreview.equipmentNotSet", "Not set")
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: Theme.subtitleFont.pixelSize
-                        font.bold: true
-                        color: Theme.textSecondaryColor
-                        Accessible.ignored: true
-                    }
-                    AccessibleButton {
-                        Layout.preferredHeight: Theme.scaled(36)
-                        _customFontSize: Theme.captionFont.pixelSize
-                        leftPadding: Theme.scaled(10)
-                        rightPadding: Theme.scaled(10)
-                        text: equipmentCard.hasEquipment
-                              ? TranslationManager.translate("postshotreview.changeEquipment", "Change Equipment")
-                              : TranslationManager.translate("postshotreview.addEquipment", "Add Equipment")
-                        accessibleName: text
-                        onClicked: (equipmentDialogLoader.ensure() as SwitchEquipmentDialog)?.openPicker()
-                    }
-                }
-            }
-
-            // Grind calibration (add-grinder-ugs-calibration): outside the equipment
-            // and recipe cards, so recipe shots can be marked too.
-            Rectangle {
-                id: grindCalibrationCard
-                readonly property string beverage: (postShotReviewPage.editShotData.beverageType || "espresso").toLowerCase()
-                Layout.fillWidth: true
-                visible: (postShotReviewPage.editShotData.equipmentId || -1) > 0 && beverage === "espresso"
-                Layout.preferredHeight: grindCalibrationSection.implicitHeight + Theme.scaled(24)
-                color: Theme.cardBackgroundColor
-                radius: Theme.cardRadius
-                border.width: 1
-                border.color: Theme.borderColor
-
-                GrindCalibrationSection {
-                    id: grindCalibrationSection
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Theme.scaled(12)
-                    compact: true
-                    packageId: postShotReviewPage.editShotData.equipmentId || -1
-                    shotId: postShotReviewPage.editShotId
-                    onMarkRequested: function(side, replacePair) { postShotReviewPage.markGrindAnchor(side, replacePair) }
-                }
-            }
-
-            // The user's standard for this profile (Decendant): the Shot Summary, NEXT GRIND
-            // and the AI all measure other shots against it.
-            Rectangle {
-                id: referenceCard
-                readonly property var shot: postShotReviewPage.editShotData
-                readonly property string profile: String(shot.profileName || "")
-                readonly property var detectors: shot.detectorResults || ({})
-                readonly property bool usable: !!detectors.pourMetrics && profile !== ""
-                readonly property int shotId: Number(shot.id || 0)
-                readonly property bool isReference: shotId > 0 && LabPrefs.referenceShotId(profile) === shotId
-                readonly property bool replaces: !isReference && LabPrefs.referenceShotId(profile) > 0
-                readonly property bool rescued: detectors.manualPressureRescue === true
-                    || (Number(detectors.yieldToTargetRatio || 0) > 0
-                        && (Number(detectors.yieldToTargetRatio) < 0.8 || Number(detectors.yieldToTargetRatio) > 1.15))
-                property bool confirming: false
-                onShotIdChanged: confirming = false
-                function mark(): void {
-                    LabPrefs.setReferenceShot(profile, shot)
-                    confirming = false
-                    postShotReviewPage._neighbourShots = ({})
-                }
-                Layout.fillWidth: true
-                Layout.preferredHeight: referenceColumn.implicitHeight + Theme.scaled(24)
-                visible: shotId > 0 && grindCalibrationCard.beverage === "espresso"
-                color: Theme.cardBackgroundColor
-                radius: Theme.cardRadius
-                border.width: 1
-                border.color: isReference ? Theme.primaryColor : Theme.borderColor
-
-                ColumnLayout {
-                    id: referenceColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Theme.scaled(12)
-                    spacing: Theme.spacingSmall
-
-                    Text {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        font: Theme.bodyFont
-                        color: Theme.textColor
-                        text: !referenceCard.usable
-                            ? TranslationManager.translate("referenceShot.unusable", "This shot has too little pressure data to be a reference.")
-                            : referenceCard.confirming && referenceCard.rescued
-                            ? TranslationManager.translate("referenceShot.rescued", "This shot was rescued by hand: its pressure or yield was changed. Use it anyway?")
-                            : referenceCard.confirming
-                            ? TranslationManager.translate("referenceShot.replace", "This replaces your current reference shot for %1.").arg(referenceCard.profile)
-                            : referenceCard.isReference
-                            ? TranslationManager.translate("referenceShot.isReference", "This is your reference shot for %1. Other shots are compared with it.").arg(referenceCard.profile)
-                            : TranslationManager.translate("referenceShot.explain", "A really good one? Other %1 shots will be compared with it.").arg(referenceCard.profile)
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: referenceCard.usable
-                        spacing: Theme.spacingMedium
-                        AccessibleButton {
-                            primary: !referenceCard.isReference
-                            text: referenceCard.isReference
-                                ? TranslationManager.translate("referenceShot.remove", "Stop using as reference")
-                                : referenceCard.confirming
-                                ? TranslationManager.translate("referenceShot.confirm", "Use this shot")
-                                : TranslationManager.translate("referenceShot.use", "Use as reference for this profile")
-                            accessibleName: text
-                            onClicked: {
-                                if (referenceCard.isReference) {
-                                    LabPrefs.clearReferenceShot(referenceCard.profile)
-                                    postShotReviewPage._neighbourShots = ({})
-                                } else if (!referenceCard.confirming && (referenceCard.rescued || referenceCard.replaces)) {
-                                    referenceCard.confirming = true
-                                } else {
-                                    referenceCard.mark()
-                                }
-                            }
-                        }
-                        AccessibleButton {
-                            visible: referenceCard.confirming
-                            text: TranslationManager.translate("common.button.cancel", "Cancel")
-                            accessibleName: text
-                            onClicked: referenceCard.confirming = false
-                        }
-                        Item { Layout.fillWidth: true }
-                    }
-                }
-            }
-
-            // Where this shot has been uploaded. Uploading itself is the bottom bar's.
-            Rectangle {
-                id: uploadsCard
-                readonly property bool onVisualizer: postShotReviewPage._visualizerId !== ""
-                readonly property string visualizerUrl: onVisualizer && postShotReviewPage.editShotData
-                    ? (postShotReviewPage.editShotData.visualizerUrl || "") : ""
-                readonly property bool decentUploaded: !!postShotReviewPage._decentState.uploaded
-                readonly property bool decentRejected: !!postShotReviewPage._decentState.rejected
-                readonly property string decentUrl: decentUploaded
-                    ? ShotReviewActions.decentShotViewUrl(postShotReviewPage._decentState.serial,
-                                                          postShotReviewPage._decentState.serverShotId)
-                    : ""
-                Layout.fillWidth: true
-                Layout.preferredHeight: uploadsColumn.implicitHeight + Theme.spacingMedium * 2
-                visible: onVisualizer || decentUploaded || decentRejected
-                color: Theme.cardBackgroundColor
-                radius: Theme.cardRadius
-
-                ColumnLayout {
-                    id: uploadsColumn
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.margins: Theme.spacingMedium
-                    spacing: Theme.spacingSmall
-
-                    RowLayout {
-                        visible: uploadsCard.onVisualizer
-                        Layout.fillWidth: true
-                        spacing: Theme.scaled(6)
-                        Accessible.role: Accessible.StaticText
-                        Accessible.name: TranslationManager.translate("shotdetail.uploadedtovisualizer", "Uploaded to Visualizer")
-                        ThemedIcon {
-                            source: "qrc:/icons/CloudUpload.svg"
-                            iconSize: Theme.labelFont.pixelSize
-                            color: Theme.successColor
-                            Accessible.ignored: true
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: TranslationManager.translate("shotdetail.uploadedtovisualizer", "Uploaded to Visualizer")
-                            font: Theme.labelFont
-                            color: Theme.successColor
-                            elide: Text.ElideRight
-                            Accessible.ignored: true
-                        }
-                        Text {
-                            id: visualizerViewLink
-                            visible: uploadsCard.visualizerUrl.length > 0
-                            text: TranslationManager.translate("shotdetail.viewOnVisualizer", "View on Visualizer")
-                            font: Theme.captionFont
-                            color: Theme.primaryColor
-                            Accessible.ignored: true
-                            AccessibleMouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -Theme.scaled(6)
-                                accessibleName: TranslationManager.translate("shotdetail.viewOnVisualizerAccessible",
-                                                                             "View this shot on Visualizer. Opens web browser")
-                                accessibleItem: visualizerViewLink
-                                onAccessibleClicked: postShotReviewPage.openExternal(uploadsCard.visualizerUrl)
-                            }
-                        }
-                    }
-
-                    RowLayout {
-                        visible: uploadsCard.decentUploaded || uploadsCard.decentRejected
-                        Layout.fillWidth: true
-                        spacing: Theme.scaled(6)
-                        ThemedIcon {
-                            source: "qrc:/icons/CloudUpload.svg"
-                            iconSize: Theme.labelFont.pixelSize
-                            color: uploadsCard.decentUploaded ? Theme.successColor : Theme.errorColor
-                            Accessible.ignored: true
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            text: uploadsCard.decentUploaded
-                                  ? TranslationManager.translate("shotdetail.uploadedToDecent", "Uploaded to Decent")
-                                  : TranslationManager.translate("shotdetail.rejectedByDecent", "Not accepted by Decent (HTTP %1)")
-                                        .arg(postShotReviewPage._decentState.rejectedStatus || 0)
-                            font: Theme.labelFont
-                            color: uploadsCard.decentUploaded ? Theme.successColor : Theme.errorColor
-                            elide: Text.ElideRight
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: text
-                        }
-                        Text {
-                            id: decentViewLink
-                            visible: uploadsCard.decentUrl.length > 0
-                            text: TranslationManager.translate("shotdetail.viewOnDecent", "View on decentespresso.com")
-                            font: Theme.captionFont
-                            color: Theme.primaryColor
-                            Accessible.ignored: true
-                            AccessibleMouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -Theme.scaled(6)
-                                accessibleName: TranslationManager.translate("shotdetail.viewOnDecentAccessible",
-                                                                             "View this shot on decentespresso.com. Opens web browser")
-                                accessibleItem: decentViewLink
-                                onAccessibleClicked: postShotReviewPage.openExternal(uploadsCard.decentUrl)
-                            }
-                        }
-                    }
-                }
             }
 
             RowLayout {
@@ -4379,18 +3938,12 @@ T.Page {
     BottomBar {
         id: bottomBar
         compact: true
-        title: TranslationManager.translate("postshotreview.title", "Shot Review")
+        backText: TranslationManager.translate("bottombar.button.back", "Back")
         onBackClicked: postShotReviewPage.handleBack()
 
-        leftContent: BottomBarSubtitle {
-            bar: bottomBar
-            page: postShotReviewPage
-            // Decendant: one line, so it fits the slim bar.
-            widthFraction: 0.45
-            primaryText: (postShotReviewPage.editShotData.profileName || "")
-                + (postShotReviewPage.editShotData.timestamp
-                   ? " · " + postShotReviewPage.labDate(postShotReviewPage.editShotData.timestamp) : "")
-        }
+        centerText: (postShotReviewPage.editShotData.profileName || "")
+            + (postShotReviewPage.editShotData.timestamp
+               ? " · " + postShotReviewPage.labDate(postShotReviewPage.editShotData.timestamp) : "")
 
         // Undo button — edits autosave on every commit point; this reverts the
         // most recent committed change (repeatable). Visible only when there is
@@ -4607,5 +4160,4 @@ T.Page {
     }
 
 
-    StatusToast { id: grindAnchorToast }
 }

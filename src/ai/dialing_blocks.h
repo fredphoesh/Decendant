@@ -508,6 +508,19 @@ struct GrindCalibrationStatus {
     GrindStartShot start;               // the intercept every derived number moves from
     QHash<QString, GrindOwnSetting> ownSettings;  // kbId -> the bag's own setting
     bool rpmCapable = false;            // EquipmentStorage::deriveRpmCapable for the package's grinder
+    // The shots a side can be set to, newest first: each passes every per-shot rule. Two
+    // make a pair when batch and rpm match and their UGS are kMinAnchorSpanUgs apart.
+    struct Choice {
+        qint64 shotId = 0;
+        qint64 timestamp = 0;
+        QString profileName;
+        QString bean;
+        QString batch;
+        QString setting;
+        double ugs = 0.0;
+        int rpm = 0;
+    };
+    QList<Choice> choices;
     // A published key, and `ugs` inside the validated window plus the extrapolation cap.
     bool inRange(double ugs) const;
     // `from`'s setting moved to `ugs` by the key. Meaningful only when inRange(ugs).

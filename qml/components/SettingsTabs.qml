@@ -19,7 +19,7 @@ QtObject {
     readonly property var tabs: [
         { id: "connections",    key: "settings.tab.connections",    fallback: "Connections",       source: "settings/SettingsConnectionsTab.qml",     loadSync: true,  debugOnly: false },
         { id: "machine",        key: "settings.tab.machine",        fallback: "Machine",           source: "settings/SettingsMachineTab.qml",         loadSync: false, debugOnly: false },
-        { id: "calibration",    key: "settings.tab.calibration",    fallback: "Calibration",       source: "settings/SettingsCalibrationTab.qml",     loadSync: false, debugOnly: false },
+        { id: "calibration",    key: "settings.tab.equipment",      fallback: "Equipment",         source: "settings/SettingsCalibrationTab.qml",     loadSync: false, debugOnly: false },
         { id: "historyData",    key: "settings.tab.historyData",    fallback: "History & Data",    source: "settings/SettingsHistoryDataTab.qml",     loadSync: false, debugOnly: false },
         { id: "themes",         key: "settings.tab.themes",         fallback: "Themes",            source: "settings/SettingsThemesTab.qml",          loadSync: false, debugOnly: false },
         { id: "layout",         key: "settings.tab.layout",         fallback: "Layout",            source: "settings/SettingsLayoutTab.qml",          loadSync: false, debugOnly: false },

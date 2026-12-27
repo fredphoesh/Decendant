@@ -2099,6 +2099,36 @@ jobs:
             "Decenza_${{ steps.version.outputs.version }}-aarch64.AppImage" \
             --clobber
 
+  # The app compares this line with its own build number to offer an update, so it changes
+  # only once every requested platform is on the release.
+  release-build-number:
+    needs: [plan, build-android, build-windows]
+    if: >-
+      ${{ !cancelled() && github.event_name == 'workflow_dispatch' && inputs.upload_to_release == true
+          && needs.build-android.result == 'success' && needs.build-windows.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+      - name: Put the build number in the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG=$(sed -nE 's/^project\(Decenza VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          CODE=$(tr -d '[:space:]' < versioncode.txt)
+          [[ "$TAG" =~ ^[0-9.]+$ && "$CODE" =~ ^[0-9]+$ ]]
+          gh release view "$TAG" --json body --jq .body > notes.md
+          if grep -qE '^Build:? [0-9]+' notes.md; then
+            sed -i -E "s/^Build:? [0-9]+/Build: $CODE/" notes.md
+          else
+            printf '\nBuild: %s\n' "$CODE" >> notes.md
+          fi
+          gh release edit "$TAG" --notes-file notes.md
+          gh release view "$TAG" --json body --jq .body | grep -E '^Build: '
+
   prune-wasm:
     needs: wasm-bundle
     if: ${{ !cancelled() && needs.wasm-bundle.result != 'skipped' }}

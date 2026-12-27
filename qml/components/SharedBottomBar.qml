@@ -11,6 +11,11 @@ Item {
     required property SharedButtonInteraction interaction
 
     property string title: ""
+    // A word beside the arrow that says what the arrow does, on pages whose name is
+    // already at the top; it is part of the button.
+    property string backText: ""
+    // What the page shows, in the middle of the bar, moved only to clear the buttons.
+    property string centerText: ""
     property color barColor: barStyle.defaultBarColor
     property bool showBackButton: true
     property string rightText: ""
@@ -57,6 +62,23 @@ Item {
         color: root.barStyle.borderColor
     }
 
+    Text {
+        id: centerLabel
+        readonly property real leftEdge: root.barStyle.chartMarginSmall + titleRow.width + root.barStyle.spacingMedium
+        readonly property real rightEdge: root.width - root.barStyle.spacingLarge - contentRow.width
+            - (rightTextLabel.visible ? rightTextLabel.width : 0) - root.barStyle.spacingMedium * 2
+        visible: text !== ""
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.min(implicitWidth, Math.max(0, rightEdge - leftEdge))
+        x: Math.max(leftEdge, Math.min((root.width - width) / 2, rightEdge - width))
+        text: root.centerText
+        color: root.contentColor
+        font: root.barStyle.bodyFont
+        elide: Text.ElideRight
+        Accessible.role: Accessible.StaticText
+        Accessible.name: text
+    }
+
     // Centred, not filled: content taller than a slim bar would otherwise hang from
     // the top edge and pull the title down with it.
     RowLayout {
@@ -75,6 +97,7 @@ Item {
                 id: backButton
                 visible: root.showBackButton
                 Layout.preferredWidth: root.barStyle.backButtonWidth
+                    + (backLabel.visible ? backLabel.implicitWidth + root.barStyle.spacingMedium : 0)
                 Layout.preferredHeight: root.barStyle.barHeight
                 activeFocusOnTab: true
                 Accessible.ignored: true
@@ -91,7 +114,8 @@ Item {
 
                 Image {
                     id: backImage
-                    anchors.centerIn: parent
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: (root.barStyle.backButtonWidth - width) / 2
                     source: root.barStyle.backIconSource
                     sourceSize.width: root.barStyle.backIconSize
                     sourceSize.height: root.barStyle.backIconSize
@@ -104,6 +128,18 @@ Item {
                         colorization: 1.0
                         colorizationColor: root.contentColor
                     }
+                }
+
+                Text {
+                    id: backLabel
+                    visible: root.backText !== ""
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: root.barStyle.backButtonWidth
+                    text: root.backText
+                    color: root.contentColor
+                    font.pixelSize: root.barStyle.titleFontSize
+                    font.bold: true
+                    Accessible.ignored: true
                 }
 
                 Keys.onReturnPressed: root.backClicked()

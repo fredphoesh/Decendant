@@ -30,14 +30,14 @@ page). The web `/shot/<id>` page mirrors it, beside-the-graph from 1300 px.
 - Goal overlays for pressure / flow / temperature (dashed).
 - Phase markers (frame boundaries) without label text.
 - Quality badges (one or more chips below the graph).
-- "Shot results" (`ShotResultsCard`): the comparison's metrics, worded by
-  `ComparisonText`, default rows plus "Show more", and how the shot stopped.
-  With a previous shot on the profile it first names that shot (Compare opens
-  the comparison), then the comparison summary, changed inputs and profile
-  settings, and each metric carries its Δ
-  (`ShotHistoryStorage::requestShotOutcome`).
-- **Added water**, beside Shot results for Americano/long-black records: net scale-measured grams or estimated flow volume, plus **Water temp (set)** captured at water start. Interrupted amounts are partial; skipped/refused water says Not dispensed; old snapshots say Amount not recorded. A late result updates this read-only block without replacing an editing draft. The recipe card retains vessel identity; espresso yield, ratio and extraction analysis remain espresso-only. Comparison uses the same result/source fields, with amount differences only between complete results on the same scale of units.
-- Rating, taste, notes, measurements, bean / recipe / equipment cards.
+- "Shot Details", one card: Dose, Yield and Grind to correct; the shot's numbers
+  (`ShotNumbersGrid`, worded by `ComparisonText`, default rows plus "Show more", and how
+  the shot stopped; added water when some was dispensed); beans, equipment and recipe;
+  where it was uploaded.
+- "Compare" (`ShotCompareCard`), closed until tapped: this shot beside the user's
+  reference shot for the profile, else the previous shot on it
+  (`ShotHistoryStorage::requestShotOutcome`), with what was changed.
+- Rating, taste and notes. "Use as reference" is beside Load at the top.
 
 ### Advanced mode adds
 

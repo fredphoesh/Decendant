@@ -1764,7 +1764,6 @@ set(QML_FILES
     qml/components/SharedMarkdownSource.qml
     qml/components/SharedSectionHeader.qml
     qml/components/NativeBottomBarStyle.qml
-    qml/components/BottomBarSubtitle.qml
     qml/components/ThemedIcon.qml
     qml/components/TranslationErrorToast.qml
     qml/components/LanguageStringEditor.qml
@@ -1847,6 +1846,7 @@ set(QML_FILES
     qml/components/EquipmentCardView.qml
     qml/components/EquipmentCardStyle.qml
     qml/components/EquipmentInfoDialog.qml
+    qml/components/GrindAnchorPicker.qml
     qml/components/GrindCalibrationSection.qml
     qml/components/UgsGuideDialog.qml
     qml/components/KeyboardAwareContainer.qml
@@ -1865,7 +1865,6 @@ set(QML_FILES
     qml/components/RecipeDrinkCardStyle.qml
     qml/components/RecipeCardText.js
     qml/components/DrinkTypeCatalog.js
-    qml/components/RecipeField.qml
     qml/components/RecipeResolver.qml
     qml/components/DrinkType.qml
     qml/components/LiveAnnouncer.qml
@@ -1898,7 +1897,8 @@ set(QML_FILES
     qml/components/ComparisonText.qml
     qml/components/GraphChip.qml
     qml/components/GraphChipRow.qml
-    qml/components/ShotResultsCard.qml
+    qml/components/ShotCompareCard.qml
+    qml/components/ShotNumbersGrid.qml
     qml/components/PreferenceWrite.qml
     qml/components/GraphLegend.qml
     qml/components/GraphFlowScaleCard.qml

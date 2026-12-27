@@ -4400,15 +4400,36 @@ int main(int argc, char *argv[])
             QTimer::singleShot(198000, shotWindow, [lab]() { lab(QStringLiteral("nextGrind")); });
             QTimer::singleShot(199000, shotWindow, [lab]() { lab(QStringLiteral("closeNextGrind")); });
             QTimer::singleShot(200500, shotWindow, [lab]() { lab(QStringLiteral("logFocus")); });
-            QTimer::singleShot(201000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
+            // Double-clicking a profile selects it and browses its shots; closing the row
+            // changes neither.
+            QTimer::singleShot(201000, shotWindow, [lab]() { lab(QStringLiteral("browseProfile")); });
+            QTimer::singleShot(203000, shotWindow, [lab, grab]() { grab(QStringLiteral("15-browse.png")); lab(QStringLiteral("logBrowse")); lab(QStringLiteral("closeList")); });
+            QTimer::singleShot(204500, shotWindow, [lab, grab]() { grab(QStringLiteral("16-browse-closed.png")); lab(QStringLiteral("logBrowse")); lab(QStringLiteral("endBrowse")); });
+            QTimer::singleShot(206000, shotWindow, [lab]() { lab(QStringLiteral("logBrowse")); });
+            QTimer::singleShot(206500, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
+            const auto child = [shotWindow](const char* name) {
+                return shotWindow->findChild<QObject*>(QString::fromLatin1(name));
+            };
+            // Shot Details, then Compare opened under it.
+            QTimer::singleShot(212000, shotWindow, [child]() {
+                if (QObject* page = child("shotReviewScroll")) page->setProperty("contentY", 640);
+            });
+            QTimer::singleShot(213000, shotWindow, [child, grab]() {
+                grab(QStringLiteral("17-details.png"));
+                if (QObject* card = child("shotCompare")) card->setProperty("open", true);
+            });
+            QTimer::singleShot(214000, shotWindow, [child, grab]() {
+                grab(QStringLiteral("18-compare.png"));
+                if (QObject* page = child("shotReviewScroll")) page->setProperty("contentY", 0);
+            });
             // Shot Review notes as on a tablet: open to read, then a click to type.
-            QTimer::singleShot(210000, shotWindow, [shotWindow]() {
-                if (QObject* notes = shotWindow->findChild<QObject*>(QStringLiteral("shotNotes"))) {
+            QTimer::singleShot(215000, shotWindow, [child]() {
+                if (QObject* notes = child("shotNotes")) {
                     notes->setProperty("isMobile", true);
                     QMetaObject::invokeMethod(notes, "openForReading");
                 }
             });
-            QTimer::singleShot(212000, shotWindow, [shotWindow, grab]() {
+            QTimer::singleShot(217000, shotWindow, [shotWindow, grab]() {
                 grab(QStringLiteral("13-notes-read.png"));
                 const QPointF at(shotWindow->width() / 2.0, shotWindow->height() / 2.0);
                 for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
@@ -4417,8 +4438,13 @@ int main(int argc, char *argv[])
                     QCoreApplication::sendEvent(shotWindow, &click);
                 }
             });
-            QTimer::singleShot(213500, shotWindow, [grab]() { grab(QStringLiteral("14-notes-type.png")); });
-            QTimer::singleShot(216000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(218500, shotWindow, [child, grab]() {
+                grab(QStringLiteral("14-notes-type.png"));
+                if (QObject* notes = child("shotNotes")) QMetaObject::invokeMethod(notes, "closeEditorDialog");
+            });
+            QTimer::singleShot(220000, shotWindow, [lab]() { lab(QStringLiteral("equipmentSettings")); });
+            QTimer::singleShot(223000, shotWindow, [grab]() { grab(QStringLiteral("19-equipment-settings.png")); });
+            QTimer::singleShot(225000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

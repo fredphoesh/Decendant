@@ -1176,6 +1176,7 @@ constexpr qsizetype kCalibMinUngatedPairs = 10;
 // dialed-in gate (raise-genius-grind-rating-bar).
 constexpr int kCalibReproduceRating = 75;
 constexpr int kCalibBadRatingBelow = 50;
+constexpr qsizetype kCalibMaxChoices = 80;
 
 // The shot columns calibration reads, as stored. Not loadShotRecordStatic: that
 // loader re-runs the badge detectors and persists any drift, and calibration only
@@ -1241,6 +1242,7 @@ struct CalRow {
     double setting = 0.0;
     int rpm = 0;            // motor RPM (variable-RPM grinders); 0 = none
     QString bean;
+    QString beanLabel;      // as the user knows it
     QString roast;
     bool dated = false;
     bool beanOk = false;    // bean identity non-empty (batch-knowable)
@@ -1542,6 +1544,7 @@ QJsonObject buildGrinderCalibrationBlock(QSqlDatabase& db,
         r.setting = setVal;
         r.rpm = rpmVal;
         r.bean = BagJoin::identityKey(bBrand, bType);
+        r.beanLabel = BagJoin::beanLabel(bBrand, bType);
         r.roast = roast;
         r.dated = isDated(roast);
         r.beanOk = beanResolved(bBrand, bType);
@@ -1633,6 +1636,14 @@ QJsonObject buildGrinderCalibrationBlock(QSqlDatabase& db,
                 prevTs = rows[j].ts;
             }
         }
+    }
+
+    // Rows are newest first. The marked shots are always listed, whatever their age.
+    for (const CalRow& r : rows) {
+        if (r.ratedOnly || std::isnan(r.ugs) || !r.beanOk) continue;
+        if (st.choices.size() >= kCalibMaxChoices && !r.anchor) continue;
+        st.choices.append({r.id, r.ts, ShotSummarizer::canonicalNameForKbId(r.kbId), r.beanLabel, r.batch,
+                           GrinderAliases::formatGrinderSetting(gEntry, r.setting), r.ugs, r.rpm});
     }
 
     // Current-batch membership: same bean; a dated bag is its own roast date only; an
@@ -1910,7 +1921,22 @@ QVariantMap GrindCalibrationStatus::toVariantMap() const
             {QStringLiteral("timestamp"), a.timestamp},
         };
     };
+    QVariantList choiceList;
+    for (const Choice& c : choices) {
+        choiceList.append(QVariantMap{
+            {QStringLiteral("shotId"), c.shotId},
+            {QStringLiteral("timestamp"), c.timestamp},
+            {QStringLiteral("profileName"), c.profileName},
+            {QStringLiteral("bean"), c.bean},
+            {QStringLiteral("batch"), c.batch},
+            {QStringLiteral("setting"), c.setting},
+            {QStringLiteral("ugs"), c.ugs},
+            {QStringLiteral("rpm"), c.rpm},
+        });
+    }
     return QVariantMap{
+        {QStringLiteral("choices"), choiceList},
+        {QStringLiteral("minSpanUgs"), kMinAnchorSpanUgs},
         {QStringLiteral("fine"), anchorMap(fine)},
         {QStringLiteral("coarse"), anchorMap(coarse)},
         {QStringLiteral("pairStatus"), pairStatus},

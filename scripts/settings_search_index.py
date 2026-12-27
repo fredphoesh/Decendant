@@ -452,7 +452,9 @@ TYPE_CLASSES = {
         "Connections", "Timer", "QtObject", "SharedMarkdownSource", "PreferenceWrite", "LayoutWrite", "ExternalUrlOpener", "LocalFileTransfer", "LocalFileDownload", "HostFileDownload", "LocalTextFileReader", "SystemLogDownload", "LanguageFileActions", "ProgressBar", "BusyIndicator", "Gradient",
         "GradientStop", "Behavior", "NumberAnimation", "SequentialAnimation", "PauseAnimation",
         "Component", "ListModel", "ListElement", "LayoutPreview", "DecentUploadStatus", "QrCode",
-        "ShotMapScreensaver", "ScrollDownIndicator", "BatteryLevelIndicator",
+        "ShotMapScreensaver", "ScrollDownIndicator", "BatteryLevelIndicator", "EquipmentSummary",
+        # The whole of its card: found by the card's own title.
+        "GrindCalibrationSection",
         # A checklist line: its children (the switch or button that meets it) are walked.
         "ChecklistRow",
     },

@@ -56,6 +56,8 @@ Rectangle {
         expandDialog.open()
     }
 
+    function closeEditorDialog() { expandDialog.close() }
+
     function openEditorDialog() {
         dialogTextArea.text = root.text
         expandDialog.reading = false

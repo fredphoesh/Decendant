@@ -9,22 +9,18 @@ import "DateUtils.js" as DateUtils
 
 // An equipment package's grind calibration (add-grinder-ugs-calibration): where its
 // conversion key comes from, the profile range it covers, and the optional fine and
-// coarse anchors. The equipment card shows it in full; the post-shot review page
-// shows the status line plus the mark actions (`shotId` > 0, `compact`).
+// coarse shots, each chosen from the shots that qualify. Shown on the equipment card and
+// in Settings > Equipment.
 ColumnLayout {
     id: root
 
     property int packageId: -1
-    // Review page: the shot the mark actions apply to, and the compact layout.
-    property int shotId: -1
-    property bool compact: false
     property var calib: ({})
     property bool calibrationLoaded: false
     readonly property bool serviceReady: EquipmentService.ready
     onServiceReadyChanged: {
         calib = ({})
         calibrationLoaded = false
-        dropRecreate()
         if (serviceReady) refresh()
     }
 
@@ -108,8 +104,8 @@ ColumnLayout {
     readonly property string optionalText: {
         if (root._hasAnchors || !calib.hasShots) return ""
         return calib.historyKeyValid
-            ? TranslationManager.translate("grindcalibration.optional.notNeeded", "Anchors are optional and not needed: your history is enough.")
-            : TranslationManager.translate("grindcalibration.optional.offer", "Anchors are optional: mark a fine and a coarse shot on the same bag to calibrate.")
+            ? TranslationManager.translate("grindcalibration.choose.notNeeded", "You don't need to choose any: your shot history is enough.")
+            : TranslationManager.translate("grindcalibration.choose.offer", "Optional: choose a fine and a coarse shot made with the same beans.")
     }
 
     readonly property string pairProblemText: {
@@ -119,39 +115,28 @@ ColumnLayout {
         return ""
     }
 
-    // Set while asking whether to start a new pair from this shot, after the service
-    // refused a plain mark with `pendingRecreateError`. Dropped when the shot, the
-    // package or the stored anchors change, so Yes never answers for another pair.
-    property string pendingRecreateSide: ""
-    property string pendingRecreateError: ""
-    readonly property string _recreatePromptText: pendingRecreateSide === "" ? ""
-        : TranslationManager.translate("grindcalibration.recreatePrompt",
-              "Not marked: %1. Clear this equipment's anchor points and start again from this shot?")
-              .arg(reasonText(pendingRecreateError))
-
-    // The page owns saving pending edits before a mark, so it handles this.
-    signal markRequested(string side, bool replacePair)
-
-    function dropRecreate() {
-        pendingRecreateSide = ""
-        pendingRecreateError = ""
+    property string markError: ""
+    function mark(shotId: double, side: string, newPair: bool): void {
+        markError = ""
+        EquipmentService.requestSetGrindAnchor(shotId, side, packageId, newPair)
     }
-    onShotIdChanged: dropRecreate()
-
-    function requestMark(side) {
-        dropRecreate()
-        root.markRequested(side, false)
+    Connections {
+        target: EquipmentService
+        function onGrindAnchorMarked(shotId, side, error, replaced, sentPackageId) {
+            if (sentPackageId !== root.packageId || error === "") return
+            root.markError = TranslationManager.translate("grindcalibration.markRefused", "Not marked: %1")
+                .arg(root.reasonText(error))
+            if (AccessibilityManager.enabled) AccessibilityManager.announce(root.markError)
+        }
     }
 
-    // True when `error` is a refusal a new pair would get past, and the question is now up.
-    function offerRecreate(side: string, error: string): bool {
-        if (error !== "differentCoffee" && error !== "differentRpm" && error !== "tooClose")
-            return false
-        pendingRecreateError = error
-        pendingRecreateSide = side
-        if (AccessibilityManager.enabled)
-            AccessibilityManager.announce(_recreatePromptText)
-        return true
+    OnDemandLoader {
+        id: pickerLoader
+        sourceComponent: Component {
+            GrindAnchorPicker {
+                onShotChosen: (shotId, side, newPair) => root.mark(shotId, side, newPair)
+            }
+        }
     }
 
     ExternalUrlOpener { id: guideUrlOpener }
@@ -164,7 +149,6 @@ ColumnLayout {
     onPackageIdChanged: {
         calib = ({})
         calibrationLoaded = false
-        dropRecreate()
         refresh()
     }
     Component.onCompleted: refresh()
@@ -178,7 +162,6 @@ ColumnLayout {
         }
         function onGrindCalibrationChanged(pid) {
             if (pid !== root.packageId) return
-            root.dropRecreate()
             root.refresh()
         }
     }
@@ -197,9 +180,11 @@ ColumnLayout {
             if (root._isAnchorShot(shotId)) root.refresh()
         }
         function onHistoryDataChanged() {
-            if (root._hasAnchors) root.refresh()
+            if (root._hasAnchors || root.visible) root.refresh()
         }
     }
+    // The shots on offer may have changed while the page was covered.
+    onVisibleChanged: if (visible && calibrationLoaded) refresh()
 
     RowLayout {
         Layout.fillWidth: true
@@ -227,7 +212,7 @@ ColumnLayout {
 
     Text {
         Layout.fillWidth: true
-        visible: !root.compact && !!root.calib.keyPublished && (root.calib.rangeFromProfile || "") !== ""
+        visible: !!root.calib.keyPublished && (root.calib.rangeFromProfile || "") !== ""
         wrapMode: Text.Wrap
         text: TranslationManager.translate("grindcalibration.range", "Grind suggestions from %1 to %2")
                   .arg(root.calib.rangeFromProfile || "").arg(root.calib.rangeToProfile || "")
@@ -236,7 +221,7 @@ ColumnLayout {
     }
 
     Repeater {
-        model: root.compact || !root.calib.hasShots ? [] : ["fine", "coarse"]
+        model: !root.calib.hasShots ? [] : ["fine", "coarse"]
 
         RowLayout {
             id: anchorRow
@@ -268,6 +253,15 @@ ColumnLayout {
                     onAccessibleClicked: AppShell.shotDetailRequested(anchorRow.anchor.shotId, [anchorRow.anchor.shotId])
                 }
             }
+            AccessibleButton {
+                Layout.preferredHeight: Theme.scaled(32)
+                _customFontSize: Theme.captionFont.pixelSize
+                enabled: root.serviceReady && (root.calib.error || "") === ""
+                text: anchorRow.isSet ? TranslationManager.translate("grindcalibration.changeShot", "Change shot")
+                                      : TranslationManager.translate("grindcalibration.chooseShot", "Choose shot")
+                accessibleName: anchorRow.label + ": " + text
+                onClicked: (pickerLoader.ensure() as GrindAnchorPicker)?.openFor(anchorRow.modelData, root.calib)
+            }
             StyledIconButton {
                 visible: anchorRow.isSet
                 enabled: root.serviceReady && (root.calib.error || "") === ""
@@ -282,7 +276,7 @@ ColumnLayout {
 
     Text {
         Layout.fillWidth: true
-        visible: !root.compact && root.pairProblemText !== ""
+        visible: root.pairProblemText !== ""
         wrapMode: Text.Wrap
         text: root.pairProblemText
         font: Theme.captionFont
@@ -291,80 +285,19 @@ ColumnLayout {
 
     Text {
         Layout.fillWidth: true
-        visible: !root.compact && root.optionalText !== ""
+        visible: root.markError !== ""
+        wrapMode: Text.Wrap
+        text: root.markError
+        font: Theme.captionFont
+        color: Theme.warningColor
+    }
+
+    Text {
+        Layout.fillWidth: true
+        visible: root.optionalText !== ""
         wrapMode: Text.Wrap
         text: root.optionalText
         font: Theme.captionFont
         color: Theme.textSecondaryColor
-    }
-
-    RowLayout {
-        visible: root.shotId > 0
-        Layout.fillWidth: true
-        spacing: Theme.scaled(6)
-
-        AccessibleButton {
-            Layout.preferredHeight: Theme.scaled(32)
-            _customFontSize: Theme.captionFont.pixelSize
-            enabled: root.serviceReady && root.calibrationLoaded && (root.calib.error || "") === ""
-            text: TranslationManager.translate("grindcalibration.markFine", "Mark as fine anchor")
-            accessibleName: text
-            onClicked: root.requestMark("fine")
-        }
-        AccessibleButton {
-            Layout.preferredHeight: Theme.scaled(32)
-            _customFontSize: Theme.captionFont.pixelSize
-            enabled: root.serviceReady && root.calibrationLoaded && (root.calib.error || "") === ""
-            text: TranslationManager.translate("grindcalibration.markCoarse", "Mark as coarse anchor")
-            accessibleName: text
-            onClicked: root.requestMark("coarse")
-        }
-        Item { Layout.fillWidth: true }
-        AccessibleButton {
-            Layout.preferredHeight: Theme.scaled(32)
-            _customFontSize: Theme.captionFont.pixelSize
-            text: TranslationManager.translate("grindcalibration.openEquipment", "Equipment")
-            accessibleName: TranslationManager.translate("grindcalibration.openEquipmentAccessible", "Open the Equipment page to see the full grind calibration")
-            onClicked: AppShell.equipmentRequested()
-        }
-    }
-
-    ColumnLayout {
-        visible: root.pendingRecreateSide !== ""
-        Layout.fillWidth: true
-        spacing: Theme.scaled(6)
-
-        Text {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            text: root._recreatePromptText
-            font: Theme.captionFont
-            color: Theme.textColor
-        }
-        RowLayout {
-            spacing: Theme.scaled(6)
-            AccessibleButton {
-                Layout.preferredHeight: Theme.scaled(32)
-                _customFontSize: Theme.captionFont.pixelSize
-                text: TranslationManager.translate("grindcalibration.recreateNo", "No")
-                accessibleName: TranslationManager.translate("grindcalibration.recreateNoAccessible",
-                    "No, keep the current anchor points")
-                onClicked: root.dropRecreate()
-            }
-            AccessibleButton {
-                Layout.preferredHeight: Theme.scaled(32)
-                _customFontSize: Theme.captionFont.pixelSize
-                primary: true
-                enabled: root.serviceReady && (root.calib.error || "") === ""
-                text: TranslationManager.translate("grindcalibration.recreateYes", "Yes")
-                accessibleName: TranslationManager.translate("grindcalibration.recreateYesAccessible",
-                    "Yes, clear the anchor points and start again from this shot")
-                onClicked: {
-                    const side = root.pendingRecreateSide
-                    root.dropRecreate()
-                    root.markRequested(side, true)
-                }
-            }
-        }
     }
 }

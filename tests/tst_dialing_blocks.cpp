@@ -630,6 +630,28 @@ private slots:
             }
             QVERIFY2(sawGrind, "the grind change must be an input row");
 
+            // A reference shot for the profile is the base instead, even one pulled later;
+            // the reference itself still compares with the shot before it, and a deleted
+            // one counts as none.
+            QVERIFY(!outcome.value(QStringLiteral("againstReference")).toBool());
+            const qint64 reference = insertShot(db, { .timestamp = 3000, .profileName = QStringLiteral("D-Flow / Q"),
+                                                      .grinderSetting = QStringLiteral("9") });
+            const auto setReference = [](qint64 id) {
+                AppSettings().setValue(QStringLiteral("lab/referenceShots"), QString::fromUtf8(
+                    QJsonDocument(QJsonObject{{QStringLiteral("D-Flow / Q"),
+                        QJsonObject{{QStringLiteral("shotId"), id}}}}).toJson(QJsonDocument::Compact)));
+            };
+            const auto cleanup = qScopeGuard([] { AppSettings().remove(QStringLiteral("lab/referenceShots")); });
+            setReference(reference);
+            const QVariantMap referenced = ShotHistoryStorage::shotOutcomeStatic(db, latest);
+            QCOMPARE(referenced.value(QStringLiteral("previousShotId")).toLongLong(), reference);
+            QVERIFY(referenced.value(QStringLiteral("againstReference")).toBool());
+            const QVariantMap itself = ShotHistoryStorage::shotOutcomeStatic(db, reference);
+            QCOMPARE(itself.value(QStringLiteral("previousShotId")).toLongLong(), latest);
+            QVERIFY(!itself.value(QStringLiteral("againstReference")).toBool());
+            setReference(999999);
+            QCOMPARE(ShotHistoryStorage::shotOutcomeStatic(db, latest).value(QStringLiteral("previousShotId")).toLongLong(), first);
+
             const QVariantMap alone = ShotHistoryStorage::shotOutcomeStatic(db, first);
             QCOMPARE(alone.value(QStringLiteral("previousShotId")).toLongLong(), 0);
             QVERIFY(alone.value(QStringLiteral("previousDateTime")).toString().isEmpty());
@@ -2472,6 +2494,15 @@ private slots:
                 return DialingBlocks::markGrindCalibrationAnchor(db, id, QString::fromLatin1(side));
             };
             QCOMPARE(mark(fine, "fine"), QString());
+            // The Choose shot list offers exactly the shots with no refusal of their own.
+            const QVariantMap calibration = DialingBlocks::grindCalibrationForPackage(
+                db, projectionForShot(db, fine).equipmentId);
+            QHash<qint64, QVariantMap> choices;
+            for (const QVariant& c : calibration.value(QStringLiteral("choices")).toList())
+                choices.insert(c.toMap().value(QStringLiteral("shotId")).toLongLong(), c.toMap());
+            QCOMPARE(QSet<qint64>(choices.keyBegin(), choices.keyEnd()), (QSet<qint64>{fine, otherBag, tooClose}));
+            QVERIFY(choices[fine].value(QStringLiteral("batch")) != choices[otherBag].value(QStringLiteral("batch")));
+            QCOMPARE(choices[fine].value(QStringLiteral("batch")), choices[tooClose].value(QStringLiteral("batch")));
             QCOMPARE(mark(otherBag, "coarse"), QStringLiteral("differentCoffee"));
             QCOMPARE(mark(tooClose, "coarse"), QStringLiteral("tooClose"));
             QCOMPARE(mark(light, "coarse"), QStringLiteral("tooLight"));

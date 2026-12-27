@@ -235,6 +235,17 @@ Rectangle {
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
         else if (step === "closeList" && openList !== "") toggleList(openList)
+        else if (step === "browseProfile") {
+            toggleList("profiles")
+            const row = listItems("profiles")
+            const own = row.find(p => p.label === String(shotData.profileName || "")) || row[0]
+            if (own) browseChip("profiles", own)
+        }
+        else if (step === "endBrowse") endBrowse()
+        else if (step === "equipmentSettings") AppShell.settingsRequested("calibration")
+        else if (step === "logBrowse")
+            WebDebugLogger.info("App", "LabTest", "browsing=" + browsing + " empty=" + browseEmpty + " shots=" + shotIds.length
+                                + " selected=" + (listItems("profiles").find(p => p.selected) || { label: "none" }).label)
         else if (step === "testNotes") _testBoxText = "Test note for the share menu"
         else if (step === "closeCopy") { copyMenu.close(); _testBoxText = "" }
         else if (step === "nextGrind") {
@@ -314,6 +325,9 @@ Rectangle {
                 root.openList = ""
                 HomePresetActions.withdrawMilkSample("idleRow")
             }
+            // The new shot shows as usual, whatever was being browsed.
+            if (MachineState.phase === MachineState.Phase.Preinfusion || MachineState.phase === MachineState.Phase.Pouring)
+                root.endBrowse()
         }
     }
 
@@ -334,7 +348,11 @@ Rectangle {
         target: HistoryService
         function onOperationCompleted(requestId, operation, success, result, reason) {
             if (operation !== "loadShotWithMetadata" || !success) return
-            root._loadedShotId = Number(result.shotId || 0)
+            // A shot loaded from History may not be one of those being browsed.
+            const id = Number(result.shotId || 0)
+            if (root.browsing && !root.shotIds.includes(id)) root.endBrowse()
+            root._startAtNewest = false
+            root._loadedShotId = id
             root.refreshShots()
         }
     }
@@ -343,8 +361,8 @@ Rectangle {
         if (liveMode) return
         _pageRequestId = HistoryService.requestPage(browsing ? browseFilter : {}, 0, 50)
     }
-    // Double tap on a recipe, profile or bean chip: the graph steps through the shots
-    // made with it. Closing that row ends it; a shot loaded meanwhile becomes the grey master.
+    // Double tap on a recipe, profile or bean chip selects it and the graph steps through
+    // the shots made with it, until the ×, a new shot or a single tap on another chip.
     property var browseFilter: ({})
     property string browseList: ""
     readonly property bool browsing: browseList !== ""
@@ -359,6 +377,13 @@ Rectangle {
         browseEmpty = false
         _startAtNewest = true
         refreshShots()
+        // Not when already selected: that tap can start the machine.
+        if (!item.selected) pickListItem(item.key)
+    }
+    function tapChip(item: var): void {
+        const choosesCoffee = openList === "recipes" || openList === "profiles" || openList === "beans"
+        if (choosesCoffee && !item.selected) endBrowse()
+        pickListItem(item.key)
     }
     function endBrowse(): void {
         if (!browsing) return
@@ -951,7 +976,7 @@ Rectangle {
                     accessibleName: choice.modelData.label
                     supportDoubleClick: choiceRow.shownList === "recipes" || choiceRow.shownList === "profiles"
                                         || choiceRow.shownList === "beans"
-                    onAccessibleClicked: root.pickListItem(choice.modelData.key)
+                    onAccessibleClicked: root.tapChip(choice.modelData)
                     onAccessibleDoubleClicked: if (root.openList === choiceRow.shownList) root.browseChip(root.openList, choice.modelData)
                 }
             }
@@ -1065,16 +1090,50 @@ Rectangle {
                                   root.shortDate(Number(root.shotData.timestamp || 0))])
                               .filter(x => x.length > 0).join("  \u00b7  ")
                     }
-                    Text {
+                    // "1 of 8 ×": tap it to go back to all shots.
+                    Rectangle {
+                        id: browsePill
                         visible: root.browsing && !root.liveMode
-                        color: root.valueColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: 15 * root.u
-                        font.bold: true
-                        text: root.browseEmpty
-                              ? TranslationManager.translate("lab.home.browseNoShots", "No shots yet")
-                              : TranslationManager.translate("lab.home.browseShotCount", "%1 of %2")
-                                    .arg(root.currentIndex + 1).arg(root.shotIds.length)
+                        Layout.preferredWidth: browseRow.implicitWidth + 20 * root.u
+                        Layout.preferredHeight: 22 * root.u
+                        radius: height / 2
+                        color: "transparent"
+                        border.color: root.valueColor
+                        border.width: Math.max(1, root.u)
+                        Row {
+                            id: browseRow
+                            anchors.centerIn: parent
+                            spacing: 6 * root.u
+                            Text {
+                                id: browseCount
+                                anchors.verticalCenter: parent.verticalCenter
+                                color: root.valueColor
+                                font.family: Theme.bodyFont.family
+                                font.pixelSize: 15 * root.u
+                                font.bold: true
+                                Accessible.ignored: true
+                                text: root.browseEmpty
+                                      ? TranslationManager.translate("lab.home.browseNoShots", "No shots yet")
+                                      : TranslationManager.translate("lab.home.browseShotCount", "%1 of %2")
+                                            .arg(root.currentIndex + 1).arg(root.shotIds.length)
+                            }
+                            Image {
+                                anchors.verticalCenter: parent.verticalCenter
+                                source: "qrc:/icons/cross.svg"
+                                sourceSize.height: 12 * root.u
+                                height: 12 * root.u; width: 12 * root.u
+                                Accessible.ignored: true
+                                layer.enabled: true
+                                layer.effect: MultiEffect { colorization: 1.0; colorizationColor: root.valueColor }
+                            }
+                        }
+                        AccessibleTapHandler {
+                            anchors.fill: parent
+                            anchors.margins: -10 * root.u
+                            accessibleName: browseCount.text + ". "
+                                + TranslationManager.translate("lab.home.browseAll", "Go back to all shots")
+                            onAccessibleClicked: root.endBrowse()
+                        }
                     }
                 }
                 Rectangle {
@@ -1616,7 +1675,6 @@ Rectangle {
     }
     onOpenListChanged: {
         hideBigReadouts()
-        if (openList !== browseList) endBrowse()
     }
     Connections {
         target: MachineState

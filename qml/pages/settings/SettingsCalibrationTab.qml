@@ -65,7 +65,10 @@ Item {
         wrapMode: Text.WordWrap
     }
 
-    Component.onCompleted: CalibrationService.refresh()
+    Component.onCompleted: {
+        CalibrationService.refresh()
+        EquipmentService.requestInventory()
+    }
 
     Flickable {
         id: calibrationFlickable
@@ -81,7 +84,7 @@ Item {
             width: parent.width
             spacing: Theme.scaled(15)
 
-            // ========== LEFT COLUMN ==========
+            // ========== LEFT COLUMN: the machine ==========
             ColumnLayout {
                 Layout.preferredWidth: Theme.scaled(350)
                 Layout.alignment: Qt.AlignTop
@@ -159,333 +162,6 @@ Item {
                             primary: true
                             enabled: !CalibrationService.snapshot.autoFlowCalibration
                             onClicked: AppShell.flowCalibrationRequested()
-                        }
-                    }
-                }
-
-                // Weight Stop Timing (was Stop-at-Weight Calibration)
-                SettingsCard {
-                    searchId: "weightStopTiming"
-                    title: TranslationManager.translate("settings.calibration.weightStopTiming", "Weight Stop Timing")
-                    description: TranslationManager.translate("settings.search.weightStopDesc", "Auto-learned stop-at-weight lag timing")
-                    keywords: ["weight", "stop", "saw", "lag", "timing", "scale"]
-                    showHeader: false
-                    contentMargins: Theme.scaled(12)
-                    spacing: Theme.scaled(4)
-
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: TranslationManager.translate("settings.calibration.weightStopTiming", "Weight Stop Timing")
-                            color: Theme.textColor
-                            font.pixelSize: Theme.scaled(14)
-                            font.bold: true
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        Text {
-                            // sawLearnedLagFor() picks per-(profile, scale) data when the
-                            // pair has graduated, otherwise falls back to global bootstrap
-                            // / global pool / scale default. void(CalibrationService.snapshot.sawLearnedLag)
-                            // makes the binding depend on sawLearnedLagChanged so that
-                            // commits/rejects/resets trigger a re-evaluation.
-                            property string _profile: CalibrationService.snapshot.profileFilename
-                            // The scale SERVING, not the saved primary — this must match the
-                            // key the shot engine learns under, or the tab shows one pool
-                            // while shots train another (WiFi primary, BLE actually serving).
-                            property string _scale: CalibrationService.snapshot.activeScaleType
-                            property double _lagDep: CalibrationService.snapshot.sawLearnedLag
-                            text: { void(_lagDep); void(sawSourceRow._basketDep);
-                                return CalibrationService.snapshot.sawLearnedLag.toFixed(2)
-                                  + TranslationManager.translate("common.unit.seconds", "s"); }
-                            color: Theme.primaryColor
-                            font.pixelSize: Theme.scaled(14)
-                            font.bold: true
-                        }
-                    }
-
-                    RowLayout {
-                        id: sawSourceRow
-                        Layout.fillWidth: true
-                        property double _modelDep: CalibrationService.snapshot.sawLearnedLag  // dep tracker for rebind
-                        // Second dep tracker, for the BASKET. sawLearnedLagChanged fires on
-                        // calibration writes and resets — never on an equipment-package
-                        // switch — so without this the label named the NEW basket beside the
-                        // old basket's lag and tier, which is worse than saying nothing.
-                        property string _basketDep: CalibrationService.snapshot.basketBrand + "|"
-                                                    + CalibrationService.snapshot.basketModel
-                        property string _modelSource: { void(_modelDep); void(_basketDep);
-                            return CalibrationService.snapshot.sawModelSource; }
-                        // The number is keyed on (profile, scale, basket), so the card names all
-                        // three — otherwise switching any one of them changes the lag on screen
-                        // with nothing to explain why. The profile was missing even before the
-                        // basket existed, which made the per-profile tier unreadable: the label
-                        // said "Decent Scale (per-profile)" without saying WHICH profile.
-                        //
-                        // currentProfileTitle, not baseProfileName: the title is the label a user
-                        // recognises, the filename is the key. (Not currentProfileName either —
-                        // that one prefixes "*" once the profile is edited.)
-                        property string _profileLabel: {
-                            var p = (CalibrationService.snapshot.profileTitle || "").trim();
-                            return p === "" ? "" : p + " · ";
-                        }
-                        property string _basketLabel: {
-                            var b = (CalibrationService.snapshot.basketBrand + " " + CalibrationService.snapshot.basketModel).trim();
-                            return b === "" ? "" : " + " + b;
-                        }
-                        // void(_modelDep) first, like _modelSource above: this is a
-                        // Q_INVOKABLE, so a binding that just calls it records no dependency
-                        // and the button would stay visible after its own reset.
-                        property bool _hasProfileData: { void(_modelDep); void(_basketDep);
-                            return CalibrationService.snapshot.hasSawLearningForProfile; }
-                        property string _sourceSuffix: {
-                            if (_modelSource === "perProfile")
-                                return " " + TranslationManager.translate("settings.preferences.sawPerProfile", "(per-profile)");
-                            if (_modelSource === "globalBootstrap")
-                                return " " + TranslationManager.translate("settings.preferences.sawBootstrap", "(global bootstrap)");
-                            if (_modelSource === "globalPool")
-                                return " " + TranslationManager.translate("settings.preferences.sawGlobal", "(global)");
-                            return " " + TranslationManager.translate("settings.preferences.sawDefault", "(default)");
-                        }
-
-                        Text {
-                            // Show the human-readable scale name, not scaleType — the latter
-                            // is now a canonical id ("decent", "bookoo"), not a display label.
-                            // Same for the basket: the model is keyed on a normalized slug, so
-                            // render the package's own brand/model instead.
-                            text: sawSourceRow._profileLabel
-                                  + (CalibrationService.snapshot.activeScaleName || TranslationManager.translate("settings.options.none", "none"))
-                                  + sawSourceRow._basketLabel
-                                  + sawSourceRow._sourceSuffix
-                                  + " · "
-                                  + TranslationManager.translate("settings.options.autoLearns", "learns when to stop so your cup hits target weight")
-                            color: Theme.textSecondaryColor
-                            font.pixelSize: Theme.scaled(12)
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        // Two scopes. Visibility on the scoped one keys on whether there is
-                        // DATA to clear, not on which tier is winning: a bucket can hold
-                        // medians while the bootstrap or the global pool outranks it, and
-                        // gating on the tier hid it exactly then — leaving the full wipe as
-                        // the only button on the card.
-                        Text {
-                            id: resetThisProfileText
-                            visible: sawSourceRow._hasProfileData
-                            text: TranslationManager.translate("settings.options.resetThisProfileAllBaskets", "Reset profile")
-                            color: Theme.primaryColor
-                            font.pixelSize: Theme.scaled(12)
-                            Accessible.ignored: true
-                            AccessibleMouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -Theme.scaled(4)
-                                accessibleName: TranslationManager.translate("settings.calibration.resetWeightStopTimingProfileAllBaskets", "Reset weight stop timing for current profile, every basket")
-                                accessibleItem: resetThisProfileText
-                                onAccessibleClicked: calibrationTab.runOperation("resetSawLearningForProfile", { filename: CalibrationService.snapshot.profileFilename, scaleType: CalibrationService.snapshot.activeScaleType })
-                            }
-                        }
-
-                        Text {
-                            id: resetAllText
-                            text: TranslationManager.translate("settings.options.resetAll", "Reset all")
-                            color: Theme.primaryColor
-                            font.pixelSize: Theme.scaled(12)
-                            Accessible.ignored: true
-                            AccessibleMouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -Theme.scaled(4)
-                                accessibleName: TranslationManager.translate("settings.calibration.resetWeightStopTimingAll", "Reset all weight stop timing")
-                                accessibleItem: resetAllText
-                                // Confirmed, unlike the scoped reset: this one discards
-                                // months of learning for EVERY profile and scale the user owns,
-                                // and it used to fire on a single tap.
-                                onAccessibleClicked: resetAllSawConfirmDialog.open()
-                            }
-                        }
-                    }
-                }
-
-                // Heater Calibration Card
-                SettingsCard {
-                    searchId: "heaterCalibration"
-                    title: TranslationManager.translate("settings.calibration.title", "Heater Calibration")
-                    description: TranslationManager.translate("settings.search.heaterCalDesc", "Idle temp, warmup flow rates, timeout")
-                    keywords: ["heater", "temperature", "warmup", "calibrate", "idle"]
-                    showHeader: false
-                    contentMargins: Theme.scaled(12)
-                    spacing: Theme.scaled(4)
-
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: TranslationManager.translate("settings.calibration.title", "Heater Calibration")
-                            color: Theme.textColor
-                            font.pixelSize: Theme.scaled(14)
-                            font.bold: true
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        Text {
-                            id: calibrateText
-                            text: TranslationManager.translate("settings.calibration.calibrate", "Calibrate...")
-                            color: Theme.primaryColor
-                            font.pixelSize: Theme.scaled(12)
-                            Accessible.ignored: true
-                            AccessibleMouseArea {
-                                anchors.fill: parent
-                                anchors.margins: -Theme.scaled(4)
-                                accessibleName: TranslationManager.translate("settings.calibration.openCalibration", "Open heater calibration")
-                                accessibleItem: calibrateText
-                                onAccessibleClicked: calibrationWarningDialog.open()
-                            }
-                        }
-                    }
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: TranslationManager.translate("settings.calibration.description", "Configure steam heater warm-up behavior for consistent temperature")
-                        color: Theme.textSecondaryColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: Theme.scaled(12)
-                        wrapMode: Text.WordWrap
-                    }
-                }
-
-                // Sensor Calibration — one row per sensor, both derived from the
-                // SensorCalibration table rather than written out here, so a sensor's
-                // label, required instrument and test profile have exactly one
-                // definition (src/controllers/sensorcalibrationcontroller.cpp).
-                //
-                // Two rows rather than one combined entry on purpose: the sensors need
-                // different equipment and a user commonly owns one and not the other,
-                // so each names its instrument on the card — visible without opening
-                // anything. Same row format as the Maintenance card's operations
-                // (SettingsActionRow), which is the shape a guided full-screen
-                // operation already has in this app.
-                SettingsCard {
-                    searchId: "sensorCalibration"
-                    title: TranslationManager.translate("settings.sensorCalibration.title", "Sensor Calibration")
-                    description: TranslationManager.translate("settings.sensorCalibration.description", "Correct what the machine reads against an external gauge or thermometer")
-                    showDescription: true
-                    keywords: ["sensor", "pressure", "temperature", "thermometer", "gauge", "offset", "calibrate", "accuracy"]
-                    contentMargins: Theme.scaled(12)
-
-                    Repeater {
-                        SettingsSearch.title: TranslationManager.translate("settings.sensorCalibration.title", "Sensor Calibration")
-                        model: SensorCalibrationService.sensors
-
-                        delegate: SettingsActionRow {
-                            // Keep the row's own sensor map. Looking it up again by
-                            // index in the live service list can race a disconnect:
-                            // the list clears before the repeater has removed its rows.
-                            required property var modelData
-                            readonly property var sensorData: modelData || ({})
-                            readonly property int sensorIndex: Number(sensorData.sensor ?? -1)
-                            readonly property bool sensorAvailable: sensorIndex >= 0
-                                    && !!sensorData.labelKey && !!sensorData.instrumentKey
-
-                            emoji: "🎯"
-                            title: {
-                                return TranslationManager.translate(
-                                    sensorData.labelKey || "settings.sensorCalibration.unknownSensor",
-                                    sensorData.labelFallback || "Sensor calibration")
-                            }
-                            description: {
-                                return TranslationManager.translate(
-                                    sensorData.instrumentKey || "settings.sensorCalibration.instrumentUnavailable",
-                                    sensorData.instrumentFallback || "Required instrument information unavailable")
-                            }
-                            actionEnabled: SensorCalibrationService.ready
-                                    && SensorCalibrationService.connected
-                                    && sensorAvailable
-                            disabledReason: TranslationManager.translate(
-                                "settings.sensorCalibration.needsMachine",
-                                "Connect your machine to calibrate")
-                            onTriggered: {
-                                if (!actionEnabled || !sensorAvailable) return
-                                calibrationTab.openSensorCalibration(sensorIndex)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // ========== RIGHT COLUMN ==========
-            ColumnLayout {
-                Layout.preferredWidth: Theme.scaled(350)
-                Layout.alignment: Qt.AlignTop
-                spacing: Theme.scaled(15)
-
-                // Virtual Scale (FlowScale)
-                SettingsCard {
-                    searchId: "virtualScale"
-                    title: TranslationManager.translate("settings.preferences.virtualScale", "Virtual Scale")
-                    description: TranslationManager.translate("settings.search.virtualScaleDesc", "Estimate weight from flow sensor")
-                    keywords: ["virtual", "scale", "flow", "weight", "estimate", "fallback"]
-                    spacing: Theme.scaled(10)
-
-                    Text {
-                        Layout.fillWidth: true
-                        text: TranslationManager.translate("settings.preferences.virtualScaleDesc",
-                              "Estimate cup weight from the machine's flow sensor when no Bluetooth scale is connected. Accuracy depends on flow calibration.")
-                        color: Theme.textSecondaryColor
-                        font.family: Theme.bodyFont.family
-                        font.pixelSize: Theme.scaled(12)
-                        wrapMode: Text.WordWrap
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: TranslationManager.translate("settings.preferences.useVirtualScale", "Enable virtual scale")
-                            color: Theme.textColor
-                            font.pixelSize: Theme.scaled(14)
-                        }
-
-                        Item { Layout.fillWidth: true }
-
-                        StyledSwitch {
-                            checked: CalibrationService.snapshot.useFlowScale
-                            accessibleName: TranslationManager.translate("settings.preferences.useVirtualScale", "Enable virtual scale")
-                            onClicked: calibrationTab.runOperation("setUseFlowScale", { enabled: checked })
-                        }
-                    }
-                }
-
-                // Prefer Weight over Volume (was Ignore Stop-at-Volume with Scale)
-                SettingsCard {
-                    searchId: "preferWeight"
-                    title: TranslationManager.translate("settings.calibration.preferWeightOverVolume", "Prefer weight over volume")
-                    description: TranslationManager.translate("settings.search.preferWeightDesc", "Ignore volume limit when scale is paired")
-                    keywords: ["weight", "volume", "sav", "ignore", "scale", "stop"]
-                    spacing: Theme.spacingSmall
-
-                    RowLayout {
-                        Layout.fillWidth: true
-
-                        Text {
-                            text: TranslationManager.translate("settings.calibration.preferWeightOverVolumeDesc",
-                                "When a Bluetooth scale is paired, stop by weight only instead of weight and volume")
-                            Layout.fillWidth: true
-                            wrapMode: Text.WordWrap
-                            color: Theme.textSecondaryColor
-                            font.family: Theme.bodyFont.family
-                            font.pixelSize: Theme.scaled(12)
-                            Accessible.ignored: true
-                        }
-
-                        StyledSwitch {
-                            checked: CalibrationService.snapshot.ignoreVolumeWithScale
-                            accessibleName: TranslationManager.translate("settings.calibration.preferWeightOverVolume", "Prefer weight over volume")
-                            onToggled: calibrationTab.runOperation("setIgnoreVolumeWithScale", { enabled: checked })
                         }
                     }
                 }
@@ -729,6 +405,378 @@ Item {
                         }
                     }
 
+                }
+
+                // Heater Calibration Card
+                SettingsCard {
+                    searchId: "heaterCalibration"
+                    title: TranslationManager.translate("settings.calibration.title", "Heater Calibration")
+                    description: TranslationManager.translate("settings.search.heaterCalDesc", "Idle temp, warmup flow rates, timeout")
+                    keywords: ["heater", "temperature", "warmup", "calibrate", "idle"]
+                    showHeader: false
+                    contentMargins: Theme.scaled(12)
+                    spacing: Theme.scaled(4)
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: TranslationManager.translate("settings.calibration.title", "Heater Calibration")
+                            color: Theme.textColor
+                            font.pixelSize: Theme.scaled(14)
+                            font.bold: true
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            id: calibrateText
+                            text: TranslationManager.translate("settings.calibration.calibrate", "Calibrate...")
+                            color: Theme.primaryColor
+                            font.pixelSize: Theme.scaled(12)
+                            Accessible.ignored: true
+                            AccessibleMouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -Theme.scaled(4)
+                                accessibleName: TranslationManager.translate("settings.calibration.openCalibration", "Open heater calibration")
+                                accessibleItem: calibrateText
+                                onAccessibleClicked: calibrationWarningDialog.open()
+                            }
+                        }
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: TranslationManager.translate("settings.calibration.description", "Configure steam heater warm-up behavior for consistent temperature")
+                        color: Theme.textSecondaryColor
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: Theme.scaled(12)
+                        wrapMode: Text.WordWrap
+                    }
+                }
+
+                // Sensor Calibration — one row per sensor, both derived from the
+                // SensorCalibration table rather than written out here, so a sensor's
+                // label, required instrument and test profile have exactly one
+                // definition (src/controllers/sensorcalibrationcontroller.cpp).
+                //
+                // Two rows rather than one combined entry on purpose: the sensors need
+                // different equipment and a user commonly owns one and not the other,
+                // so each names its instrument on the card — visible without opening
+                // anything. Same row format as the Maintenance card's operations
+                // (SettingsActionRow), which is the shape a guided full-screen
+                // operation already has in this app.
+                SettingsCard {
+                    searchId: "sensorCalibration"
+                    title: TranslationManager.translate("settings.sensorCalibration.title", "Sensor Calibration")
+                    description: TranslationManager.translate("settings.sensorCalibration.description", "Correct what the machine reads against an external gauge or thermometer")
+                    showDescription: true
+                    keywords: ["sensor", "pressure", "temperature", "thermometer", "gauge", "offset", "calibrate", "accuracy"]
+                    contentMargins: Theme.scaled(12)
+
+                    Repeater {
+                        SettingsSearch.title: TranslationManager.translate("settings.sensorCalibration.title", "Sensor Calibration")
+                        model: SensorCalibrationService.sensors
+
+                        delegate: SettingsActionRow {
+                            // Keep the row's own sensor map. Looking it up again by
+                            // index in the live service list can race a disconnect:
+                            // the list clears before the repeater has removed its rows.
+                            required property var modelData
+                            readonly property var sensorData: modelData || ({})
+                            readonly property int sensorIndex: Number(sensorData.sensor ?? -1)
+                            readonly property bool sensorAvailable: sensorIndex >= 0
+                                    && !!sensorData.labelKey && !!sensorData.instrumentKey
+
+                            emoji: "🎯"
+                            title: {
+                                return TranslationManager.translate(
+                                    sensorData.labelKey || "settings.sensorCalibration.unknownSensor",
+                                    sensorData.labelFallback || "Sensor calibration")
+                            }
+                            description: {
+                                return TranslationManager.translate(
+                                    sensorData.instrumentKey || "settings.sensorCalibration.instrumentUnavailable",
+                                    sensorData.instrumentFallback || "Required instrument information unavailable")
+                            }
+                            actionEnabled: SensorCalibrationService.ready
+                                    && SensorCalibrationService.connected
+                                    && sensorAvailable
+                            disabledReason: TranslationManager.translate(
+                                "settings.sensorCalibration.needsMachine",
+                                "Connect your machine to calibrate")
+                            onTriggered: {
+                                if (!actionEnabled || !sensorAvailable) return
+                                calibrationTab.openSensorCalibration(sensorIndex)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ========== RIGHT COLUMN: what is used with it ==========
+            ColumnLayout {
+                Layout.preferredWidth: Theme.scaled(350)
+                Layout.alignment: Qt.AlignTop
+                spacing: Theme.scaled(15)
+
+                // The grinder, basket and puck prep in use, and the way to all of it.
+                SettingsCard {
+                    searchId: "yourEquipment"
+                    title: TranslationManager.translate("settings.equipment.title", "Grinder, Basket and Puck Prep")
+                    description: TranslationManager.translate("settings.equipment.desc", "The equipment you make coffee with")
+                    keywords: ["equipment", "grinder", "basket", "puck", "prep", "tamper", "burrs", "accessories"]
+
+                    EquipmentSummary {
+                        id: activeEquipment
+                        readonly property var pkg: EquipmentService.packages.find(p => p.id === EquipmentService.activePackageId) || ({})
+                        Layout.fillWidth: true
+                        visible: activeEquipment.pkg.id !== undefined
+                        grinderName: activeEquipment.pkg.name || ""
+                        grinderBrand: activeEquipment.pkg.grinderBrand || ""
+                        grinderModel: activeEquipment.pkg.grinderModel || ""
+                        grinderBurrs: activeEquipment.pkg.grinderBurrs || ""
+                        basketBrand: activeEquipment.pkg.basketBrand || ""
+                        basketModel: activeEquipment.pkg.basketModel || ""
+                        puckPrepCanonical: activeEquipment.pkg.puckPrepCanonical || ""
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: !activeEquipment.visible
+                        text: TranslationManager.translate("settings.equipment.none", "No equipment chosen yet")
+                        color: Theme.textSecondaryColor
+                        font: Theme.bodyFont
+                        wrapMode: Text.WordWrap
+                    }
+                    AccessibleButton {
+                        text: TranslationManager.translate("settings.equipment.open", "Open Equipment")
+                        accessibleName: TranslationManager.translate("settings.equipment.openAccessible", "Open the Equipment page")
+                        onClicked: AppShell.equipmentRequested()
+                    }
+                }
+
+                SettingsCard {
+                    searchId: "grindCalibration"
+                    title: TranslationManager.translate("settings.grindCalibration.title", "Grind Calibration")
+                    description: TranslationManager.translate("settings.grindCalibration.desc", "Teaches Genius Grind how far your grinder moves between profiles")
+                    showDescription: true
+                    keywords: ["grind", "calibration", "fine", "coarse", "anchor", "ugs", "genius"]
+
+                    GrindCalibrationSection { packageId: EquipmentService.activePackageId }
+                }
+
+                // Weight Stop Timing (was Stop-at-Weight Calibration)
+                SettingsCard {
+                    searchId: "weightStopTiming"
+                    title: TranslationManager.translate("settings.calibration.weightStopTiming", "Weight Stop Timing")
+                    description: TranslationManager.translate("settings.search.weightStopDesc", "Auto-learned stop-at-weight lag timing")
+                    keywords: ["weight", "stop", "saw", "lag", "timing", "scale"]
+                    showHeader: false
+                    contentMargins: Theme.scaled(12)
+                    spacing: Theme.scaled(4)
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: TranslationManager.translate("settings.calibration.weightStopTiming", "Weight Stop Timing")
+                            color: Theme.textColor
+                            font.pixelSize: Theme.scaled(14)
+                            font.bold: true
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        Text {
+                            // sawLearnedLagFor() picks per-(profile, scale) data when the
+                            // pair has graduated, otherwise falls back to global bootstrap
+                            // / global pool / scale default. void(CalibrationService.snapshot.sawLearnedLag)
+                            // makes the binding depend on sawLearnedLagChanged so that
+                            // commits/rejects/resets trigger a re-evaluation.
+                            property string _profile: CalibrationService.snapshot.profileFilename
+                            // The scale SERVING, not the saved primary — this must match the
+                            // key the shot engine learns under, or the tab shows one pool
+                            // while shots train another (WiFi primary, BLE actually serving).
+                            property string _scale: CalibrationService.snapshot.activeScaleType
+                            property double _lagDep: CalibrationService.snapshot.sawLearnedLag
+                            text: { void(_lagDep); void(sawSourceRow._basketDep);
+                                return CalibrationService.snapshot.sawLearnedLag.toFixed(2)
+                                  + TranslationManager.translate("common.unit.seconds", "s"); }
+                            color: Theme.primaryColor
+                            font.pixelSize: Theme.scaled(14)
+                            font.bold: true
+                        }
+                    }
+
+                    RowLayout {
+                        id: sawSourceRow
+                        Layout.fillWidth: true
+                        property double _modelDep: CalibrationService.snapshot.sawLearnedLag  // dep tracker for rebind
+                        // Second dep tracker, for the BASKET. sawLearnedLagChanged fires on
+                        // calibration writes and resets — never on an equipment-package
+                        // switch — so without this the label named the NEW basket beside the
+                        // old basket's lag and tier, which is worse than saying nothing.
+                        property string _basketDep: CalibrationService.snapshot.basketBrand + "|"
+                                                    + CalibrationService.snapshot.basketModel
+                        property string _modelSource: { void(_modelDep); void(_basketDep);
+                            return CalibrationService.snapshot.sawModelSource; }
+                        // The number is keyed on (profile, scale, basket), so the card names all
+                        // three — otherwise switching any one of them changes the lag on screen
+                        // with nothing to explain why. The profile was missing even before the
+                        // basket existed, which made the per-profile tier unreadable: the label
+                        // said "Decent Scale (per-profile)" without saying WHICH profile.
+                        //
+                        // currentProfileTitle, not baseProfileName: the title is the label a user
+                        // recognises, the filename is the key. (Not currentProfileName either —
+                        // that one prefixes "*" once the profile is edited.)
+                        property string _profileLabel: {
+                            var p = (CalibrationService.snapshot.profileTitle || "").trim();
+                            return p === "" ? "" : p + " · ";
+                        }
+                        property string _basketLabel: {
+                            var b = (CalibrationService.snapshot.basketBrand + " " + CalibrationService.snapshot.basketModel).trim();
+                            return b === "" ? "" : " + " + b;
+                        }
+                        // void(_modelDep) first, like _modelSource above: this is a
+                        // Q_INVOKABLE, so a binding that just calls it records no dependency
+                        // and the button would stay visible after its own reset.
+                        property bool _hasProfileData: { void(_modelDep); void(_basketDep);
+                            return CalibrationService.snapshot.hasSawLearningForProfile; }
+                        property string _sourceSuffix: {
+                            if (_modelSource === "perProfile")
+                                return " " + TranslationManager.translate("settings.preferences.sawPerProfile", "(per-profile)");
+                            if (_modelSource === "globalBootstrap")
+                                return " " + TranslationManager.translate("settings.preferences.sawBootstrap", "(global bootstrap)");
+                            if (_modelSource === "globalPool")
+                                return " " + TranslationManager.translate("settings.preferences.sawGlobal", "(global)");
+                            return " " + TranslationManager.translate("settings.preferences.sawDefault", "(default)");
+                        }
+
+                        Text {
+                            // Show the human-readable scale name, not scaleType — the latter
+                            // is now a canonical id ("decent", "bookoo"), not a display label.
+                            // Same for the basket: the model is keyed on a normalized slug, so
+                            // render the package's own brand/model instead.
+                            text: sawSourceRow._profileLabel
+                                  + (CalibrationService.snapshot.activeScaleName || TranslationManager.translate("settings.options.none", "none"))
+                                  + sawSourceRow._basketLabel
+                                  + sawSourceRow._sourceSuffix
+                                  + " · "
+                                  + TranslationManager.translate("settings.options.autoLearns", "learns when to stop so your cup hits target weight")
+                            color: Theme.textSecondaryColor
+                            font.pixelSize: Theme.scaled(12)
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        // Two scopes. Visibility on the scoped one keys on whether there is
+                        // DATA to clear, not on which tier is winning: a bucket can hold
+                        // medians while the bootstrap or the global pool outranks it, and
+                        // gating on the tier hid it exactly then — leaving the full wipe as
+                        // the only button on the card.
+                        Text {
+                            id: resetThisProfileText
+                            visible: sawSourceRow._hasProfileData
+                            text: TranslationManager.translate("settings.options.resetThisProfileAllBaskets", "Reset profile")
+                            color: Theme.primaryColor
+                            font.pixelSize: Theme.scaled(12)
+                            Accessible.ignored: true
+                            AccessibleMouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -Theme.scaled(4)
+                                accessibleName: TranslationManager.translate("settings.calibration.resetWeightStopTimingProfileAllBaskets", "Reset weight stop timing for current profile, every basket")
+                                accessibleItem: resetThisProfileText
+                                onAccessibleClicked: calibrationTab.runOperation("resetSawLearningForProfile", { filename: CalibrationService.snapshot.profileFilename, scaleType: CalibrationService.snapshot.activeScaleType })
+                            }
+                        }
+
+                        Text {
+                            id: resetAllText
+                            text: TranslationManager.translate("settings.options.resetAll", "Reset all")
+                            color: Theme.primaryColor
+                            font.pixelSize: Theme.scaled(12)
+                            Accessible.ignored: true
+                            AccessibleMouseArea {
+                                anchors.fill: parent
+                                anchors.margins: -Theme.scaled(4)
+                                accessibleName: TranslationManager.translate("settings.calibration.resetWeightStopTimingAll", "Reset all weight stop timing")
+                                accessibleItem: resetAllText
+                                // Confirmed, unlike the scoped reset: this one discards
+                                // months of learning for EVERY profile and scale the user owns,
+                                // and it used to fire on a single tap.
+                                onAccessibleClicked: resetAllSawConfirmDialog.open()
+                            }
+                        }
+                    }
+                }
+
+                // Prefer Weight over Volume (was Ignore Stop-at-Volume with Scale)
+                SettingsCard {
+                    searchId: "preferWeight"
+                    title: TranslationManager.translate("settings.calibration.preferWeightOverVolume", "Prefer weight over volume")
+                    description: TranslationManager.translate("settings.search.preferWeightDesc", "Ignore volume limit when scale is paired")
+                    keywords: ["weight", "volume", "sav", "ignore", "scale", "stop"]
+                    spacing: Theme.spacingSmall
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: TranslationManager.translate("settings.calibration.preferWeightOverVolumeDesc",
+                                "When a Bluetooth scale is paired, stop by weight only instead of weight and volume")
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            color: Theme.textSecondaryColor
+                            font.family: Theme.bodyFont.family
+                            font.pixelSize: Theme.scaled(12)
+                            Accessible.ignored: true
+                        }
+
+                        StyledSwitch {
+                            checked: CalibrationService.snapshot.ignoreVolumeWithScale
+                            accessibleName: TranslationManager.translate("settings.calibration.preferWeightOverVolume", "Prefer weight over volume")
+                            onToggled: calibrationTab.runOperation("setIgnoreVolumeWithScale", { enabled: checked })
+                        }
+                    }
+                }
+
+                // Virtual Scale (FlowScale)
+                SettingsCard {
+                    searchId: "virtualScale"
+                    title: TranslationManager.translate("settings.preferences.virtualScale", "Virtual Scale")
+                    description: TranslationManager.translate("settings.search.virtualScaleDesc", "Estimate weight from flow sensor")
+                    keywords: ["virtual", "scale", "flow", "weight", "estimate", "fallback"]
+                    spacing: Theme.scaled(10)
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: TranslationManager.translate("settings.preferences.virtualScaleDesc",
+                              "Estimate cup weight from the machine's flow sensor when no Bluetooth scale is connected. Accuracy depends on flow calibration.")
+                        color: Theme.textSecondaryColor
+                        font.family: Theme.bodyFont.family
+                        font.pixelSize: Theme.scaled(12)
+                        wrapMode: Text.WordWrap
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+
+                        Text {
+                            text: TranslationManager.translate("settings.preferences.useVirtualScale", "Enable virtual scale")
+                            color: Theme.textColor
+                            font.pixelSize: Theme.scaled(14)
+                        }
+
+                        Item { Layout.fillWidth: true }
+
+                        StyledSwitch {
+                            checked: CalibrationService.snapshot.useFlowScale
+                            accessibleName: TranslationManager.translate("settings.preferences.useVirtualScale", "Enable virtual scale")
+                            onClicked: calibrationTab.runOperation("setUseFlowScale", { enabled: checked })
+                        }
+                    }
                 }
             }
 
