@@ -30,7 +30,7 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
 | Live shot | `EspressoPage.qml` | Drawn inside the home layout; tap for full screen |
 | Shot Review | `PostShotReviewPage.qml` | One Shot Details card, closed Compare line, closed Steps line, slim bottom bar, "Use as reference" at the top |
 | Compare | `ShotCompareCard.qml`, `ShotNumbersGrid.qml` | Against the reference shot for the profile, else the previous shot |
-| Reference shot | `src/ai/referenceshot.h`, `LabPrefs` | One per profile; drives the diagnosis, the grind advice and the AI |
+| Reference shot | `src/core/referenceshot.h`, `LabPrefs` | One per profile; drives the diagnosis, the grind advice and the AI |
 | Next Grind | `GeniusGrindDialog.qml` | Suggested grind, what-if for another bean or profile, plus and minus |
 | Equipment category | `SettingsCalibrationTab.qml` | Tab id is still `calibration`. Machine on the left, his kit on the right; grind anchors are chosen here, not on Shot Review |
 | Diagnosis | `src/ai/shotanalysis.*` | One verdict shared by Shot Summary, Next Grind and the AI; judges on targets and curves, never asks about taste |
@@ -46,7 +46,7 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 
 | Official change | Decision |
 |---|---|
-| #2487 steps in words, step endings | Taken. On Shot Review it is a closed line; the old P/F/W/T letters are gone |
+| #2487 steps in words, step endings | Taken. On Shot Review it is a closed line. The old P/F/W/T letters are gone from Shot Review and the home graph; the live graph still shows them until Step Endings is switched on |
 | #2424 new puck prep options | Taken. Shown in Equipment and on the Shot Review equipment line |
 | #2490 earlier shot behind the live graph (after 2.2.3) | Overlaps the padlock. Keep the padlock and its grey look. Possibly borrow: show the reference or best shot when nothing is locked, and show it whole from the start. Not decided |
 | #2491 countdown to Ready while warming up (after 2.2.3) | Not looked at yet |
