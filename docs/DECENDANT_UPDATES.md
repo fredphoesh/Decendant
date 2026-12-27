@@ -72,7 +72,8 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
    `python3 tools/webclient/check_qml_inventory.py` and `python3 scripts/settings_search_index.py`.
 5. Linux tests and pictures: `gh workflow run release.yml --ref <branch> -f platforms=linux -f upload_to_release=false`.
    Pictures land on the `labshots` branch.
-6. Release, when he says build: raise `versioncode.txt` by one, then
+6. Release, when he says build: a new version number needs its GitHub release page to exist first
+   (tag = the version in `CMakeLists.txt`, no leading v), or the build stops at once. Raise `versioncode.txt` by one, then
    `-f platforms=android,windows -f upload_to_release=true`. Check that both files are really there
    and that the release notes show the new build number.
 7. Update this file: the merge base, the decisions, the waiting list.
