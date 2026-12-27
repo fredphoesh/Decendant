@@ -3555,6 +3555,12 @@ T.Page {
                                                 postShotReviewPage.editShotId])
                     AppShell.shotComparisonRequested()
                 }
+                // Opening it near the bottom of the screen scrolls it into view.
+                onHeightChanged: {
+                    if (!open) return
+                    const needed = Math.min(y, y + height - flickable.height + Theme.spacingMedium)
+                    if (needed > flickable.contentY) flickable.contentY = needed
+                }
                 // Every shot starts tidy.
                 Connections {
                     target: postShotReviewPage
