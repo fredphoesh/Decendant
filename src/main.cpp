@@ -4412,7 +4412,7 @@ int main(int argc, char *argv[])
             };
             // Shot Details, then Compare opened under it.
             QTimer::singleShot(212000, shotWindow, [child]() {
-                if (QObject* page = child("shotReviewScroll")) page->setProperty("contentY", 640);
+                if (QObject* page = child("shotReviewScroll")) page->setProperty("contentY", 1080);
             });
             QTimer::singleShot(213000, shotWindow, [child, grab]() {
                 grab(QStringLiteral("17-details.png"));

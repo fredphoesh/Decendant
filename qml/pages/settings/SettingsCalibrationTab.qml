@@ -562,6 +562,14 @@ Item {
                     showDescription: true
                     keywords: ["grind", "calibration", "fine", "coarse", "anchor", "ugs", "genius"]
 
+                    Text {
+                        Layout.fillWidth: true
+                        visible: EquipmentService.activePackageId <= 0
+                        text: TranslationManager.translate("settings.grindCalibration.none", "Choose your equipment first.")
+                        color: Theme.textSecondaryColor
+                        font: Theme.bodyFont
+                        wrapMode: Text.WordWrap
+                    }
                     GrindCalibrationSection { packageId: EquipmentService.activePackageId }
                 }
 

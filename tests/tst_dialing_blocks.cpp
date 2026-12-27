@@ -2494,7 +2494,10 @@ private slots:
                 return DialingBlocks::markGrindCalibrationAnchor(db, id, QString::fromLatin1(side));
             };
             QCOMPARE(mark(fine, "fine"), QString());
-            // The Choose shot list offers exactly the shots with no refusal of their own.
+            // The Choose shot list offers exactly the good shots with no refusal of their own.
+            QSqlQuery rate(db);
+            QVERIFY(rate.exec(QStringLiteral("UPDATE shots SET enjoyment = 60, drink_tds = 9 WHERE id IN (%1, %2, %3, %4)")
+                                  .arg(otherBag).arg(tooClose).arg(light).arg(unplaced)));
             const QVariantMap calibration = DialingBlocks::grindCalibrationForPackage(
                 db, projectionForShot(db, fine).equipmentId);
             QHash<qint64, QVariantMap> choices;

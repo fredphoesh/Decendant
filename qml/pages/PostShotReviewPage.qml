@@ -2087,7 +2087,7 @@ T.Page {
         objectName: "shotReviewScroll"
         anchors.fill: parent
         anchors.topMargin: Theme.pageTopMargin
-        anchors.bottomMargin: Theme.bottomBarHeight
+        anchors.bottomMargin: bottomBar.height
         anchors.leftMargin: Theme.standardMargin
         anchors.rightMargin: Theme.standardMargin
         contentHeight: pageColumn.implicitHeight + Theme.spacingMedium
