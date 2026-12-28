@@ -38,11 +38,22 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
 | Graphs | `ShotGraphView.qml`, `HistoryShotGraph.qml` | Thinner lines, no axis titles, tighter margins, 10 bar axis on review |
 | Data box | `GraphReadout.qml` | One see-through box fixed at the top left of the plot, plus the time at the crosshair; the same on Shot Review and Compare. He does not want it moving from side to side |
 | Notes box | `ExpandableTextArea.qml` | Opens to read, tap to type; stays above the Android keyboard |
+| Grind on Compare | `GraphReadout.qml` | First row of the box; amber when the shots differ |
+| Step popups | `StepEndTip.qml`, `ProfileStepText.js` | Hover, tap or press and hold a step's name on Shot Review: why it ended |
+| Final time | `GraphEndTime.qml` | Bold end time with its own tick on Shot Review, home and Compare; ordinary numbers make way |
+| Steam after milk shots | `LabHome.qml` (`openSteamNext`) | A shot from a milk recipe opens the Steam presets, now or when he is back from Shot Review. Never starts steam |
+| Shot Review header | `PostShotReviewPage.qml`, `QualityBadges.qml` | Always one line: badges combine ("2 issues"), then labels shorten, then the "Based on" note is cut. No jug button, no barista |
+| Home controls | `LabAppControls.qml` | Dot, power, settings at the bottom left, floppy disk at the end of that line; not in the top bar |
+| Copy button | `localclipboard.cpp` | Plain Windows clipboard, "Copied" only when it worked. The Windows build presses it and checks ("COPY OK") |
+| Row icons | `ShotHistoryPage.qml`, `AutoFavoritesPage.qml` | Chef's hat for a recipe shot, compass for the rest |
+| Presets row | `LabHome.qml` | Centred under the button it belongs to |
+| AI flavour advice | `shotsummarizer.cpp`, `profile_knowledge.json` (`summary`) | Two routes, subtle and really different; the AI sees what each profile tastes like |
 | Name and identity | installer, Android manifest, icons | "Decendant", publisher SnapTo, own install identity, own logo |
 
 Removed on purpose, do not bring back: Shot Map, Pocket / remote-access relay, crash reports to
 Decenza, translation downloads (languages ship inside the app), `RecipeField.qml`,
-`BottomBarSubtitle.qml`, `ShotResultsCard.qml`.
+`BottomBarSubtitle.qml`, `ShotResultsCard.qml`, the barista field (names on old shots stay stored,
+hidden, and new shots get none), and the milk weigh button on Shot Review.
 
 ## Decisions on official changes
 
@@ -55,41 +66,7 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 
 ## Waiting
 
-1. Compare Shots: grind for each shot as the first row of the data box, above P F T W WF.
-2. Shot Review: a popup on each step name saying what ended the step. Hover with a mouse; on a
-   tablet, tap or press and hold (being agreed; he also suggested a tiny "i").
-3. Remove the barista line. He sees no point in it: these machines belong to individuals.
-4. Shot Review, home and Compare graphs (on Compare, the longest shot): the shot's final time (e.g. 61.3) at the right end of the time axis, bold and
-   white with its own tick. Drop any ordinary number too close to it; the final time always stays.
-5. Home AI box, floppy disk button (fails on his Windows PC; tablet not reported): tapping it must put the text on the clipboard at once. It said
-   to, but he had to go through Share. Only show "Copied" when the text is really there.
-6. AI advice: when he asks for a different flavour (e.g. fruitier), give both routes every time.
-   Open with one line saying there are two options and what they are, then the detail of each.
-   Subtle: a small grind change on the current profile. Really different: one or two named profiles
-   (his examples: TurboTurbo, Rao Allonge) with the reason, starting grind, dose and yield. The
-   profile list the AI sees must say what each tastes like and which roasts it suits. No asking him
-   how it tasted.
-7. After an espresso shot made with a recipe that has milk, open the home Steam section by itself with
-   the recipe's jug selected and the milk weighing ready. Never for non-milk recipes, a flush or an
-   aborted shot. The coffee cup is still on the scale when the shot ends: ignore it until lifted, so
-   it is not taken for the jug. Never start steam by itself.
-8. Shot Review runs off the right edge on his Android tablet (2000x1200) for the most recent shot only,
-   however it is opened (his screenshots, 28 Dec). Cause seen: the milk "Jug" button, which shows only
-   on the last saved shot, pushes the header row past the screen and the whole page widens with it.
-   Decided: remove the Jug (milk weigh) button from Shot Review altogether; milk belongs to the home
-   Steam section (item 7), which must be open and ready when he comes back from Shot Review. Keep
-   the header on one line: he hates wrapped rows ("cheap and unintentional"), so wrapping is a very
-   last resort anywhere. When short of room: tighter gaps, then several warning badges become one
-   ("2 issues", opens Shot Summary), and only if
-   it still does not fit, shorter labels ("Reference", "Recipe"). He prefers the full names. Stop any row
-   widening the page, and picture it at 2000x1200 with every badge and
-   button showing.
-9. Home: move the status dot, power and settings back to the bottom left (he finds the top irritating).
-   One line under the notes column: dot, power, settings on the left, the floppy disk at its right end.
-   Take them out of the top bar.
-10. Shot History and Favourites rows: chef's hat when the shot came from a recipe, compass when not, the
-   same two icons as beside "Next Shot" on home. They replace the drink-type icon (steam for a latte).
-11. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+1. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 

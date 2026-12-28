@@ -3373,7 +3373,7 @@ int main(int argc, char *argv[])
             QTimer::singleShot(182000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("closeList")); grabSeq(QStringLiteral("7-close"), 16); });
             // A real mouse click on the share (floppy disk) button, then the menu it opens.
             QTimer::singleShot(185000, shotWindow, [lab]() { lab(QStringLiteral("testNotes")); });
-            QTimer::singleShot(186000, shotWindow, [pressCopy, grab]() {
+            QTimer::singleShot(186000, shotWindow, [shotWindow, pressCopy, grab]() {
                 pressCopy();
                 QTimer::singleShot(1500, shotWindow, [grab]() { grab(QStringLiteral("9-copy.png")); });
             });
