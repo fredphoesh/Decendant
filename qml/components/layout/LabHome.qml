@@ -219,7 +219,7 @@ Rectangle {
         // the layout settles, and could leave the menu off screen.
         const p = copyButton.mapToItem(root, 0, 0)
         copyMenu.x = Math.max(8 * root.u, p.x)
-        copyMenu.y = Math.max(8 * root.u, p.y - copyMenu.implicitHeight - copiedToast.height - 16 * root.u)
+        copyMenu.bottomY = p.y - copiedToast.height - 16 * root.u
         copyMenu.open()
     }
     // "19 Dec '26 11:24"
@@ -257,6 +257,7 @@ Rectangle {
             if (own) browseChip("profiles", own)
         }
         else if (step === "endBrowse") endBrowse()
+        else if (step === "openHistory") AppShell.shotHistoryRequested({})
         else if (step === "equipmentSettings") AppShell.settingsRequested("calibration")
         else if (step === "compareTwo" && shotIds.length > 1) {
             ComparisonService.setShots([Number(shotIds[1]), Number(shotIds[0])])
@@ -1654,6 +1655,10 @@ Rectangle {
 
     Popup {
         id: copyMenu
+        // Its foot: the menu knows its height only once it has opened, and must not cover
+        // the "Copied" note or the button.
+        property real bottomY: 0
+        y: Math.max(8 * root.u, bottomY - height)
         padding: 6 * root.u
         background: Rectangle { color: Theme.cardBackgroundColor; border.color: Theme.borderColor; radius: 10 * root.u }
         contentItem: Column {

@@ -3403,13 +3403,13 @@ int main(int argc, char *argv[])
                 return shotWindow->findChild<QObject*>(QString::fromLatin1(name));
             };
             // A tap on the second step's name, then the header with every badge and button.
-            QTimer::singleShot(219000, shotWindow, [child, labClick]() {
+            QTimer::singleShot(211100, shotWindow, [child, labClick]() {
                 if (auto* tips = qobject_cast<QQuickItem*>(child("stepTips")); tips && tips->childItems().size() > 1) {
                     const QQuickItem* tip = tips->childItems().at(1);
                     labClick(tip->mapToScene(QPointF(tip->width() / 2, tip->height() / 2)));
                 }
             });
-            QTimer::singleShot(219400, shotWindow, [child, grab]() {
+            QTimer::singleShot(211500, shotWindow, [child, grab]() {
                 grab(QStringLiteral("25-step-tip.png"));
                 if (QObject* badges = child("headerBadges")) {
                     badges->setProperty("channelingDetected", true);
@@ -3418,11 +3418,11 @@ int main(int argc, char *argv[])
                 }
                 if (QObject* tds = child("readTdsButton")) tds->setProperty("visible", true);
             });
-            QTimer::singleShot(219800, shotWindow, [child, grab]() {
+            QTimer::singleShot(211650, shotWindow, [child, grab]() {
                 grab(QStringLiteral("26-header-badges.png"));
                 if (QObject* derived = child("headerDerived")) derived->setProperty("derivedFrom", QStringLiteral("D-Flow / Damian's LRv3"));
             });
-            QTimer::singleShot(220200, shotWindow, [grab]() { grab(QStringLiteral("27-header-full.png")); });
+            QTimer::singleShot(211800, shotWindow, [grab]() { grab(QStringLiteral("27-header-full.png")); });
             // Shot Details, then Compare opened under it.
             QTimer::singleShot(210000, shotWindow, [child]() {
                 if (QObject* g = child("reviewGraph")) {
@@ -3467,7 +3467,7 @@ int main(int argc, char *argv[])
                 grab(QStringLiteral("14-notes-type.png"));
                 if (QObject* notes = child("shotNotes")) QMetaObject::invokeMethod(notes, "closeEditorDialog");
             });
-            QTimer::singleShot(220600, shotWindow, [lab]() { lab(QStringLiteral("equipmentSettings")); });
+            QTimer::singleShot(220000, shotWindow, [lab]() { lab(QStringLiteral("equipmentSettings")); });
             QTimer::singleShot(223000, shotWindow, [grab]() { grab(QStringLiteral("19-equipment-settings.png")); });
             // The crosshair's data box: over the line on Shot Review, then on Compare Shots.
             const auto inspect = [child](const char* graph, double at) {
@@ -3481,7 +3481,9 @@ int main(int argc, char *argv[])
             QTimer::singleShot(228000, shotWindow, [inspect]() { inspect("comparisonGraph", 0.6); });
             QTimer::singleShot(229000, shotWindow, [grab, inspect]() { grab(QStringLiteral("20-compare-values.png")); inspect("comparisonGraph", 0.06); });
             QTimer::singleShot(230000, shotWindow, [grab]() { grab(QStringLiteral("21-compare-values-left.png")); });
-            QTimer::singleShot(232000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(230500, shotWindow, [lab]() { lab(QStringLiteral("openHistory")); });
+            QTimer::singleShot(234000, shotWindow, [grab]() { grab(QStringLiteral("28-history.png")); });
+            QTimer::singleShot(235000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 
