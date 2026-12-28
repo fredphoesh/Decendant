@@ -60,9 +60,10 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 3. Remove the barista line. He sees no point in it: these machines belong to individuals.
 4. Shot Review, home and Compare graphs (on Compare, the longest shot): the shot's final time (e.g. 61.3) at the right end of the time axis, bold and
    white with its own tick. Drop any ordinary number too close to it; the final time always stays.
-5. Home AI box, floppy disk button: tapping it must put the text on the clipboard at once. It said
+5. Home AI box, floppy disk button (fails on his Windows PC; tablet not reported): tapping it must put the text on the clipboard at once. It said
    to, but he had to go through Share. Only show "Copied" when the text is really there.
 6. AI advice: when he asks for a different flavour (e.g. fruitier), give both routes every time.
+   Open with one line saying there are two options and what they are, then the detail of each.
    Subtle: a small grind change on the current profile. Really different: one or two named profiles
    (his examples: TurboTurbo, Rao Allonge) with the reason, starting grind, dose and yield. The
    profile list the AI sees must say what each tastes like and which roasts it suits. No asking him
