@@ -84,7 +84,12 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
    it still does not fit, shorter labels ("Reference", "Recipe"). He prefers the full names. Stop any row
    widening the page, and picture it at 2000x1200 with every badge and
    button showing.
-9. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+9. Home: move the status dot, power and settings back to the bottom left (he finds the top irritating).
+   One line under the notes column: dot, power, settings on the left, the floppy disk at its right end.
+   Take them out of the top bar.
+10. Shot History and Favourites rows: chef's hat when the shot came from a recipe, compass when not, the
+   same two icons as beside "Next Shot" on home. They replace the drink-type icon (steam for a latte).
+11. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 
