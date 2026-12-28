@@ -60,7 +60,13 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 3. Remove the barista line. He sees no point in it: these machines belong to individuals.
 4. Shot Review, home and Compare graphs (on Compare, the longest shot): the shot's final time (e.g. 61.3) at the right end of the time axis, bold and
    white with its own tick. Drop any ordinary number too close to it; the final time always stays.
-5. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+5. Home AI box, floppy disk button: tapping it must put the text on the clipboard at once. It said
+   to, but he had to go through Share. Only show "Copied" when the text is really there.
+6. AI advice: when he asks for a different flavour (e.g. fruitier), lead with a profile that makes a
+   big change, such as Turbo Shot or Extractamundo Dos, with its reason and starting grind. A small
+   grind change is the fallback, not the answer. The profile list the AI sees must say what each
+   profile tastes like. No asking him how it tasted.
+7. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 
