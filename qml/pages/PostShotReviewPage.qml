@@ -212,13 +212,6 @@ T.Page {
         }
     }
 
-    // Read only when the barista field is opened: the query cost ~32 ms of this
-    // page's open on a Galaxy Tab A9+ (#1976). Refreshed on a write, never per keystroke: the
-    // suggestions binding reads `editBarista`, which onTextEdited rewrites per character, and the
-    // getter there ran a SELECT DISTINCT each time (1.1 ms median, 35 ms worst on a real database).
-    property var _baristaHistory: []
-    property bool _baristaHistoryLoaded: false
-    property string _baristaRequestId: ""
     property string _shotLoadRequestId: ""
     property string _deleteRequestId: ""
     // A bean named by its values (a Bean Base link, a bean confirmed in Change
@@ -230,14 +223,6 @@ T.Page {
     // Correlated metadata acknowledgements keep an optimistically advanced
     // local baseline from making an outstanding save look clean to beforeunload.
     property var _pendingMetadataWrites: ({})
-    function _refreshBaristaHistory() {
-        _baristaHistoryLoaded = true
-        if (!HistoryService.ready) {
-            _baristaHistory = []
-            return
-        }
-        _baristaRequestId = HistoryService.requestBaristas()
-    }
     // The shot was deleted while another page covered this one: leave when uncovered.
     property bool _shotGone: false
     StackView.onActivated: {
@@ -1118,20 +1103,11 @@ T.Page {
                 }
                 return
             }
-            if (requestId === postShotReviewPage._baristaRequestId && operation === "baristas") {
-                postShotReviewPage._baristaRequestId = ""
-                if (success) postShotReviewPage._baristaHistory = (result.baristas || []).slice()
-                else WebDebugLogger.warn("Shot", "PostShotReviewPage", ["Could not load barista history:", reason].join(" "))
-            }
         }
         function onShotPulledFromVisualizer(shotId, previous, written) {
             if (shotId !== postShotReviewPage.editShotId || !postShotReviewPage._editLoaded) return
             postShotReviewPage.mergePulledChanges(previous, written)
             postShotReviewPage.refreshShotOutcome(shotId)
-        }
-        function onHistoryDataChanged() {
-            if (postShotReviewPage._baristaHistoryLoaded)
-                postShotReviewPage._refreshBaristaHistory()
         }
         function onVisualizerInfoUpdated(shotId, success) {
             if (shotId !== postShotReviewPage.editShotId) return
@@ -2011,7 +1987,6 @@ T.Page {
         anchors.fill: parent
         targetFlickable: flickable
         textFields: [
-            baristaField.textField,
             notesExpandable.textField
         ]
 
@@ -2039,9 +2014,32 @@ T.Page {
 
             // Header: Profile (Temp) + date + quality badges + sparkle + Read TDS + Basic/Advanced toggle
             RowLayout {
+                id: headerRow
                 Layout.fillWidth: true
-                spacing: Theme.spacingMedium
+                Layout.minimumWidth: 0  // never widens the page
+                spacing: Theme.spacingSmall
                 visible: postShotReviewPage.hasCurves
+
+                // What everything but the badges takes at full length. Short of room, the
+                // warnings share one badge first; only then are the two long labels cut.
+                readonly property real fullWidth: {
+                    const widths = [headerDate.implicitWidth, loadPill.fullWidth, headerOptions.Layout.preferredWidth]
+                    if (referencePill.visible) widths.push(referencePill.fullWidth)
+                    if (headerDerived.visible) widths.push(Math.min(headerDerived.implicitWidth, pageColumn.width * 0.3))
+                    if (headerSparkle.visible) widths.push(headerSparkle.sourceSize.width)
+                    if (saveRecipePill.visible) widths.push(saveRecipePill.fullWidth)
+                    if (readTdsButton.visible) widths.push(readTdsButton.fullWidth)
+                    // One gap each, the two around the stretch, and a little air.
+                    return widths.reduce((sum, w) => sum + w, 0) + (widths.length + 3) * Theme.spacingSmall
+                }
+                readonly property bool combineBadges: fullWidth + headerBadges.fullWidth > pageColumn.width
+                readonly property bool shortenLabels: combineBadges
+                    && fullWidth + headerBadges.combinedWidth > pageColumn.width
+                // The "Based on" note is cut last, into whatever that leaves.
+                readonly property real derivedOverflow: !shortenLabels ? 0
+                    : fullWidth + headerBadges.combinedWidth - pageColumn.width
+                      - (referencePill.visible ? referencePill.fullWidth - referencePill.shortWidth : 0)
+                      - (saveRecipePill.visible ? saveRecipePill.fullWidth - saveRecipePill.shortWidth : 0)
 
                 ColumnLayout {
                     Layout.fillWidth: true
@@ -2054,17 +2052,22 @@ T.Page {
                         // Decenza-Lab: the date, in white so it reads while scrolling shots,
                         // and Load (this shot becomes the next shot).
                         Text {
+                            id: headerDate
                             text: Theme.escapeHtml(postShotReviewPage.labDate(postShotReviewPage.editShotData.timestamp || 0))
                             textFormat: Text.PlainText
                             font: Theme.titleFont
                             color: "white"
                         }
                         HeaderPillButton {
+                            id: loadPill
                             text: TranslationManager.translate("lab.review.load", "Load")
                             accessibleName: TranslationManager.translate("lab.review.loadAccessible", "Load this shot as the next shot")
                             onClicked: postShotReviewPage.labLoadShot()
                         }
                         HeaderPillButton {
+                            id: referencePill
+                            shortened: headerRow.shortenLabels
+                            shortText: "★ " + TranslationManager.translate("referenceShot.pillShort", "Reference")
                             visible: reference.shotId > 0 && reference.beverage === "espresso"
                                      && (reference.usable || reference.isReference)
                             highlighted: reference.isReference
@@ -2079,11 +2082,13 @@ T.Page {
                         Item { Layout.fillWidth: true }
 
                         QualityBadges {
+                            id: headerBadges
+                            objectName: "headerBadges"
+                            combined: headerRow.combineBadges
                             // No `visible` gate: it would hide the Shot Summary chip on a clean
                             // shot. The KB contributes suppressions, not content, so an
                             // unresolved profile has more to report, not less.
                             Layout.fillWidth: false
-                            Layout.maximumWidth: pageColumn.width * 0.5
                             channelingDetected: postShotReviewPage.editShotData.channelingDetected ?? false
                             grindIssueDetected: postShotReviewPage.editShotData.grindIssueDetected ?? false
                             skipFirstFrameDetected: postShotReviewPage.editShotData.skipFirstFrameDetected ?? false
@@ -2096,8 +2101,11 @@ T.Page {
                         // The SHOT's recorded derivation, not ProfileManager's, which answers for
                         // whatever profile now bears this title.
                         KbDerivedFromLabel {
+                            id: headerDerived
+                            objectName: "headerDerived"
                             derivedFrom: postShotReviewPage.editShotData.profileKbDerivedFrom || ""
-                            Layout.maximumWidth: pageColumn.width * 0.3
+                            Layout.maximumWidth: Math.max(0, Math.min(implicitWidth, pageColumn.width * 0.3)
+                                                             - Math.max(0, headerRow.derivedOverflow))
                         }
 
                         ShotAnalysisDialog {
@@ -2147,133 +2155,19 @@ T.Page {
                 // Promote this shot to a recipe. Hidden when it came from one that still
                 // resolves: a recipe's shot never offers to become a recipe.
                 HeaderPillButton {
+                    id: saveRecipePill
+                    shortened: headerRow.shortenLabels
+                    shortText: TranslationManager.translate("shotpage.saveAsRecipeShort", "Recipe")
                     visible: !((postShotReviewPage.editShotData.recipeId || -1) > 0 && (recipeResolver.recipe.name || "") !== "")
                     text: TranslationManager.translate("shotpage.saveAsRecipe", "Save as recipe")
                     accessibleName: TranslationManager.translate("shotdetail.button.recipe", "Create recipe from this shot")
                     onClicked: AppShell.recipeWizardRequested("create", { promoteShotId: postShotReviewPage.editShotId })
                 }
 
-                // Milk weigh button: captures the milk for the next steam from this page,
-                // where a group-head steam is often started. Tap weighs, long-press
-                // changes pitcher. Only on the shot just pulled: an old shot opened from
-                // history is not followed by a steam.
-                HeaderPillButton {
-                    id: milkWeighButton
-
-                    // Usable = a real, enabled preset with a saved empty weight; net milk
-                    // needs that weight. Read the shared preset sequence directly
-                    // so renaming or recalibrating a pitcher updates this list.
-                    readonly property var usablePitchers: {
-                        if (!SteamService.ready) return []
-                        const presets = SteamService.state.steamPitcherPresets
-                        var out = []
-                        for (let i = 0; i < presets.length; ++i) {
-                            let p = presets[i]
-                            if (p && !p.disabled && (p.pitcherWeightG ?? 0) > 0)
-                                out.push(i)
-                        }
-                        return out
-                    }
-                    readonly property int selected: SteamService.state.selectedSteamPitcher
-                    readonly property bool selectedUsable: usablePitchers.indexOf(selected) >= 0
-                    readonly property var selectedPreset: {
-                        void(SteamService.state.steamPitcherPresets)
-                        return SteamService.getSteamPitcherPreset(selected)
-                    }
-                    readonly property string pitcherName: selectedUsable ? SteamLabels.pitcherName(selectedPreset) : ""
-                    readonly property bool realScale: ScaleDevice.realScaleConnected
-                    readonly property real sessionMilk: PreparationService.state.sessionMeasuredMilkG
-
-                    readonly property bool armed: PreparationService.state.milkAttemptOpen
-                    // While weighing, a tap cycles the pitcher; its name replaces the step briefly.
-                    property bool showPitcherName: false
-                    onArmedChanged: showPitcherName = false
-
-                    function arm() {
-                        return HomePresetActions.offerMilkSample("review")
-                    }
-                    function selectNextPitcher() {
-                        if (usablePitchers.length === 0)
-                            return
-                        var pos = usablePitchers.indexOf(selected)
-                        HomePresetActions.selectSteamPitcher(usablePitchers[(pos + 1) % usablePitchers.length])
-                        if (armed) {
-                            showPitcherName = true
-                            pitcherNameTimer.restart()
-                        }
-                        if (AccessibilityManager.enabled)
-                            AccessibilityManager.announce(milkWeighButton.pitcherName)
-                    }
-
-                    readonly property string labelText: {
-                        if (!selectedUsable)
-                            return TranslationManager.translate("postshotreview.milk.choosePitcher", "Choose jug")
-                        if (armed && !(milkCapture.isCaptured && sessionMilk > 0)) {
-                            if (showPitcherName)
-                                return pitcherName
-                            if (!milkCapture.loadPresent)
-                                return TranslationManager.translate("postshotreview.milk.placePitcher", "Place jug")
-                            const hint = SteamLabels.captureHint(milkCapture)
-                            return hint !== "" ? hint
-                                : TranslationManager.translate("postshotreview.milk.weighing", "Weighing…")
-                        }
-                        if (sessionMilk > 0)
-                            return TranslationManager.translate("postshotreview.milk.captured", "%1 · %2 g")
-                                .arg(pitcherName).arg(sessionMilk.toFixed(0))
-                        return pitcherName
-                    }
-                    // While weighing the label is an instruction, so a screen-reader user hears
-                    // each step; the placement step gets the idle page's full prompt. A capture
-                    // is announced by onMilkCaptured.
-                    onLabelTextChanged: {
-                        if (!armed || milkCapture.isCaptured || !AccessibilityManager.enabled)
-                            return
-                        AccessibilityManager.announce(milkCapture.loadPresent ? labelText
-                            : TranslationManager.translate("idle.label.placeOrReplacePitcher", "Place (or lift and replace) the milk jug on the scale"))
-                    }
-
-                    visible: SteamService.state.milkAutoCaptureEnabled && usablePitchers.length > 0 && realScale
-                             && postShotReviewPage.editShotId === HistoryService.lastSavedShotId
-                    text: labelText
-                    highlighted: armed
-                    supportLongPress: true
-                    accessibleName: {
-                        var name = TranslationManager.translate("postshotreview.milk.weighAccessible", "Weigh milk")
-                        return name + (selectedUsable ? ", " : ". ") + labelText
-                    }
-                    onClicked: {
-                        if (!selectedUsable || armed)
-                            selectNextPitcher()
-                        else
-                            arm()
-                    }
-                    onLongPressed: selectNextPitcher()
-                    onIncreaseRequested: selectNextPitcher()
-
-                    Timer {
-                        id: pitcherNameTimer
-                        interval: 2000
-                        onTriggered: milkWeighButton.showPitcherName = false
-                    }
-
-                    MilkCapture {
-                        id: milkCapture
-                        onMilkCaptured: function(milk, t) {
-                            if (postShotReviewPage.StackView.status !== StackView.Active
-                                    || !milkWeighButton.visible)
-                                return
-                            if (AccessibilityManager.enabled) {
-                                AccessibilityManager.announce(t > 0
-                                    ? TranslationManager.translate("idle.steamCaptured", "Steam time: %1s for %2g milk").arg(t).arg(milk.toFixed(0))
-                                    : TranslationManager.translate("postshotreview.milk.capturedAccessible", "%1 grams of milk").arg(milk.toFixed(0)))
-                            }
-                        }
-                    }
-                }
-
                 // Read TDS button (DiFluid R1 / R2 / RS refractometer)
                 HeaderPillButton {
                     id: readTdsButton
+                    objectName: "readTdsButton"
                     property bool refConnected: ShotReviewActions.refractometerConnected
                     property bool refMeasuring: refConnected && ShotReviewActions.refractometerMeasuring
                     property string refModel: ShotReviewActions.savedRefractometerModel
@@ -2341,7 +2235,7 @@ T.Page {
                 }
 
                 // Graph display options (advanced curves, flow scale).
-                GraphOptionsButton {}
+                GraphOptionsButton { id: headerOptions }
             }
 
             // The reference button's question.
@@ -2421,6 +2315,7 @@ T.Page {
                 HistoryShotGraph {
                     id: reviewGraph
                     objectName: "reviewGraph"
+                    stepTipLayer: stepTips
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.top: parent.top
@@ -2476,6 +2371,14 @@ T.Page {
                     onPositionChanged: function(mouse) {
                         if (pressed) reviewGraph.inspectAtPosition(mouse.x, mouse.y)
                     }
+                }
+
+                // The step names' popups, above the touch area.
+                Item {
+                    id: stepTips
+                    objectName: "stepTips"
+                    anchors.fill: reviewGraph
+                    z: 5
                 }
 
                 Rectangle {
@@ -3264,61 +3167,6 @@ T.Page {
                             Accessible.name: TranslationManager.translate("shotdetail.recipe", "Recipe") + ", "
                                 + postShotReviewPage.recipeText()
                             textFormat: Text.StyledText
-                        }
-                    }
-
-                    MadeWithRow {
-                        id: baristaRow
-                        property bool editing: false
-                        label: TranslationManager.translate("postshotreview.label.barista", "Barista")
-
-                        // Every shot starts tidy.
-                        Connections {
-                            target: postShotReviewPage
-                            function onEditShotIdChanged() { baristaRow.editing = false }
-                        }
-                        Text {
-                            Layout.fillWidth: true
-                            visible: !baristaRow.editing
-                            text: postShotReviewPage.editBarista
-                                || TranslationManager.translate("postshotreview.equipmentNotSet", "Not set")
-                            font: Theme.bodyFont
-                            color: postShotReviewPage.editBarista ? Theme.textColor : Theme.textSecondaryColor
-                            elide: Text.ElideRight
-                            Accessible.role: Accessible.StaticText
-                            Accessible.name: baristaRow.label + ", " + text
-                        }
-                        SuggestionField {
-                            id: baristaField
-                            visible: baristaRow.editing
-                            Layout.fillWidth: true
-                            accessibleName: baristaRow.label
-                            text: postShotReviewPage.editBarista
-                            suggestions: {
-                                const list = postShotReviewPage._baristaHistory.slice()
-                                const name = postShotReviewPage.editBarista
-                                return name.length > 0 && !list.includes(name) ? [name].concat(list) : list
-                            }
-                            onTextEdited: function(t) { postShotReviewPage.editBarista = t }
-                            onInputBlurred: postShotReviewPage.autosave("barista", true)
-                        }
-                        AccessibleButton {
-                            subtle: true
-                            text: baristaRow.editing ? TranslationManager.translate("common.button.done", "Done")
-                                : postShotReviewPage.editBarista ? TranslationManager.translate("shotDetails.change", "Change")
-                                : TranslationManager.translate("shotDetails.add", "Add")
-                            accessibleName: text + " " + baristaRow.label
-                            onClicked: {
-                                if (baristaRow.editing) {
-                                    Keyboard.commit()
-                                    baristaRow.editing = false
-                                    postShotReviewPage.autosave("barista", true)
-                                    return
-                                }
-                                if (!postShotReviewPage._baristaHistoryLoaded) postShotReviewPage._refreshBaristaHistory()
-                                baristaRow.editing = true
-                                baristaField.textField.forceActiveFocus()
-                            }
                         }
                     }
 

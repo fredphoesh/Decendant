@@ -26,6 +26,18 @@ Item {
     readonly property bool worthOpening:
         verdictCategory !== "" && verdictCategory !== "clean"
 
+    // Decendant: the warnings as one "2 issues" chip, for a row without room for each.
+    // The two widths are what either form takes, whichever is showing.
+    property bool combined: false
+    readonly property var _issueChips: [[channelingDetected, channelingChip], [grindIssueDetected, grindChip],
+                                        [pourTruncatedDetected, puckFailedChip], [skipFirstFrameDetected, skipFrameChip]]
+        .filter(c => c[0])
+    readonly property int issueCount: _issueChips.length
+    readonly property real fullWidth: issueCount === 0 ? badgeRow.implicitWidth
+        : _issueChips.reduce((sum, c) => sum + c[1].width + badgeRow.spacing, summaryChip.width)
+    readonly property real combinedWidth: issueCount === 0 ? fullWidth
+        : issuesChip.width + badgeRow.spacing + summaryChip.width
+
     signal summaryRequested()
 
     Layout.fillWidth: true
@@ -38,7 +50,8 @@ Item {
 
         // Channeling badge (red)
         Rectangle {
-            visible: root.channelingDetected
+            id: channelingChip
+            visible: root.channelingDetected && !root.combined
             width: channelingRow.width + Theme.spacingMedium * 2
             height: Theme.chipHeight
             radius: height / 2
@@ -73,7 +86,8 @@ Item {
 
         // Grind issue badge (orange)
         Rectangle {
-            visible: root.grindIssueDetected
+            id: grindChip
+            visible: root.grindIssueDetected && !root.combined
             width: grindRow.width + Theme.spacingMedium * 2
             height: Theme.chipHeight
             radius: height / 2
@@ -108,7 +122,8 @@ Item {
 
         // Puck-failed badge (red). Before skipFirstFrame so it reads first.
         Rectangle {
-            visible: root.pourTruncatedDetected
+            id: puckFailedChip
+            visible: root.pourTruncatedDetected && !root.combined
             width: puckFailedRow.width + Theme.spacingMedium * 2
             height: Theme.chipHeight
             radius: height / 2
@@ -143,7 +158,8 @@ Item {
 
         // Skip-first-frame badge (red) — DE1 firmware bug or very short first step
         Rectangle {
-            visible: root.skipFirstFrameDetected
+            id: skipFrameChip
+            visible: root.skipFirstFrameDetected && !root.combined
             width: skipFrameRow.width + Theme.spacingMedium * 2
             height: Theme.chipHeight
             radius: height / 2
@@ -173,6 +189,32 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     Accessible.ignored: true
                 }
+            }
+        }
+
+        Rectangle {
+            id: issuesChip
+            visible: root.combined && root.issueCount > 0
+            width: issuesText.implicitWidth + Theme.spacingMedium * 2
+            height: Theme.chipHeight
+            radius: height / 2
+            color: Qt.rgba(Theme.errorColor.r, Theme.errorColor.g, Theme.errorColor.b, 0.15)
+            border.color: Theme.errorColor
+            border.width: Theme.scaled(1)
+            Text {
+                id: issuesText
+                anchors.centerIn: parent
+                text: root.issueCount === 1 ? TranslationManager.translate("badges.oneIssue", "1 issue")
+                                            : TranslationManager.translate("badges.issues", "%1 issues").arg(root.issueCount)
+                font: Theme.captionFont
+                color: Theme.errorColor
+                Accessible.ignored: true
+            }
+            AccessibleMouseArea {
+                anchors.fill: parent
+                accessibleName: issuesText.text
+                accessibleItem: issuesChip
+                onAccessibleClicked: root.summaryRequested()
             }
         }
 
@@ -217,6 +259,7 @@ Item {
 
         // "Shot Summary" button
         Rectangle {
+            id: summaryChip
             width: summaryRow.width + Theme.spacingMedium * 2
             height: Theme.chipHeight
             radius: height / 2

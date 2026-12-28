@@ -1944,6 +1944,8 @@ set(QML_FILES
     qml/components/GraphInspectBar.qml
     qml/components/ComparisonLineSwatch.qml
     qml/components/GraphReadout.qml
+    qml/components/StepEndTip.qml
+    qml/components/GraphEndTime.qml
     qml/components/ComparisonRow.qml
     qml/components/ComparisonSectionHeader.qml
     qml/components/ComparisonShotTable.qml

@@ -10,7 +10,50 @@
 #include <cstdlib>
 #endif
 
+#ifdef Q_OS_WIN
+#include <QWindow>
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <cstring>
+#endif
+
 namespace {
+#ifdef Q_OS_WIN
+// QClipboard goes through OLE and reports nothing when Windows refuses the text, so a failed
+// copy looked like a good one. The plain Win32 clipboard needs no OLE and says how it went.
+bool writeWindowsClipboard(const QString& text)
+{
+    QString crlf = text;
+    crlf.replace(QLatin1String("\r\n"), QLatin1String("\n")).replace(QLatin1Char('\n'), QLatin1String("\r\n"));
+    const auto windows = QGuiApplication::topLevelWindows();
+    QWindow* window = QGuiApplication::focusWindow();
+    if (!window && !windows.isEmpty()) window = windows.constFirst();
+    // Another program (a clipboard manager, remote desktop) may hold it for a moment.
+    bool open = false;
+    for (int i = 0; i < 10 && !(open = OpenClipboard(window ? reinterpret_cast<HWND>(window->winId()) : nullptr)); ++i)
+        Sleep(10);
+    if (!open) return false;
+    bool written = false;
+    const size_t bytes = (static_cast<size_t>(crlf.size()) + 1) * sizeof(wchar_t);
+    if (EmptyClipboard()) {
+        if (HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE, bytes)) {
+            if (void* target = GlobalLock(memory)) {
+                std::memcpy(target, crlf.utf16(), bytes);
+                GlobalUnlock(memory);
+                written = SetClipboardData(CF_UNICODETEXT, memory) != nullptr;
+            }
+            if (!written) GlobalFree(memory);  // Windows owns it once accepted
+        }
+    }
+    CloseClipboard();
+    return written;
+}
+#endif
 constexpr qsizetype MaxClipboardBytes = 64 * 1024;
 constexpr qsizetype MaxPendingOperations = 8;
 quint32 s_nextToken = 1;
@@ -106,6 +149,12 @@ bool LocalClipboard::writeText(const QString& requestId, const QString& text)
             send(false, error && error.name ? error.name : "writeFailed");
         });
     }, token, utf8.constData());
+    return true;
+#elif defined(Q_OS_WIN)
+    const bool written = writeWindowsClipboard(text);
+    QMetaObject::invokeMethod(this, [this, token, written] {
+        finish(token, written, {}, written ? QString() : QStringLiteral("unavailable"));
+    }, Qt::QueuedConnection);
     return true;
 #else
     QClipboard* clipboard = QGuiApplication::clipboard();

@@ -145,6 +145,7 @@ void ShotSummarizer::loadProfileKnowledge()
         pk.content     = po.value(QStringLiteral("prose")).toString();
         pk.skipCatalog = po.value(QStringLiteral("skipCatalog")).toBool(false);
         pk.family      = po.value(QStringLiteral("family")).toString();
+        pk.summary     = po.value(QStringLiteral("summary")).toString();
 
         for (const QJsonValue& f : po.value(QStringLiteral("analysisFlags")).toArray()) {
             const QString flag = f.toString().trimmed();
@@ -240,6 +241,10 @@ void ShotSummarizer::buildProfileCatalog()
         const ProfileKnowledge& pk = it.value();
         if (pk.skipCatalog) continue;
         QString entry = pk.name;
+        if (!pk.summary.isEmpty())
+            entry += QStringLiteral(" — ") + pk.summary;
+        if (!pk.roastAffinity.isEmpty())
+            entry += QStringLiteral(" (roasts: ") + pk.roastAffinity.join(QStringLiteral(", ")) + QStringLiteral(")");
         if (!pk.family.isEmpty())
             entry += QStringLiteral(" [family: ") + pk.family + QStringLiteral("]");
         lines << entry;

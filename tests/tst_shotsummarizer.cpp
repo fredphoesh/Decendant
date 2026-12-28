@@ -1296,6 +1296,14 @@ private slots:
         QVERIFY2(prompt.contains(QStringLiteral("Londinium")),
                  "Catalog must include Londinium entry");
 
+        // A flavour request can only be answered with a profile if its line says how it tastes.
+        QVERIFY2(prompt.contains(QStringLiteral("TurboTurbo — bright")),
+                 "Catalog lines must carry the profile's flavour");
+        QVERIFY2(prompt.contains(QStringLiteral("(roasts: light")),
+                 "Catalog lines must carry the roasts a profile suits");
+        QVERIFY2(prompt.contains(QStringLiteral("You have two options")),
+                 "A flavour request must get a subtle and a really different route");
+
         // Profile families teaching + anti-hallucination rule + bean-
         // correction acknowledgement teaching must all ship together.
         QVERIFY2(prompt.contains(QStringLiteral("Profile families")),

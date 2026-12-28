@@ -2,14 +2,19 @@ import QtQuick
 import QtQuick.Layouts
 import Decenza
 
-// A bordered pill in the post-shot review header (Read TDS, milk weigh, save as recipe),
+// A bordered pill in the post-shot review header (Read TDS, save as recipe),
 // drawn at the size of the quality-badge chips beside it. The tap area keeps the full
 // touch-target height. The label is Accessible.ignored, so anything a screen reader must
 // hear goes in accessibleName.
 Item {
     id: root
 
-    property alias text: label.text
+    property string text: ""
+    // Shown instead of `text` while `shortened`, for a row without room for every label.
+    property string shortText: ""
+    property bool shortened: false
+    readonly property real fullWidth: _widthFor(fullMetrics.advanceWidth)
+    readonly property real shortWidth: shortText !== "" ? _widthFor(shortMetrics.advanceWidth) : fullWidth
     required property string accessibleName
     property bool highlighted: false
     property bool supportLongPress: false
@@ -24,11 +29,16 @@ Item {
     signal increaseRequested()   // screen-reader increase action
 
     // Content-driven, with a floor so a short label does not make the pill jump.
-    // From implicit sizes only: the label's width is clamped to this one, so deriving
+    // From the text itself: the label's width is clamped to this one, so deriving
     // this from the laid-out row would let a narrow first pass elide the label to "…".
-    Layout.preferredWidth: Math.min(Theme.touchTargetMin * 4, Math.max(Theme.touchTargetMin * 2,
-        label.implicitWidth + (battery.visible ? battery.implicitWidth + content.spacing : 0)
-        + 2 * Theme.spacingMedium))
+    function _widthFor(textWidth: real): real {
+        return Math.min(Theme.touchTargetMin * 4, Math.max(Theme.touchTargetMin * 2,
+            Math.ceil(textWidth) + 2
+            + (battery.visible ? battery.implicitWidth + content.spacing : 0) + 2 * Theme.spacingMedium))
+    }
+    TextMetrics { id: fullMetrics; font: Theme.captionFont; text: root.text }
+    TextMetrics { id: shortMetrics; font: Theme.captionFont; text: root.shortText }
+    Layout.preferredWidth: shortened ? shortWidth : fullWidth
     Layout.preferredHeight: Theme.touchTargetMin
     Layout.alignment: Qt.AlignVCenter
     Accessible.ignored: true
@@ -49,6 +59,7 @@ Item {
 
             Text {
                 id: label
+                text: root.shortened && root.shortText !== "" ? root.shortText : root.text
                 anchors.verticalCenter: parent.verticalCenter
                 width: Math.min(implicitWidth, root.width - 2 * Theme.spacingMedium
                                 - (battery.visible ? battery.width + content.spacing : 0))

@@ -163,3 +163,25 @@ function quantityColor(quantity, style) {
     default: return style.textSecondaryColor
     }
 }
+
+// The same ending as a sentence: "Prefill ended after 4.9 s, when pressure went over 3 bar."
+function endedSentence(name, seconds, endedBy, translate) {
+    var end = reached(endedBy, translate)
+    var time = number(Math.round(seconds * 10) / 10) + " " + translate("common.unit.seconds", "s")
+    if (!end)
+        return translate("profileStep.lasted", "%1 lasted %2.").arg(name).arg(time)
+    if (endedBy.stopped)
+        return translate("profileStep.endedStopped", "%1 lasted %2, until the shot was stopped.").arg(name).arg(time)
+    if (end.quantity === "time")
+        return translate("profileStep.endedTime", "%1 ran for its full time, %2.").arg(name).arg(time)
+    var value = end.text.replace(/^[<>] /, "")
+    var why = end.quantity === "pressure"
+            ? (endedBy.pressureOverBar !== undefined ? translate("profileStep.whenPressureOver", "pressure went over %1")
+                                                     : translate("profileStep.whenPressureUnder", "pressure fell below %1"))
+        : end.quantity === "flow"
+            ? (endedBy.flowOverMlPerSec !== undefined ? translate("profileStep.whenFlowOver", "flow went over %1")
+                                                      : translate("profileStep.whenFlowUnder", "flow fell below %1"))
+        : end.quantity === "weight" ? translate("profileStep.whenWeight", "the cup reached %1")
+        : translate("profileStep.whenVolume", "the volume reached %1")
+    return translate("profileStep.endedWhen", "%1 ended after %2, when %3.").arg(name).arg(time).arg(why.arg(value))
+}

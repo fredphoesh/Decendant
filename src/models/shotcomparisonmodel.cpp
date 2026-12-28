@@ -379,6 +379,7 @@ QVariantMap ShotComparisonModel::getShotInfo(int index) const
     result["isBase"] = shot.id == m_baseShotId;
     result["profileName"] = shot.profileName;
     result["pourStartSec"] = shot.pourStartSec;
+    result["durationSec"] = shot.duration;
     result["grinderSetting"] = shot.grinderSetting.trimmed();
     result["doseG"] = shot.doseWeightG > 0 ? QVariant(shot.doseWeightG) : QVariant();
     result["temperatureOverrideC"] = shot.temperatureOverrideC > 0

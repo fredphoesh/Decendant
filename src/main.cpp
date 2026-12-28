@@ -144,6 +144,7 @@ extern "C" const char* __ubsan_default_options()
 #endif
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QQuickItem>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QScreen>
@@ -3305,6 +3306,32 @@ int main(int argc, char *argv[])
     // Decenza-Lab layout check: with DECENZA_LAB_SCREENSHOT=<dir> the window is sized
     // like the tablet; a simulated shot is started, then idle, live and after-shot
     // pictures are saved and the app quits. CI tooling only.
+    // A real mouse click at a point in the window, and one on the home screen's floppy disk.
+    QQuickWindow* const labWindow = engine.rootObjects().isEmpty()
+        ? nullptr : qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+    const auto labClick = [labWindow](const QPointF& at) {
+        for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
+            QMouseEvent click(type, at, labWindow->mapToGlobal(at), Qt::LeftButton,
+                              type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+            QCoreApplication::sendEvent(labWindow, &click);
+        }
+    };
+    const auto pressCopy = [labWindow, labClick]() {
+        QObject* home = labWindow->findChild<QObject*>(QStringLiteral("labHomeIdle"));
+        QVariant pos;
+        if (!home || !QMetaObject::invokeMethod(home, "copyButtonScenePos", Q_RETURN_ARG(QVariant, pos))) return;
+        const QVariantList xy = pos.toList();
+        if (xy.size() == 2) labClick(QPointF(xy[0].toDouble(), xy[1].toDouble()));
+    };
+    // With DECENZA_LAB_COPY_CHECK set, press it over a known note; the Windows start-up check
+    // then reads the clipboard from outside the app.
+    if (labWindow && qEnvironmentVariableIsSet("DECENZA_LAB_COPY_CHECK")) {
+        QTimer::singleShot(12000, labWindow, [labWindow]() {
+            if (QObject* home = labWindow->findChild<QObject*>(QStringLiteral("labHomeIdle")))
+                QMetaObject::invokeMethod(home, "labTest", Q_ARG(QVariant, QStringLiteral("testNotes")));
+        });
+        QTimer::singleShot(14000, labWindow, pressCopy);
+    }
     if (const QByteArray shotDir = qgetenv("DECENZA_LAB_SCREENSHOT"); !shotDir.isEmpty()
         && !engine.rootObjects().isEmpty()) {
         if (auto* shotWindow = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst())) {
@@ -3346,20 +3373,8 @@ int main(int argc, char *argv[])
             QTimer::singleShot(182000, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("closeList")); grabSeq(QStringLiteral("7-close"), 16); });
             // A real mouse click on the share (floppy disk) button, then the menu it opens.
             QTimer::singleShot(185000, shotWindow, [lab]() { lab(QStringLiteral("testNotes")); });
-            QTimer::singleShot(186000, shotWindow, [shotWindow, grab]() {
-                QObject* home = shotWindow->findChild<QObject*>(QStringLiteral("labHomeIdle"));
-                QVariant pos;
-                if (!home || !QMetaObject::invokeMethod(home, "copyButtonScenePos", Q_RETURN_ARG(QVariant, pos)))
-                    return;
-                const QVariantList xy = pos.toList();
-                if (xy.size() != 2) return;
-                const QPointF at(xy[0].toDouble(), xy[1].toDouble());
-                QMouseEvent press(QEvent::MouseButtonPress, at, shotWindow->mapToGlobal(at),
-                                  Qt::LeftButton, Qt::LeftButton, Qt::NoModifier);
-                QCoreApplication::sendEvent(shotWindow, &press);
-                QMouseEvent release(QEvent::MouseButtonRelease, at, shotWindow->mapToGlobal(at),
-                                    Qt::LeftButton, Qt::NoButton, Qt::NoModifier);
-                QCoreApplication::sendEvent(shotWindow, &release);
+            QTimer::singleShot(186000, shotWindow, [pressCopy, grab]() {
+                pressCopy();
                 QTimer::singleShot(1500, shotWindow, [grab]() { grab(QStringLiteral("9-copy.png")); });
             });
             QTimer::singleShot(188000, shotWindow, [lab]() { lab(QStringLiteral("closeCopy")); });
@@ -3381,11 +3396,33 @@ int main(int argc, char *argv[])
             QTimer::singleShot(201000, shotWindow, [lab]() { lab(QStringLiteral("browseProfile")); });
             QTimer::singleShot(203000, shotWindow, [lab, grab]() { grab(QStringLiteral("15-browse.png")); lab(QStringLiteral("logBrowse")); lab(QStringLiteral("closeList")); });
             QTimer::singleShot(204500, shotWindow, [lab, grab]() { grab(QStringLiteral("16-browse-closed.png")); lab(QStringLiteral("logBrowse")); lab(QStringLiteral("endBrowse")); });
-            QTimer::singleShot(206000, shotWindow, [lab]() { lab(QStringLiteral("logBrowse")); });
+            QTimer::singleShot(205000, shotWindow, [lab]() { lab(QStringLiteral("openSteamNext")); });
+            QTimer::singleShot(206000, shotWindow, [lab, grab]() { grab(QStringLiteral("24-steam-open.png")); lab(QStringLiteral("logBrowse")); lab(QStringLiteral("closeList")); });
             QTimer::singleShot(206500, shotWindow, [lab, grabSeq]() { lab(QStringLiteral("tapGraph")); grabSeq(QStringLiteral("8-zoom"), 20); });
             const auto child = [shotWindow](const char* name) {
                 return shotWindow->findChild<QObject*>(QString::fromLatin1(name));
             };
+            // A tap on the second step's name, then the header with every badge and button.
+            QTimer::singleShot(219000, shotWindow, [child, labClick]() {
+                if (auto* tips = qobject_cast<QQuickItem*>(child("stepTips")); tips && tips->childItems().size() > 1) {
+                    const QQuickItem* tip = tips->childItems().at(1);
+                    labClick(tip->mapToScene(QPointF(tip->width() / 2, tip->height() / 2)));
+                }
+            });
+            QTimer::singleShot(219400, shotWindow, [child, grab]() {
+                grab(QStringLiteral("25-step-tip.png"));
+                if (QObject* badges = child("headerBadges")) {
+                    badges->setProperty("channelingDetected", true);
+                    badges->setProperty("grindIssueDetected", true);
+                    badges->setProperty("skipFirstFrameDetected", true);
+                }
+                if (QObject* tds = child("readTdsButton")) tds->setProperty("visible", true);
+            });
+            QTimer::singleShot(219800, shotWindow, [child, grab]() {
+                grab(QStringLiteral("26-header-badges.png"));
+                if (QObject* derived = child("headerDerived")) derived->setProperty("derivedFrom", QStringLiteral("D-Flow / Damian's LRv3"));
+            });
+            QTimer::singleShot(220200, shotWindow, [grab]() { grab(QStringLiteral("27-header-full.png")); });
             // Shot Details, then Compare opened under it.
             QTimer::singleShot(210000, shotWindow, [child]() {
                 if (QObject* g = child("reviewGraph")) {
@@ -3422,20 +3459,15 @@ int main(int argc, char *argv[])
                     QMetaObject::invokeMethod(notes, "openForReading");
                 }
             });
-            QTimer::singleShot(217000, shotWindow, [shotWindow, grab]() {
+            QTimer::singleShot(217000, shotWindow, [shotWindow, grab, labClick]() {
                 grab(QStringLiteral("13-notes-read.png"));
-                const QPointF at(shotWindow->width() / 2.0, shotWindow->height() / 2.0);
-                for (const QEvent::Type type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease}) {
-                    QMouseEvent click(type, at, shotWindow->mapToGlobal(at), Qt::LeftButton,
-                                      type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
-                    QCoreApplication::sendEvent(shotWindow, &click);
-                }
+                labClick(QPointF(shotWindow->width() / 2.0, shotWindow->height() / 2.0));
             });
             QTimer::singleShot(218500, shotWindow, [child, grab]() {
                 grab(QStringLiteral("14-notes-type.png"));
                 if (QObject* notes = child("shotNotes")) QMetaObject::invokeMethod(notes, "closeEditorDialog");
             });
-            QTimer::singleShot(220000, shotWindow, [lab]() { lab(QStringLiteral("equipmentSettings")); });
+            QTimer::singleShot(220600, shotWindow, [lab]() { lab(QStringLiteral("equipmentSettings")); });
             QTimer::singleShot(223000, shotWindow, [grab]() { grab(QStringLiteral("19-equipment-settings.png")); });
             // The crosshair's data box: over the line on Shot Review, then on Compare Shots.
             const auto inspect = [child](const char* graph, double at) {

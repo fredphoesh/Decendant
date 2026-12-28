@@ -337,6 +337,7 @@ Item {
             subTickCount: 0
             labelFormat: "%.0f"
             titleText: TranslationManager.translate("graph.axis.time", "Time (s)")
+            labelDelegate: endTime.axisLabel
         }
 
         // Expanded so resistance/conductance/Darcy do not clip.
@@ -492,6 +493,27 @@ Item {
         return { lines: lines, count: lineEnds.length }
     }
 
+    // The longest shot still showing: its own time, where its line ends.
+    readonly property var _longestShown: {
+        let best = { end: 0, time: 0 }
+        const count = comparisonModel ? comparisonModel.shotCount : 0
+        void phaseData  // rebuilt with the shots
+        for (let i = 0; i < count; i++) {
+            if (!shotVisible(i)) continue
+            const time = Number(comparisonModel.getShotInfo(i).durationSec || 0)
+            if (time + _offsetFor(i) > best.end) best = { end: time + _offsetFor(i), time: time }
+        }
+        return best
+    }
+    GraphEndTime {
+        id: endTime
+        anchors.fill: graphsView
+        plot: graphsView.plotArea
+        axisMax: timeAxis.max
+        time: chart._longestShown.end
+        shownTime: chart._longestShown.time
+    }
+
     // Phase labels, shot 0 only to avoid duplicates
     Repeater {
         model: chart.phaseData
@@ -556,6 +578,13 @@ Item {
 
     readonly property int readoutRowCount: comparisonModel ? comparisonModel.shotCount : 0
     function readoutRowVisible(shotIdx) { return shotVisible(shotIdx) }
+    // Each shot's grind, the first row of the box.
+    readonly property var readoutGrinds: {
+        const out = []
+        void phaseData  // rebuilt with the shots
+        for (let i = 0; i < readoutRowCount; i++) out.push(comparisonModel.getShotInfo(i).grinderSetting || "")
+        return out
+    }
 
     // "" when the shot has no value there (not inspecting, or the shot had ended).
     function readoutText(shotIdx, dataKey) {

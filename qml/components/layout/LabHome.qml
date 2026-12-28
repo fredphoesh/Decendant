@@ -192,17 +192,28 @@ Rectangle {
         if (_testBoxText !== "") return _testBoxText
         return aiTyping ? questionField.text.trim() : notes
     }
+    property string _copyRequest: ""
+    Connections {
+        target: LocalClipboard
+        function onOperationCompleted(requestId, operation, success, text, reason) {
+            if (requestId === root._copyRequest && root._copyRequest !== "") root.showCopied(success)
+        }
+    }
+    function showCopied(copied: bool): void {
+        _copyRequest = ""
+        copiedToast.copied = copied
+        const t = copyButton.mapToItem(root, 0, 0)
+        copiedToast.x = Math.max(8 * root.u, t.x)
+        copiedToast.y = t.y - copiedToast.height - 8 * root.u
+        copiedToast.visible = true
+        copiedHide.restart()
+    }
     function copyBoxText(): void {
         Keyboard.commit()
         const text = boxText()
         if (text === "") return
-        if (LocalClipboard.writeText(LocalClipboard.newRequestId(), text)) {
-            const t = copyButton.mapToItem(root, 0, 0)
-            copiedToast.x = t.x
-            copiedToast.y = t.y - copiedToast.height - 8 * root.u
-            copiedToast.visible = true
-            copiedHide.restart()
-        }
+        _copyRequest = LocalClipboard.newRequestId()
+        if (!LocalClipboard.writeText(_copyRequest, text)) showCopied(false)
         LabShare.refresh()
         // Placed when opened: a binding on mapToItem() is evaluated once, before
         // the layout settles, and could leave the menu off screen.
@@ -236,6 +247,8 @@ Rectangle {
         else if (step === "slow") LabSession.slowMotion = 8
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
+        else if (step === "openSteamNext") { _steamNext = true; openSteamNext() }
+        else if (step === "openProfiles") toggleList("profiles")
         else if (step === "closeList" && openList !== "") toggleList(openList)
         else if (step === "browseProfile") {
             toggleList("profiles")
@@ -327,13 +340,17 @@ Rectangle {
             // The level wanders while the machine works and as it settles after;
             // only a rise measured from the current reading counts as filling.
             root._waterBaseline = root._lastWaterMl
+            if (MachineState.isFlowing) root._steamNext = false
+            else root.openSteamNext()
             if (MachineState.isFlowing && root.openList !== "") {
                 root.openList = ""
                 HomePresetActions.withdrawMilkSample("idleRow")
             }
             // The new shot shows as usual, whatever was being browsed.
-            if (MachineState.phase === MachineState.Phase.Preinfusion || MachineState.phase === MachineState.Phase.Pouring)
+            if (MachineState.phase === MachineState.Phase.Preinfusion || MachineState.phase === MachineState.Phase.Pouring) {
+                root._shotPulled = true
                 root.endBrowse()
+            }
         }
     }
 
@@ -424,6 +441,29 @@ Rectangle {
         }
         if (openList === "steam") HomePresetActions.offerMilkSample("idleRow")
         else HomePresetActions.withdrawMilkSample("idleRow")
+    }
+    // After a shot made with a milk recipe the steam presets open by themselves, now or when
+    // the user is back from Shot Review, listening for the jug. Steam never starts by itself.
+    property bool _shotPulled: false
+    property bool _steamNext: false
+    property real _lastSavedShot: 0
+    readonly property real _savedShot: Number(HistoryService.lastSavedShotId)
+    on_SavedShotChanged: {
+        const added = _savedShot > _lastSavedShot
+        _lastSavedShot = _savedShot
+        if (liveMode || !added || !_shotPulled) return
+        _shotPulled = false
+        const recipe = followingRecipe ? RecipeService.recipes.find(r => r.id === RecipeService.activeRecipeId) : null
+        let milk = false
+        try { milk = !!(recipe && recipe.steamJson && JSON.parse(recipe.steamJson).hasMilk) } catch (e) { return }
+        _steamNext = milk
+        openSteamNext()
+    }
+    onVisibleChanged: openSteamNext()
+    function openSteamNext(): void {
+        if (!_steamNext || !visible || MachineState.isFlowing) return
+        _steamNext = false
+        if (openList !== "steam" && listItems("steam").length > 0) toggleList("steam")
     }
     function listItems(list: string): var {
         if (list === "profiles")
@@ -650,7 +690,7 @@ Rectangle {
         HistoryService.requestShot(_pendingShotId)
     }
 
-    Component.onCompleted: { BagService.requestInventory(); refreshShots(); fetchLockedShot() }
+    Component.onCompleted: { _lastSavedShot = _savedShot; BagService.requestInventory(); refreshShots(); fetchLockedShot() }
 
     Connections {
         target: HistoryService
@@ -895,16 +935,23 @@ Rectangle {
                         }
                     }
 
-                    LabAppControls {
-                        visible: !LabSession.appControlsInBar
-                        size: 30 * root.u
-                    }
                 }
 
                 RowLayout {
+                    id: modeButtons
                     Layout.fillWidth: true
                     spacing: 7 * root.u
                     enabled: !root.liveMode
+                    // The middle of a list's button, in the row of choices below.
+                    function centreOf(list: string): real {
+                        const type = list === "profiles" ? "espresso" : list
+                        for (let i = 0; i < children.length; ++i) {
+                            const button = children[i] as LabButton
+                            if (button && button.widgetType === type)
+                                return mapToItem(choiceArea, button.x + button.width / 2, 0).x
+                        }
+                        return 0
+                    }
 
                     LabButton { icon: "qrc:/icons/espresso.svg"; widgetType: "recipes"; defaultLongPress: "navigate:recipeList"; defaultDoubleTap: "navigate:historyRecipe"; label: TranslationManager.translate("lab.home.recipes", "Recipes"); selected: root.openList === "recipes"; onActivated: root.toggleList("recipes") }
                     LabButton { icon: "qrc:/icons/profile.svg"; widgetType: "espresso"; defaultLongPress: "navigate:profileEditor"; defaultDoubleTap: "navigate:historyProfile"; label: TranslationManager.translate("lab.home.profiles", "Profiles"); selected: root.openList === "profiles"; onActivated: root.toggleList("profiles") }
@@ -960,6 +1007,13 @@ Rectangle {
                 function onOpenListChanged() { if (root.openList !== "") choiceRow.shownList = root.openList }
             }
             model: choiceRow.shownList !== "" ? root.listItems(choiceRow.shownList) : []
+            // Centred under the button they belong to, as far as the edges allow; a row too
+            // long for the screen starts at the left and scrolls.
+            cacheBuffer: 4 * Math.max(1, width)  // builds every choice, so contentWidth is not a guess
+            transform: Translate {
+                x: Math.max(0, Math.min(choiceRow.width - choiceRow.contentWidth,
+                                        modeButtons.centreOf(choiceRow.shownList) - choiceRow.contentWidth / 2))
+            }
             delegate: Rectangle {
                 id: choice
                 required property var modelData
@@ -1249,28 +1303,33 @@ Rectangle {
 
                         }
 
-                        // Copy the box's text; then offer to keep it in the shot notes or email it.
-                        Item {
-                            id: copyButton
-                            Layout.preferredWidth: 40 * root.u
-                            Layout.preferredHeight: 38 * root.u
-                            Image {
-                                id: copyRow
-                                anchors.centerIn: parent
-                                source: "qrc:/icons/save.svg"
-                                sourceSize.height: 30 * root.u
-                                height: 30 * root.u; width: 30 * root.u
-                                fillMode: Image.PreserveAspectFit
-                                layer.enabled: true
-                                layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
-                            }
-                            AccessibleTapHandler {
-                                anchors.fill: parent
-                                accessibleName: TranslationManager.translate("lab.copy.accessible", "Copy, save or share this text")
-                                onAccessibleClicked: root.copyBoxText()
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            LabAppControls { size: 30 * root.u }
+                            Item { Layout.fillWidth: true }
+                            // Copy the box's text; then offer to keep it in the shot notes or email it.
+                            Item {
+                                id: copyButton
+                                Layout.preferredWidth: 40 * root.u
+                                Layout.preferredHeight: 38 * root.u
+                                Image {
+                                    id: copyRow
+                                    anchors.centerIn: parent
+                                    source: "qrc:/icons/save.svg"
+                                    sourceSize.height: 30 * root.u
+                                    height: 30 * root.u; width: 30 * root.u
+                                    fillMode: Image.PreserveAspectFit
+                                    layer.enabled: true
+                                    layer.effect: MultiEffect { colorization: 1.0; colorizationColor: Theme.textColor }
+                                }
+                                AccessibleTapHandler {
+                                    anchors.fill: parent
+                                    accessibleName: TranslationManager.translate("lab.copy.accessible", "Copy, save or share this text")
+                                    onAccessibleClicked: root.copyBoxText()
+                                }
                             }
                         }
-
                     }
                     Rectangle {
                         Layout.fillHeight: true
@@ -1573,6 +1632,7 @@ Rectangle {
 
     Rectangle {
         id: copiedToast
+        property bool copied: true
         visible: false
         z: 60
         width: copiedText.implicitWidth + 24 * root.u
@@ -1583,7 +1643,8 @@ Rectangle {
         Text {
             id: copiedText
             anchors.centerIn: parent
-            text: TranslationManager.translate("lab.copy.copied", "Copied to Clipboard")
+            text: copiedToast.copied ? TranslationManager.translate("lab.copy.copied", "Copied to Clipboard")
+                                     : TranslationManager.translate("lab.copy.failed", "Could not copy, please try again")
             color: Theme.textColor
             font.family: Theme.bodyFont.family
             font.pixelSize: 14 * root.u

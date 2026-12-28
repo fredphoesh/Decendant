@@ -977,8 +977,7 @@ T.Page {
                                 // that absorbs clicks (ColoredIcon.qml:31), a dead spot in
                                 // the row's tap-to-select.
                                 ThemedIcon {
-                                    visible: shotDelegate.hasRecipe
-                                    source: DrinkType.icon(shotDelegate.model.recipeDrinkType || "")
+                                    source: shotDelegate.hasRecipe ? "qrc:/icons/chefhat.svg" : "qrc:/icons/compass.svg"  // as beside Next Shot on home
                                     iconSize: Theme.scaled(16)
                                     color: shotDelegate.recipeIsArchived ? Theme.textSecondaryColor
                                                                          : Theme.primaryTextColor

@@ -1239,7 +1239,6 @@ void MainController::applyLoadedShotMetadata(qint64 shotId, const ShotRecord& sh
                                   .arg(QString::number(shotId), shotRecord.grinderSetting,
                                        QString::number(shotRecord.equipmentId), where));
         }
-        m_settings->dye()->setDyeBarista(shotRecord.barista);
 
         // A shot replay does not CONSULT the dose ladder (dose-source-precedence)
         // — it restores what that shot was pulled with. It does MOVE it, as
@@ -2467,7 +2466,6 @@ ShotMetadata MainController::buildShotMetadataFromSettings() const {
     metadata.drinkTds = m_settings->dye()->dyeDrinkTds();
     metadata.drinkEy = m_settings->dye()->dyeDrinkEy();
     metadata.espressoNotes = m_settings->dye()->dyeShotNotes();
-    metadata.barista = m_settings->dye()->dyeBarista();
     metadata.beanBaseJson = m_settings->dye()->dyeBeanBaseData();
     // Coffee bag snapshot: which bag this shot was pulled with, and the
     // beans' freeze lifecycle at shot time (bean-bag-inventory).

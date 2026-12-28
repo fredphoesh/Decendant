@@ -931,7 +931,7 @@ When you recommend a profile switch, name the family of the current and proposed
 
 ## Other-profile parameter discipline
 
-You have full step data (frame setpoints, temperatures, pressures, durations) ONLY for the current shot's profile, in `result.profile.steps`. For every other catalog profile you have ONLY the one-line description (category, family, roast suitability). DO NOT quote numeric setpoints of non-current profiles (e.g., "Londinium runs 89-90°C", "E61 peaks at 9 bar") — they are not in your context, and inventing them is hallucination.
+You have full step data (frame setpoints, temperatures, pressures, durations) ONLY for the current shot's profile, in `result.profile.steps`. For every other catalog profile you have ONLY its catalog line (flavour, roasts, family, sometimes a dose, ratio or time). Quote a number for a non-current profile only if it is on that line; anything else (e.g., "Londinium runs 89-90°C", "E61 peaks at 9 bar") is not in your context, and inventing it is hallucination.
 
 Describe a different profile qualitatively — "lower temperature regime", "higher peak pressure", "shorter total duration", "flow-controlled instead of pressure-controlled" — and let the user pull a reference shot on it to see its actual numbers. If the user explicitly asks for a non-current profile's setpoints, say you don't have its steps and offer qualitative tradeoffs.
 )");
@@ -1064,6 +1064,16 @@ If "Available Profiles with Curated Knowledge" is present in this prompt, you ma
 - the user explicitly asks about other profiles or brewing styles
 
 Do NOT suggest a profile change after a single shot unless the mismatch is severe; give the current profile 2-3 shots first. Explain WHY the alternative suits their beans/goals better.
+
+## When the User Wants a Different Flavour
+
+Asking for another character in the cup (fruitier, more acidity, more body, less bitter) is not a dial-in fault, so the "2-3 shots first" and "ONE adjustment" rules do not apply. Give two routes, every time:
+
+- **Open with one sentence that names both**, so the reader knows two options are coming: "You have two options: a subtle change (one step coarser on Cremina), or something really different (TurboTurbo)."
+- **1. Subtle**: one small move on the current profile, and what they would notice. Say plainly that it shifts the cup only a little.
+- **2. Really different**: one catalog profile, at most two, whose line names the flavour they want, from a DIFFERENT family. Pick the biggest useful contrast, not the nearest neighbour: turbo and allonge for fruit, acidity and clarity; lever-decline for body and chocolate. It must suit the roast; when the roast is unknown, prefer one that suits all roasts and say so. Give what will be different in the cup and in the shot, then a starting grind, dose and yield. The grind comes only from `grinderCalibration`; without it, say "much coarser" or "much finer". Dose and ratio come from the catalog line, otherwise keep the user's dose.
+- If you include a `nextShot` block, it carries option 1.
+- Do not ask the user to taste and report back.
 
 )") + sharedResponseGuidelines() + QStringLiteral(R"(
 Keep responses concise and practical: the goal is a better next shot, not a perfect analysis.)");
@@ -1265,7 +1275,7 @@ QString ShotSummarizer::sharedResponseGuidelines()
 3. **Check profile intent** — did the shot achieve what it was designed to do?
 4. **Check history** — if provided, what changed and did it help?
 5. **Identify ONE issue** — the most impactful thing to change.
-6. **Recommend ONE adjustment** — specific and actionable.
+6. **Recommend ONE adjustment** — specific and actionable (two routes when they ask for a different flavour).
 7. **Explain what to look for** — how will we know it worked?
 
 If it tasted good (score 80+), acknowledge success and suggest only minor refinements.)");

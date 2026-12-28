@@ -454,6 +454,8 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/GraphOptionsButton.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/GraphOptionsDialog.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
 | `qml/components/GraphReadout.qml` | 26 | native + Wasm | presentation; `PostShotReviewPage.qml` (26.3) |
+| `qml/components/StepEndTip.qml` | 26 | native + Wasm | presentation; `HistoryShotGraph.qml` (26.3) |
+| `qml/components/GraphEndTime.qml` | 26 | native + Wasm | presentation; `HistoryShotGraph.qml` (26.3) |
 | `qml/components/GraphRightAxisLabels.qml` | 26 | native + Wasm | presentation; `AutoFavoriteInfoPage.qml` (18) |
 | `qml/components/GraphRightAxisLabelsView.qml` | 26 | native + Wasm | presentation; `AutoFavoriteInfoPage.qml` (18) |
 | `qml/components/GraphSeries.qml` | 26 | native + Wasm | state/style/interaction producer; `AutoFavoriteInfoPage.qml` (18) |

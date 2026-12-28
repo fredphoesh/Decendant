@@ -22,7 +22,7 @@
     "profileEntry": {
       "type": "object",
       "additionalProperties": false,
-      "description": "One KB section. `id` is the ONLY identity key; aliases resolve to an `id` (design D4). `displayName` is a human label, NOT a key — renaming it never breaks identity. `category`, `roast`, and `summary` are intentionally NOT fields (design D3) — folded into `prose`; additionalProperties:false rejects them if reintroduced.",
+      "description": "One KB section. `id` is the ONLY identity key; aliases resolve to an `id` (design D4). `displayName` is a human label, NOT a key — renaming it never breaks identity. `category` and `roast` are intentionally NOT fields (design D3) — folded into `prose`; additionalProperties:false rejects them if reintroduced.",
       "required": ["id", "displayName", "prose"],
       "properties": {
         "id": {

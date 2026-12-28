@@ -33,12 +33,6 @@ Item {
         return false
     }
     readonly property bool fillRow: fillWidthMode || hasSpacer
-    // The first spacer's item, for a host that puts something in the gap it leaves.
-    readonly property Item firstSpacer: {
-        for (let i = 0; i < itemRepeater.count; ++i)
-            if (root.items[i] && root.items[i].type === "spacer") return itemRepeater.itemAt(i)
-        return null
-    }
 
     // What the items PAINT, without implicitHeight's bar-height floor: IdlePage uses it to
     // decide whether the centre column reaches the lower-mid band.
@@ -69,7 +63,6 @@ Item {
         }
 
         Repeater {
-            id: itemRepeater
             model: root.items
             delegate: LayoutItemDelegate {
                 zoneName: root.zoneName

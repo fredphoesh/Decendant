@@ -88,6 +88,8 @@ Item {
         return chart.curveSource ? chart.curveSource.curveOn(key) : !!Settings.graph[key]
     }
     readonly property real timeAxisMax: timeAxis.max
+    // Decendant: an item over the graph's touch area that takes the step names' popups. Null = none.
+    property Item stepTipLayer: null
     onFixedAxisMaxChanged: updateTimeAxis()
 
     // Reached via Qt.callLater, which coalesces the parent's sequential array reassignments
@@ -493,6 +495,7 @@ Item {
             // bottom-right, which floated it ON TOP of the plot, over any trace running
             // along the bottom.
             titleText: ""  // Decenza-Lab: no axis titles
+            labelDelegate: endTime.axisLabel
         }
 
         ValueAxis {
@@ -666,6 +669,14 @@ Item {
         }
     }
 
+    GraphEndTime {
+        id: endTime
+        anchors.fill: graphsView
+        plot: graphsView.plotArea
+        axisMax: timeAxis.max
+        time: chart.showLabels && chart.fixedAxisMax <= 0 && chart.pressureData.length > 0 ? chart.maxTime : 0
+    }
+
     // Phase marker labels
     Repeater {
         id: markerLabels
@@ -677,6 +688,7 @@ Item {
             required property var modelData
             property double markerTime: modelData.time
             property string markerLabel: modelData.label
+            readonly property real endsAt: index < chart.phaseMarkers.length - 1 ? chart.phaseMarkers[index + 1].time : chart.maxTime
             readonly property var ending: chart.showEndingValues
                 ? ProfileStepText.reached(modelData.endedBy, TranslationManager.translate) : null
 
@@ -686,7 +698,19 @@ Item {
             visible: markerTime <= timeAxis.max && markerTime >= 0 && chart.showPhaseLabels
                      && GraphUtils.isStep(markerLabel) && !chart.hiddenPhaseLabels[markerLabel]
 
+            StepEndTip {
+                parent: chart.stepTipLayer ?? markerDelegate
+                visible: chart.stepTipLayer !== null && markerDelegate.visible
+                x: markerDelegate.x - Theme.scaled(4)
+                y: markerDelegate.y
+                width: stepLabel.height + Theme.scaled(14)
+                height: stepLabel.width + Theme.scaled(14)
+                bounds: graphsView.plotArea
+                tip: ProfileStepText.endedSentence(markerDelegate.markerLabel, markerDelegate.endsAt - markerDelegate.markerTime,
+                                                   markerDelegate.modelData.endedBy, TranslationManager.translate)
+            }
             StepMarkerLabel {
+                id: stepLabel
                 style: Theme
                 name: markerDelegate.markerLabel + (chart.showEndingLetters && !chart.showEndingValues
                                                     && markerDelegate.modelData.transitionSuffix || "")

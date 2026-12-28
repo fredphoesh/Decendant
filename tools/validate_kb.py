@@ -42,7 +42,7 @@ ROAST_ENUM = {"light", "medium-light", "medium", "medium-dark", "dark"}
 ENTRY_KEYS = {
     "id", "displayName", "alsoMatches", "defaultForEditorType", "ugs",
     "analysisFlags", "skipCatalog", "family", "expertBand", "prose",
-    "roastAffinity",
+    "roastAffinity", "summary",
 }
 BAND_KEYS = {"axis", "lo", "hi", "src", "srcArchive", "provenance",
              "confidence", "rationale", "proseRestatesBand"}

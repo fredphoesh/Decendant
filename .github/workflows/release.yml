@@ -1612,10 +1612,17 @@ jobs:
             Remove-Item -Force -ErrorAction SilentlyContinue "$env:APPDATA\crash.log"
             $p = Start-Process -FilePath $exe -RedirectStandardOutput out.txt -RedirectStandardError err.txt -PassThru
             Start-Sleep -Seconds 25
+            Write-Host "CLIPBOARD: $(Get-Clipboard -Raw)"
             if (!$p.HasExited) { Write-Host "STARTED OK"; Stop-Process -Id $p.Id -Force; Start-Sleep 2 } else { Write-Host "EXITED $($p.ExitCode)" }
             Get-Content out.txt, err.txt | Where-Object { $_ -notmatch "^\[(Font|Profiles|Steam|Network|Storage|AI|Battery|Scale|DE1|Accessibility|MCP|Recipes|Equipment|Visualizer)\]" } | Select-Object -Last 150
           }
+          Set-Clipboard "before"
           Try-Start "first run"
+          # The floppy disk button, pressed inside the app, must reach the real clipboard.
+          $env:DECENZA_LAB_COPY_CHECK = "1"
+          Try-Start "copy button"
+          Write-Host $(if ((Get-Clipboard -Raw) -like "*Test note for the share menu*") { "COPY OK" } else { "COPY FAILED" })
+          Remove-Item Env:DECENZA_LAB_COPY_CHECK
           $env:QML_IMPORT_TRACE = "1"
           $env:QT_LOGGING_RULES = "qt.qml*=true"
           Try-Start "second run with QML tracing"

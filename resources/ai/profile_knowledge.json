@@ -152,6 +152,7 @@
     },
     {
       "id": "blooming-espresso",
+      "summary": "high extraction, up to 1:3, about 70 s; very fine grind; hardest to dial in",
       "roastAffinity": [
         "light",
         "medium-light",
@@ -172,6 +173,7 @@
     },
     {
       "id": "blooming-allonge",
+      "summary": "filter-like texture, high clarity; ultra-fine grind",
       "roastAffinity": [
         "light"
       ],
@@ -191,6 +193,7 @@
     },
     {
       "id": "allonge",
+      "summary": "light body, very clear, shows off fruity and natural beans; big drink, 1:4–1:5; the coarsest espresso grind, constant fast flow",
       "roastAffinity": [
         "light"
       ],
@@ -222,6 +225,7 @@
     },
     {
       "id": "default",
+      "summary": "chocolate intensity",
       "roastAffinity": [
         "medium",
         "medium-dark",
@@ -273,6 +277,7 @@
     },
     {
       "id": "turbo-shot",
+      "summary": "very clean, aromatic, bright acidity and fruited sweetness; light body; 15–18 g, 1:2.5–1:3; much coarser grind, over in 20–25 s",
       "roastAffinity": [
         "light",
         "medium-light",
@@ -330,6 +335,7 @@
     },
     {
       "id": "gentle-and-sweet",
+      "summary": "gentle and sweet; 6 bar, about 25 s; forgiving grind",
       "roastAffinity": [
         "light"
       ],
@@ -347,6 +353,7 @@
     },
     {
       "id": "extractamundo-dos",
+      "summary": "fruity, juicy, acidic and concentrated; low temperature with a bloom, 35–50 s",
       "roastAffinity": [
         "light"
       ],
@@ -368,6 +375,7 @@
     },
     {
       "id": "flow-profile",
+      "summary": "fruitier and more nuanced than Default",
       "displayName": "Flow Profile",
       "alsoMatches": [
         "Flow profile for straight espresso",
@@ -378,6 +386,7 @@
     },
     {
       "id": "cremina-lever-machine",
+      "summary": "thick, syrupy, baker's chocolate",
       "roastAffinity": [
         "dark"
       ],
@@ -399,6 +408,7 @@
     },
     {
       "id": "idans-strega-plus",
+      "summary": "rich body and strong flavour, made for milk drinks",
       "roastAffinity": [
         "medium-light",
         "medium"
@@ -419,6 +429,7 @@
     },
     {
       "id": "80s-espresso",
+      "summary": "baker's chocolate, raisins, no burnt taste; low temperature",
       "roastAffinity": [
         "dark"
       ],
@@ -436,6 +447,7 @@
     },
     {
       "id": "best-overall",
+      "summary": "smooth, easy, little acidity",
       "roastAffinity": [
         "medium",
         "medium-dark",
@@ -458,6 +470,7 @@
     },
     {
       "id": "e61",
+      "summary": "baker's chocolate with some balanced acidity",
       "roastAffinity": [
         "dark"
       ],
@@ -505,6 +518,7 @@
     },
     {
       "id": "traditional-spring-lever-machine",
+      "summary": "sweet and smooth",
       "roastAffinity": [
         "medium",
         "medium-dark",
@@ -582,6 +596,7 @@
     },
     {
       "id": "gagne-adaptive",
+      "summary": "bright, layered, fruited on light roasts",
       "roastAffinity": [
         "light"
       ],
@@ -605,6 +620,7 @@
     },
     {
       "id": "i-got-your-back",
+      "summary": "cleaner and brighter ground coarse, more body ground fine",
       "displayName": "I Got Your Back",
       "analysisFlags": [
         "channeling_expected"
@@ -614,6 +630,7 @@
     },
     {
       "id": "turbobloom",
+      "summary": "like TurboTurbo but cleaner and less astringent; 1:3; coarse grind, very short bloom",
       "displayName": "TurboBloom",
       "ugs": {
         "value": 5.5,
@@ -630,6 +647,7 @@
     },
     {
       "id": "turboturbo",
+      "summary": "bright, clear, clean, like a concentrated filter coffee; light body; 15 g to 45 g (1:3); coarse grind, 20–30 s; all roasts",
       "displayName": "TurboTurbo",
       "ugs": {
         "value": 6.0,
@@ -645,6 +663,7 @@
     },
     {
       "id": "nu-skool",
+      "summary": "clear, sweet, vibrant",
       "roastAffinity": [
         "light"
       ],
@@ -733,6 +752,7 @@
     },
     {
       "id": "trendy-6-bar-low-pressure",
+      "summary": "sweet, rounded, less astringent than 9 bar",
       "roastAffinity": [
         "light"
       ],

@@ -327,6 +327,7 @@ private:
         QStringList analysisFlags;
         QStringList roastAffinity;     // empty = no claim (add-recipe-wizard-tea)
         bool skipCatalog = false;      // cross-cutting reference, not a profile
+        QString summary;               // flavour and ratio for the catalog line; may be empty
         QString family;                // validated-enum cluster tag ("" if skipCatalog)
         double ugs = std::numeric_limits<double>::quiet_NaN();
         bool ugsInferred = false;

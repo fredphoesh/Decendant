@@ -1078,7 +1078,7 @@ private slots:
             var _prefetchNeighbours = function() {};
             var editShotId = 101, _heldShotId = 101, _reviewSessionId = "old-view";
             var _leasedClientId = "client", _leaseRequestId = "", _pendingStepShotId = 0;
-            var _shotLoadRequestId = "", _deleteRequestId = "", _baristaRequestId = "";
+            var _shotLoadRequestId = "", _deleteRequestId = "";
             var _pendingMetadataWrites = {oldWrite: {shotId: 101}};
             var _carryLeaveIntent = -1;
             var editShotData = {id:101, espressoNotes:"stored notes"};

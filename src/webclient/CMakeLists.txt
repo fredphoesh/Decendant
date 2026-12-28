@@ -128,6 +128,8 @@ set(shared_qml_files
     GraphOptionsDialog.qml
     GraphInspectBar.qml
     GraphReadout.qml
+    StepEndTip.qml
+    GraphEndTime.qml
     HeaderPillButton.qml
     LinkBeanBaseDialog.qml
     PhaseSummaryPanel.qml

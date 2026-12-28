@@ -5,9 +5,7 @@ import QtQuick.Effects
 import QtQuick.Layouts
 import Decenza
 
-// Decendant: connection dot, Sleep and Settings. They belong to the app rather than to a
-// shot, so they sit in the status bar's gap (StatusBar.qml), or at the end of the home
-// screen's plan line when a custom status bar leaves no room.
+// Decendant: connection dot, Sleep and Settings, at the bottom left of the home screen.
 RowLayout {
     id: root
 

@@ -251,8 +251,7 @@ T.Page {
                             spacing: Theme.spacingSmall
 
                             ThemedIcon {
-                                visible: favoriteDelegate._hasRecipe
-                                source: DrinkType.icon(favoriteDelegate.model.recipeDrinkType || "")
+                                source: favoriteDelegate._hasRecipe ? "qrc:/icons/chefhat.svg" : "qrc:/icons/compass.svg"  // as beside Next Shot on home
                                 iconSize: Theme.subtitleFont.pixelSize
                                 color: favoriteDelegate._recipeArchived ? Theme.textSecondaryColor
                                                                         : Theme.primaryTextColor
