@@ -75,8 +75,10 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 8. Shot Review runs off the right edge on his Android tablet (2000x1200) for the most recent shot only,
    however it is opened (his screenshots, 28 Dec). Cause seen: the milk "Jug" button, which shows only
    on the last saved shot, pushes the header row past the screen and the whole page widens with it.
-   Proposed: show Jug only for a shot whose recipe has milk; let the header wrap; stop any row widening
-   the page; picture it at 2000x1200 with every badge and button showing.
+   Decided: remove the Jug (milk weigh) button from Shot Review altogether; milk belongs to the home
+   Steam section (item 7), which must be open and ready when he comes back from Shot Review. Also let
+   the header wrap, stop any row widening the page, and picture it at 2000x1200 with every badge and
+   button showing.
 9. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
