@@ -58,7 +58,9 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 2. Shot Review: a popup on each step name saying what ended the step. Hover with a mouse; on a
    tablet, tap or press and hold (being agreed; he also suggested a tiny "i").
 3. Remove the barista line. He sees no point in it: these machines belong to individuals.
-4. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+4. Shot Review graph: the shot's final time (e.g. 61.3) at the right end of the time axis, bold and
+   white with its own tick. Drop any ordinary number too close to it; the final time always stays.
+5. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 
