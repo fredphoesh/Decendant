@@ -68,7 +68,11 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
    (his examples: TurboTurbo, Rao Allonge) with the reason, starting grind, dose and yield. The
    profile list the AI sees must say what each tastes like and which roasts it suits. No asking him
    how it tasted.
-7. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+7. After an espresso shot made with a recipe that has milk, open the home Steam section by itself with
+   the recipe's jug selected and the milk weighing ready. Never for non-milk recipes, a flush or an
+   aborted shot. The coffee cup is still on the scale when the shot ends: ignore it until lifted, so
+   it is not taken for the jug. Never start steam by itself.
+8. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 
