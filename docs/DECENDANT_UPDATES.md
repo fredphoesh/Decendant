@@ -67,6 +67,8 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
 ## Waiting
 
 1. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+2. Home graph title: show the shot's score as "59%" instead of "★ 59" (`LabHome.qml`, `enjoyment0to100`).
+   The star reads as a reference or very good shot, whatever the score.
 
 ## How to merge an update
 
