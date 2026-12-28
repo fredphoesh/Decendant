@@ -1619,6 +1619,9 @@ jobs:
           Set-Clipboard "before"
           Try-Start "first run"
           # The floppy disk button, pressed inside the app, must reach the real clipboard.
+          # The welcome message would cover it on this fresh install.
+          New-Item -Path "HKCU:\Software\DecentEspresso\Decenza" -Force:$false -ErrorAction SilentlyContinue | Out-Null
+          Set-ItemProperty -Path "HKCU:\Software\DecentEspresso\Decenza" -Name firstRunComplete -Value "true"
           $env:DECENZA_LAB_COPY_CHECK = "1"
           Try-Start "copy button"
           Write-Host $(if ((Get-Clipboard -Raw) -like "*Test note for the share menu*") { "COPY OK" } else { "COPY FAILED" })
