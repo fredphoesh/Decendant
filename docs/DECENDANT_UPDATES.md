@@ -72,7 +72,13 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
    the recipe's jug selected and the milk weighing ready. Never for non-milk recipes, a flush or an
    aborted shot. The coffee cup is still on the scale when the shot ends: ignore it until lifted, so
    it is not taken for the jug. Never start steam by itself.
-8. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+8. Shot Review runs off the right edge on his Android tablet (2000x1200) when opened from History, not
+   from home (screenshots 28 Dec, shot of 28 Dec 12:19). The whole column is about 95 px too wide, so one
+   row's minimum width is pushing it. Suspect, not proven: the header row (date, Load, Reference,
+   QualityBadges, sparkle, Save as recipe, milk weigh, TDS, cog), whose pills cannot shrink or wrap.
+   Make it wrap, stop any row widening the page, and picture it in the Linux run at 2000x1200, opened
+   from History, with every badge and button showing.
+9. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 
