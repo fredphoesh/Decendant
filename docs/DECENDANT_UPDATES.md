@@ -19,6 +19,7 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
   run and look at its pictures before any Android or Windows build.
 - Official updates get a build of their own, never mixed with his own changes.
 - Target official releases, not the daily commits. He gets a report once a month, on the 1st.
+- Layout: rows of buttons stay on one line. He hates wrapping; shorten or combine instead.
 - Tell him to back up his shot history before an update that changes the database.
 
 ## What is his own (keep it when merging)
@@ -76,8 +77,11 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
    however it is opened (his screenshots, 28 Dec). Cause seen: the milk "Jug" button, which shows only
    on the last saved shot, pushes the header row past the screen and the whole page widens with it.
    Decided: remove the Jug (milk weigh) button from Shot Review altogether; milk belongs to the home
-   Steam section (item 7), which must be open and ready when he comes back from Shot Review. Also let
-   the header wrap, stop any row widening the page, and picture it at 2000x1200 with every badge and
+   Steam section (item 7), which must be open and ready when he comes back from Shot Review. Keep
+   the header on one line: he hates wrapped rows ("cheap and unintentional"), so wrapping is a very
+   last resort anywhere. When short of room: tighter gaps, then several warning badges become one
+   ("2 issues", opens Shot Summary), then shorter labels ("Reference", "Recipe"). Stop any row
+   widening the page, and picture it at 2000x1200 with every badge and
    button showing.
 9. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
