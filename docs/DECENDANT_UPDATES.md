@@ -54,7 +54,11 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
 
 ## Waiting
 
-1. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+1. Compare Shots: grind for each shot as the first row of the data box, above P F T W WF.
+2. Shot Review: a popup on each step name saying what ended the step. Hover with a mouse; on a
+   tablet, tap or press and hold (being agreed; he also suggested a tiny "i").
+3. Remove the barista line. He sees no point in it: these machines belong to individuals.
+4. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 
 ## How to merge an update
 
