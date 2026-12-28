@@ -80,7 +80,8 @@ Decenza, translation downloads (languages ship inside the app), `RecipeField.qml
    Steam section (item 7), which must be open and ready when he comes back from Shot Review. Keep
    the header on one line: he hates wrapped rows ("cheap and unintentional"), so wrapping is a very
    last resort anywhere. When short of room: tighter gaps, then several warning badges become one
-   ("2 issues", opens Shot Summary), then shorter labels ("Reference", "Recipe"). Stop any row
+   ("2 issues", opens Shot Summary), and only if
+   it still does not fit, shorter labels ("Reference", "Recipe"). He prefers the full names. Stop any row
    widening the page, and picture it at 2000x1200 with every badge and
    button showing.
 9. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
