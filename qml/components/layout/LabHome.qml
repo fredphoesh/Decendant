@@ -468,11 +468,18 @@ Rectangle {
     property bool pageActive: true
     onPageActiveChanged: {
         if (!pageActive) return
-        if (openList === "steam" && !MachineState.isOperating) HomePresetActions.offerMilkSample("idleRow")
+        if (openList === "steam" && canWeighMilk()) HomePresetActions.offerMilkSample("idleRow")
         else openSteamNext()
     }
+    // The phases in which the host accepts a milk offer (MachineState::isOperating, which the
+    // browser client does not have).
+    function canWeighMilk(): bool {
+        const phase = MachineState.phase
+        return phase === MachineState.Phase.Idle || phase === MachineState.Phase.Heating
+            || phase === MachineState.Phase.Ready || phase === MachineState.Phase.Refill
+    }
     function openSteamNext(): void {
-        if (!_steamNext || !pageActive || MachineState.isOperating) return
+        if (!_steamNext || !pageActive || !canWeighMilk()) return
         _steamNext = false
         if (openList !== "steam" && listItems("steam").length > 0) toggleList("steam")
         cupStillOn = _milkLoad
