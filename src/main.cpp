@@ -3365,7 +3365,8 @@ int main(int argc, char *argv[])
             QTimer::singleShot(91000, shotWindow, [lab]() { lab(QStringLiteral("lockNewest")); });
             // The second shot counts as a milk recipe's: Steam must open by itself once it is
             // over, and weigh a 300 g jug holding 150 g of milk after the cup is lifted.
-            settings.brew()->tryAddSteamPitcherPreset(QStringLiteral("Test jug"), 30, 150, 160.0, 0.2);
+            settings.brew()->setMilkAutoCaptureEnabled(true);
+            settings.brew()->setSteamPitcherCalibration(0, 150.0);
             settings.brew()->setSteamPitcherWeight(0, 300.0);
             settings.brew()->setSelectedSteamCup(0);
             QTimer::singleShot(93000, shotWindow, [lab]() { lab(QStringLiteral("milkShot")); });
