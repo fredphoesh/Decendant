@@ -75,6 +75,11 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    shot of the bag on ANY profile, converted by calibration, overrule the profile's own shots.
    Proposed: only same-profile shots may overrule; another profile is used only when this bean has no
    usable shot on the asked profile, and the popup then says it is a rough estimate. Add a test.
+4. FAULT in 3714, first in the queue: after a milk recipe's shot the Steam presets open but the jug is not
+   weighed, and a red "refused by the host" shows. `openSteamNext` waits only for `isFlowing`, so it opens
+   during Ending, when `startMilkAttempt` refuses (`isOperating`), and never offers again. Wait for
+   `!MachineState.isOperating` instead (`onPhaseChanged` already calls it at Ready). Test it against a real
+   simulated shot with a jug, including the captured message, not with the `openSteamNext` picture step.
 
 ## How to merge an update
 
