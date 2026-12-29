@@ -69,6 +69,12 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
 1. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
 2. Home graph title: show the shot's score as "59%" instead of "★ 59" (`LabHome.qml`, `enjoyment0to100`).
    The star reads as a reference or very good shot, whatever the score.
+3. Next Grind must rest on the same bean AND profile first. Seen 29 Dec: Peru 16 on Cremina 42g, good
+   shots at 19 (one rated 85), but it said 18.2 from a newer TurboTurbo42 shot at 26 judged too coarse.
+   Cause: the "newer shots" loop in `grindSuggestionFor` (`dialing_blocks.cpp`) lets the newest judged
+   shot of the bag on ANY profile, converted by calibration, overrule the profile's own shots.
+   Proposed: only same-profile shots may overrule; another profile is used only when this bean has no
+   usable shot on the asked profile, and the popup then says it is a rough estimate. Add a test.
 
 ## How to merge an update
 
