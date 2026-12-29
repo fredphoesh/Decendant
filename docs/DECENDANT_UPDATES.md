@@ -80,6 +80,8 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    during Ending, when `startMilkAttempt` refuses (`isOperating`), and never offers again. Wait for
    `!MachineState.isOperating` instead (`onPhaseChanged` already calls it at Ready). Test it against a real
    simulated shot with a jug, including the captured message, not with the `openSteamNext` picture step.
+5. The Windows title bar says "Decenza" (`qml/main.qml`, `title`): it must say "Decendant". Check for any
+   other place the old name shows to the user. The Store screenshots of 29 Dec show it, so he needs new ones.
 
 ## How to merge an update
 
