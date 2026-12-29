@@ -32,7 +32,7 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
 | Shot Review | `PostShotReviewPage.qml` | One Shot Details card, closed Compare line, closed Steps line, slim bottom bar, "Use as reference" at the top |
 | Compare | `ShotCompareCard.qml`, `ShotNumbersGrid.qml` | Against the reference shot for the profile, else the previous shot |
 | Reference shot | `src/core/referenceshot.h`, `LabPrefs` | One per profile; drives the diagnosis, the grind advice and the AI |
-| Next Grind | `GeniusGrindDialog.qml` | Suggested grind, what-if for another bean or profile, plus and minus |
+| Next Grind | `GeniusGrindDialog.qml`, `grindSuggestionFor` | This bean on this profile first; a shot on another profile counts only when there is none, and is called a rough estimate. Suggested grind, what-if for another bean or profile, plus and minus |
 | Equipment category | `SettingsCalibrationTab.qml` | Tab id is still `calibration`. Machine on the left, his kit on the right; grind anchors are chosen here, not on Shot Review |
 | Diagnosis | `src/ai/shotanalysis.*` | One verdict shared by Shot Summary, Next Grind and the AI; judges on targets and curves, never asks about taste |
 | Graphs | `ShotGraphView.qml`, `HistoryShotGraph.qml` | Thinner lines, no axis titles, tighter margins, 10 bar axis on review |
@@ -41,14 +41,14 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
 | Grind on Compare | `GraphReadout.qml` | First row of the box; amber when the shots differ |
 | Step popups | `StepEndTip.qml`, `ProfileStepText.js` | Hover, tap or press and hold a step's name on Shot Review: why it ended |
 | Final time | `GraphEndTime.qml` | Bold end time with its own tick on Shot Review, home and Compare; ordinary numbers make way |
-| Steam after milk shots | `LabHome.qml` (`openSteamNext`) | A shot from a milk recipe opens the Steam presets, now or when he is back from Shot Review. Never starts steam |
+| Steam after milk shots | `LabHome.qml` (`openSteamNext`) | A shot from a milk recipe opens the Steam presets, now or when he is back from Shot Review, but only at Ready (`canWeighMilk`): the milk offer is refused while the shot is Ending. Never starts steam. The Linux run weighs a simulated jug after a shot (`29-jug-weighed.png`) |
 | Shot Review header | `PostShotReviewPage.qml`, `QualityBadges.qml` | Always one line: badges combine ("2 issues"), then labels shorten, then the "Based on" note is cut. No jug button, no barista |
 | Home controls | `LabAppControls.qml` | Dot, power, settings at the bottom left, floppy disk at the end of that line; not in the top bar |
 | Copy button | `localclipboard.cpp` | Plain Windows clipboard, "Copied" only when it worked. The Windows build presses it and checks ("COPY OK") |
 | Row icons | `ShotHistoryPage.qml`, `AutoFavoritesPage.qml` | Chef's hat for a recipe shot, compass for the rest |
 | Presets row | `LabHome.qml` | Centred under the button it belongs to |
 | AI flavour advice | `shotsummarizer.cpp`, `profile_knowledge.json` (`summary`) | Two routes, subtle and really different; the AI sees what each profile tastes like |
-| Name and identity | installer, Android manifest, icons | "Decendant", publisher SnapTo, own install identity, own logo |
+| Name and identity | installer, Android manifest, icons | "Decendant", publisher SnapTo, own install identity, own logo. Official strings are renamed in one place, `TranslationCatalog::resolve`; folders keep the old name on purpose |
 
 Removed on purpose, do not bring back: Shot Map, Pocket / remote-access relay, crash reports to
 Decenza, translation downloads (languages ship inside the app), `RecipeField.qml`,
@@ -67,21 +67,6 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
 ## Waiting
 
 1. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
-2. Home graph title: show the shot's score as "59%" instead of "★ 59" (`LabHome.qml`, `enjoyment0to100`).
-   The star reads as a reference or very good shot, whatever the score.
-3. Next Grind must rest on the same bean AND profile first. Seen 29 Dec: Peru 16 on Cremina 42g, good
-   shots at 19 (one rated 85), but it said 18.2 from a newer TurboTurbo42 shot at 26 judged too coarse.
-   Cause: the "newer shots" loop in `grindSuggestionFor` (`dialing_blocks.cpp`) lets the newest judged
-   shot of the bag on ANY profile, converted by calibration, overrule the profile's own shots.
-   Proposed: only same-profile shots may overrule; another profile is used only when this bean has no
-   usable shot on the asked profile, and the popup then says it is a rough estimate. Add a test.
-4. FAULT in 3714, first in the queue: after a milk recipe's shot the Steam presets open but the jug is not
-   weighed, and a red "refused by the host" shows. `openSteamNext` waits only for `isFlowing`, so it opens
-   during Ending, when `startMilkAttempt` refuses (`isOperating`), and never offers again. Wait for
-   `!MachineState.isOperating` instead (`onPhaseChanged` already calls it at Ready). Test it against a real
-   simulated shot with a jug, including the captured message, not with the `openSteamNext` picture step.
-5. The Windows title bar says "Decenza" (`qml/main.qml`, `title`): it must say "Decendant". Check for any
-   other place the old name shows to the user. The Store screenshots of 29 Dec show it, so he needs new ones.
 
 ## How to merge an update
 
@@ -100,4 +85,6 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    (tag = the version in `CMakeLists.txt`, no leading v), or the build stops at once. Raise `versioncode.txt` by one, then
    `-f platforms=android,windows -f upload_to_release=true`. Check that both files are really there
    and that the release notes show the new build number.
-7. Update this file: the merge base, the decisions, the waiting list.
+7. Store package: the Windows build leaves a "Decendant-Microsoft-Store-package" artifact. Its version is
+   `2.2.<build>.0`, so every build is newer than the last. Send it to him zipped.
+8. Update this file: the merge base, the decisions, the waiting list.
