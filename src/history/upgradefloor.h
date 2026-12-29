@@ -15,7 +15,7 @@ inline constexpr const char* kSteppingStoneRelease = "2.1.0";
 inline constexpr const char* kSourceTooOldKey = "backup.error.sourceTooOld";
 inline QString sourceTooOldMessage()
 {
-    return QStringLiteral("This data is from an older release of Decenza. Restore or transfer it "
+    return QStringLiteral("This data is from an older release. Restore or transfer it "
                           "with Decenza %1 first.")
         .arg(QLatin1String(kSteppingStoneRelease));
 }

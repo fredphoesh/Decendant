@@ -434,7 +434,7 @@ void ShotServer::onNewConnection()
             // Not sendResponse(): that arms a keep-alive timer, and this socket is never wired
             // to onDisconnected. A peer that never reads may get a truncated 503; acceptable.
             const QByteArray body =
-                "Decenza is already serving its maximum number of connections. "
+                "Decendant is already serving its maximum number of connections. "
                 "Close other tabs or devices and try again in a moment.\n";
             socket->write("HTTP/1.1 503 Service Unavailable\r\n"
                           "Content-Type: text/plain\r\n"
@@ -1167,7 +1167,7 @@ Write-Host "Done! Restart Claude Desktop to apply."
         if (routePath == "/mcp/setup") {
             QString html = QString::fromUtf8(R"HTML(<!DOCTYPE html>
 <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Decenza MCP Setup</title>
+<title>Decendant MCP Setup</title>
 <style>
 body{font-family:-apple-system,system-ui,sans-serif;max-width:640px;margin:40px auto;padding:0 20px;
 background:#1a1a2e;color:#e0e0e0;line-height:1.6}
@@ -1185,16 +1185,16 @@ padding:6px 12px;border-radius:4px;cursor:pointer;font-size:12px}
 .disabled{background:rgba(198,40,40,0.2);border:1px solid #c62828;color:#ef9a9a}
 a{color:#6c8cff}
 </style></head><body>
-<h1>Decenza MCP Server Setup</h1>
+<h1>Decendant MCP Server Setup</h1>
 <div class="status %1">MCP Server: %2</div>
 <p>Connect Claude Desktop to your DE1 espresso machine for AI-powered shot analysis, dial-in advice, and remote control.</p>
 
 <h2>How It Works</h2>
-<p>The MCP server runs inside Decenza on <strong>any platform</strong> (Android tablet, iOS, Windows, macOS, Linux). Claude Desktop on your computer connects to it over your local WiFi network.</p>
+<p>The MCP server runs inside Decendant on <strong>any platform</strong> (Android tablet, iOS, Windows, macOS, Linux). Claude Desktop on your computer connects to it over your local WiFi network.</p>
 
 <h2>Platform Compatibility</h2>
 <table style="width:100%;border-collapse:collapse;margin:12px 0">
-<tr style="border-bottom:1px solid #333"><td style="padding:8px"><strong>Decenza runs on</strong></td><td style="padding:8px">Any platform &mdash; tablet, phone, or desktop</td></tr>
+<tr style="border-bottom:1px solid #333"><td style="padding:8px"><strong>Decendant runs on</strong></td><td style="padding:8px">Any platform &mdash; tablet, phone, or desktop</td></tr>
 <tr style="border-bottom:1px solid #333"><td style="padding:8px"><strong>Claude Desktop connects from</strong></td><td style="padding:8px">macOS or Windows (same WiFi network)</td></tr>
 )HTML"
 #ifdef QT_DEBUG
@@ -1233,7 +1233,7 @@ R"HTML(
 <div class="step"><a href="https://nodejs.org">Node.js</a> is required (the install script will offer to install it automatically if missing).</div>
 
 <h2>Setup Steps</h2>
-<div class="step"><span class="step-num">1.</span> Enable MCP in Decenza: Settings &gt; AI &gt; MCP Server &gt; toggle ON</div>
+<div class="step"><span class="step-num">1.</span> Enable MCP in Decendant: Settings &gt; AI &gt; MCP Server &gt; toggle ON</div>
 <div class="step"><span class="step-num">2.</span> On your computer, install <a href="https://claude.ai/download">Claude Desktop</a></div>
 <div class="step"><span class="step-num">3.</span> <a id="installScriptLink" download>Download the installer</a> through this browser, then run it from your Downloads folder to configure Claude Desktop:
 <pre id="installCmd"><code id="installCmdText">Loading...</code><button class="copy-btn" onclick="copyCmd('installCmdText',this)">Copy</button></pre></div>
@@ -1273,7 +1273,7 @@ R"HTML(
 <p style="margin:8px 0 0 0;color:#c0c0c0;font-size:13px"><code>--spawn=session</code> keeps it to one persistent session named <strong>Decenza_REMOTE</strong> in your Claude session list &mdash; without this flag the default server mode spawns sessions on demand and names them after your hostname.</p>
 <p style="margin:4px 0 0 0;color:#c0c0c0;font-size:13px">Claude Code prints a session URL to the terminal &mdash; keep this terminal open so the session stays alive.</p></div>
 
-<div class="step"><span class="step-num">6.</span> In Decenza: Settings &rarr; AI &rarr; Discuss app &rarr; <strong>Claude Desktop</strong>, then paste the session URL into the field</div>
+<div class="step"><span class="step-num">6.</span> In Decendant: Settings &rarr; AI &rarr; Discuss app &rarr; <strong>Claude Desktop</strong>, then paste the session URL into the field</div>
 
 <div class="step"><span class="step-num">7.</span> Open the session from any Claude client (iOS, Android, desktop app, or browser) and ask: <em>"Set up Decenza AI chat"</em> &mdash; Claude will call <code>get_agent_file</code>, write <code>CLAUDE.md</code>, and create the <code>dialing/</code> folder automatically.</div>
 

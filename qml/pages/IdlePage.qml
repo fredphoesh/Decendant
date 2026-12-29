@@ -491,7 +491,7 @@ T.Page {
                                             && idleMilkCapture.loadPresent
                                             && idleMilkCapture.netWeight >= idleMilkCapture.minNet
                                             && idleMilkCapture.netWeight <= idleMilkCapture.maxNet
-        readonly property string milkHint: SteamLabels.captureHint(idleMilkCapture)
+        readonly property string milkHint: labHome.cupStillOn ? "" : SteamLabels.captureHint(idleMilkCapture)
         visible: beansSettling || milkSettling || milkHint !== ""
         text: milkHint !== "" ? milkHint
             : TranslationManager.translate("scale.waitForStableCapture", "Keep on the scale until the weight is captured")
@@ -1270,8 +1270,10 @@ T.Page {
 
     // Decenza-Lab: the redesigned home screen, drawn over the layout-editor home.
     LabHome {
+        id: labHome
         objectName: "labHomeIdle"
         anchors.fill: parent
+        pageActive: idlePage.StackView.status === StackView.Active
         z: 1000
         visible: LabPrefs.newHome
         enabled: visible

@@ -13,6 +13,11 @@ private slots:
     {
         QCOMPARE(TranslationCatalog::resolve(QStringLiteral("Native fallback"), QString()),
                  QStringLiteral("Native fallback"));
+        // Decendant: the app's own name, but never the folders it writes to.
+        QCOMPARE(TranslationCatalog::resolve(QStringLiteral("Quit Decenza?"), QString()),
+                 QStringLiteral("Quit Decendant?"));
+        QCOMPARE(TranslationCatalog::resolve(QStringLiteral("x"), QStringLiteral("Decenza: Documents/Decenza, Decenza Backups")),
+                 QStringLiteral("Decendant: Documents/Decenza, Decenza Backups"));
         QCOMPARE(TranslationCatalog::resolve(QStringLiteral("Fallback"), QStringLiteral(" ")),
                  QStringLiteral(" "));
         QCOMPARE(TranslationCatalog::resolve(QStringLiteral("  fallback  "), QStringLiteral("  Übersetzt  ")),

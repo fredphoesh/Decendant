@@ -53,6 +53,12 @@ function basis(s, targetTitle, when, translate) {
         : translate("nextGrind.basis.other", "Same bean on %1, ground at %2.").arg(profile).arg(setting)
     var title = translate("nextGrind.basis.title", "Based on your shot of %1").arg(when)
     var source = String(s.source || "")
+    // Another profile's shot, converted: never worded as a verdict on this one's grind.
+    var rough = translate("nextGrind.basis.rough",
+        "%1 is a rough estimate from that, as you have no usable shot of this bean on %2 yet.")
+        .arg(s.setting).arg(targetTitle)
+    if (!sameProfile && (source === "tooFine" || source === "tooCoarse"))
+        return { title: title, body: shot + " " + faultText(s, translate) + " " + rough }
     if (source === "tooFine" || source === "tooCoarse")
         return { title: title, body: shot + " " + faultText(s, translate) + " "
             + (source === "tooFine"
@@ -67,8 +73,7 @@ function basis(s, targetTitle, when, translate) {
     if (source === "history")
         return { title: title, body: shot + " " + translate("nextGrind.basis.history",
                  "It is your cleanest recent shot, so keep that grind.") }
-    return { title: title, body: shot + " " + translate("nextGrind.basis.estimate",
-             "%1 is adjusted for the difference between the two profiles.").arg(s.setting) }
+    return { title: title, body: shot + " " + rough }
 }
 
 // Why the shot was judged too fine or too coarse (ShotAnalysis grindCallBasis).

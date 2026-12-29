@@ -247,7 +247,7 @@ void ShotServer::handleTotpLogin(QTcpSocket* socket, const QByteArray& body)
 
     if (!hasStoredTotpSecret()) {
         sendResponse(socket, 400, "application/json",
-                     R"({"error":"TOTP not configured. Set up in the Decenza app first."})");
+                     R"({"error":"TOTP not configured. Set up in the Decendant app first."})");
         return;
     }
 

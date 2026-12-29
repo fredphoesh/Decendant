@@ -2884,6 +2884,32 @@ private slots:
         });
     }
 
+    // Decendant: a newer shot of the bean on another profile, judged too fine, must not
+    // overrule the bean's own shots on the asked profile; without any it still counts.
+    void nextGrind_ownProfileComesBeforeNewerOtherProfile()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("next_grind_own"), [&](QSqlDatabase& db) {
+            ggSeedKeyOfTwo(db, 1000);
+            const qint64 slow = ggSeedQ(db, QStringLiteral("other"), 2000, QStringLiteral("9"), 8.0);
+            QVERIFY(slow > 0);
+            QSqlQuery u(db);
+            QVERIFY(u.exec(QStringLiteral("UPDATE shots SET final_weight = 27, duration_seconds = 36, stopped_by = 'manual' WHERE id = %1").arg(slow)));
+            const qint64 pkg = projectionForShot(db, slow).equipmentId;
+            const auto suggest = [&](const QString& profile) {
+                return DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                    QStringLiteral("TestBean"), QString(), kbOf(profile), profile);
+            };
+            const QVariantMap own = suggest(QStringLiteral("Gentle & Sweet"));
+            QCOMPARE(own.value(QStringLiteral("setting")).toString(), QStringLiteral("6"));
+            QCOMPARE(own.value(QStringLiteral("startProfileName")).toString(), QStringLiteral("Gentle & Sweet"));
+            const QVariantMap none = suggest(QStringLiteral("Adaptive v2"));
+            QCOMPARE(none.value(QStringLiteral("startShotId")).toLongLong(), slow);
+            QCOMPARE(none.value(QStringLiteral("source")).toString(), QStringLiteral("tooFine"));
+        });
+    }
+
     void geniusGrind_startingShotFollowsRatings()
     {
         const QString path = freshDbPath();

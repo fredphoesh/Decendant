@@ -17,7 +17,7 @@ T.ApplicationWindow {
     // Device reference size on desktop
     width: 960
     height: 600
-    title: "Decenza"
+    title: "Decendant"
     color: Theme.backgroundColor
 
     // Override Qt 6.9+ automatic safe-area padding: Qt offsets contentItem by the

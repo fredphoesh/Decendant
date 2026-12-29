@@ -1,12 +1,19 @@
 #include "translationcatalog.h"
 
 #include <QJsonDocument>
+#include <QRegularExpression>
 
 namespace TranslationCatalog {
 
 QString resolve(const QString& fallback, const QString& translation)
 {
-    return translation.isEmpty() ? fallback : translation;
+    // This app's own name, in every language, without rewording thousands of official strings.
+    // The folders the app writes to keep theirs ("Documents/Decenza", "Decenza Backups").
+    static const QRegularExpression officialName(QStringLiteral("(?<!/)Decenza(?! Backups)"));
+    QString text = translation.isEmpty() ? fallback : translation;
+    if (text.contains(QLatin1String("Decenza")))
+        text.replace(officialName, QStringLiteral("Decendant"));
+    return text;
 }
 
 ExportResult exportSnapshot(const QString& language, quint64 revision,

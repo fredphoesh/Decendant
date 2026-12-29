@@ -13,7 +13,7 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
     width: 800
     height: 700
-    title: "Decenza"
+    title: "Decendant"
     font: Theme.bodyFont
     property int previousMachinePhase: -1
     property string initialRoute: ""

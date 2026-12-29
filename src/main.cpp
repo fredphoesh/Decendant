@@ -3363,6 +3363,21 @@ int main(int argc, char *argv[])
             QTimer::singleShot(88000, shotWindow, [grab]() { grab(QStringLiteral("3-after.png")); });
             // Second shot with the first locked as the grey master.
             QTimer::singleShot(91000, shotWindow, [lab]() { lab(QStringLiteral("lockNewest")); });
+            // The second shot counts as a milk recipe's: Steam must open by itself once it is
+            // over, and weigh a 300 g jug holding 150 g of milk after the cup is lifted.
+            settings.brew()->tryAddSteamPitcherPreset(QStringLiteral("Test jug"), 30, 150, 160.0, 0.2);
+            settings.brew()->setSteamPitcherWeight(0, 300.0);
+            settings.brew()->setSelectedSteamCup(0);
+            QTimer::singleShot(93000, shotWindow, [lab]() { lab(QStringLiteral("milkShot")); });
+            const auto onScale = [&machineState](double grams) {
+                QMetaObject::invokeMethod(machineState.scale(), "setSimulatedWeight", Q_ARG(double, grams));
+            };
+            QTimer::singleShot(144000, shotWindow, [grab]() { grab(QStringLiteral("30-cup-still-on.png")); });
+            QTimer::singleShot(145000, &machineState, [onScale]() { onScale(0.0); });
+            QTimer::singleShot(149000, &machineState, [onScale]() { onScale(450.0); });
+            QTimer::singleShot(151500, shotWindow, [grab]() { grab(QStringLiteral("29-jug-weighed.png")); });
+            QTimer::singleShot(155000, &machineState, [onScale]() { onScale(0.0); });
+            QTimer::singleShot(157000, shotWindow, [lab]() { lab(QStringLiteral("closeList")); });
             QTimer::singleShot(94000, &de1Device, [&de1Device]() { de1Device.startEspresso(); });
             QTimer::singleShot(110000, shotWindow, [grab]() { grab(QStringLiteral("4-live-master.png")); });
             QTimer::singleShot(168000, shotWindow, [lab]() { lab(QStringLiteral("lockOlder")); lab(QStringLiteral("slow")); });

@@ -1002,7 +1002,7 @@ bool UpdateChecker::installApk(const QString& apkPath)
         } else {
             m_errorMessage = tr_("update.install.couldNotStart",
                                  "Could not start install. If this is a first install, enable "
-                                 "'Install Unknown Apps' for Decenza in Android Settings, then try again.");
+                                 "'Install Unknown Apps' for Decendant in Android Settings, then try again.");
         }
         emit errorMessageChanged();
         return false;
@@ -1079,7 +1079,7 @@ void UpdateChecker::onInstallStatus(int status, const QString& message)
         case INTERNAL_STATUS_CREATE_FAILED:
             userMessage = tr_("update.install.createSessionFailed",
                               "Could not start install session. Check that 'Install Unknown Apps' "
-                              "is enabled for Decenza in Android Settings, then try again.");
+                              "is enabled for Decendant in Android Settings, then try again.");
             break;
         case INTERNAL_STATUS_WRITE_FAILED:
             userMessage = tr_("update.install.writePackageFailed", "Failed to write the update package. Please try again.");

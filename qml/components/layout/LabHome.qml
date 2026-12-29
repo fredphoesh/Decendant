@@ -248,6 +248,7 @@ Rectangle {
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
         else if (step === "openSteamNext") { _steamNext = true; openSteamNext() }
+        else if (step === "milkShot") _testMilkShot = true
         else if (step === "openProfiles") toggleList("profiles")
         else if (step === "closeList" && openList !== "") toggleList(openList)
         else if (step === "browseProfile") {
@@ -445,8 +446,10 @@ Rectangle {
     }
     // After a shot made with a milk recipe the steam presets open by themselves, now or when
     // the user is back from Shot Review, listening for the jug. Steam never starts by itself.
+    // It waits for Ready: the scale is not offered to the milk while the shot is Ending.
     property bool _shotPulled: false
     property bool _steamNext: false
+    property bool _testMilkShot: false  // labTest: the next shot counts as a milk recipe's
     property real _lastSavedShot: 0
     readonly property real _savedShot: Number(HistoryService.lastSavedShotId)
     on_SavedShotChanged: {
@@ -457,15 +460,27 @@ Rectangle {
         const recipe = followingRecipe ? RecipeService.recipes.find(r => r.id === RecipeService.activeRecipeId) : null
         let milk = false
         try { milk = !!(recipe && recipe.steamJson && JSON.parse(recipe.steamJson).hasMilk) } catch (e) { return }
-        _steamNext = milk
+        _steamNext = milk || _testMilkShot
         openSteamNext()
     }
-    onVisibleChanged: openSteamNext()
+    // Whether the page holding this one is the settled current page: leaving it, and the slide
+    // back to it, withdraw the milk offer.
+    property bool pageActive: true
+    onPageActiveChanged: {
+        if (!pageActive) return
+        if (openList === "steam" && !MachineState.isOperating) HomePresetActions.offerMilkSample("idleRow")
+        else openSteamNext()
+    }
     function openSteamNext(): void {
-        if (!_steamNext || !visible || MachineState.isFlowing) return
+        if (!_steamNext || !pageActive || MachineState.isOperating) return
         _steamNext = false
         if (openList !== "steam" && listItems("steam").length > 0) toggleList("steam")
+        cupStillOn = _milkLoad
     }
+    // The coffee cup just filled, until it is lifted: not something to ask "Not Jug?" about.
+    property bool cupStillOn: false
+    readonly property bool _milkLoad: PreparationService.state.milk.loadPresent
+    on_MilkLoadChanged: if (!_milkLoad) cupStillOn = false
     function listItems(list: string): var {
         if (list === "profiles")
             return ProfileService.favoriteProfiles.map(p => ({ label: p.name || p.filename, key: p.filename,
@@ -1147,7 +1162,7 @@ Rectangle {
                                   [root.shotData.beanBrand || "", root.shotData.beanType || ""].filter(x => x.length > 0).join(" "),
                                   root.shotData.grinderSetting
                                       ? TranslationManager.translate("lab.home.groundAt", "ground at %1").arg(root.shotData.grinderSetting) : "",
-                                  (root.shotData.enjoyment0to100 || 0) > 0 ? "★ " + root.shotData.enjoyment0to100 : "",
+                                  (root.shotData.enjoyment0to100 || 0) > 0 ? root.shotData.enjoyment0to100 + "%" : "",
                                   root.shortDate(Number(root.shotData.timestamp || 0))])
                               .filter(x => x.length > 0).join("  \u00b7  ")
                     }

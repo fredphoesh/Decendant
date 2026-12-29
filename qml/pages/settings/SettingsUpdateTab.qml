@@ -169,7 +169,7 @@ Item {
 
                             Text {
                                 Layout.alignment: Qt.AlignHCenter
-                                text: "Decenza"
+                                text: "Decendant"
                                 color: Theme.textColor
                                 font.pixelSize: Theme.scaled(14)
                             }

@@ -12,9 +12,9 @@ ApplicationWindow {
     visible: true
     width: 560
     height: 360
-    title: "Decenza"
+    title: "Decendant"
 
-    readonly property string message: "This version of Decenza can't open your data yet. It was last used "
+    readonly property string message: "This version of Decendant can't open your data yet. It was last used "
         + "by an older release.\n\nInstall Decenza " + steppingStoneRelease
         + " first and open it once to bring your data up to date, then install this version again. "
         + "Nothing has been changed."
@@ -38,7 +38,7 @@ ApplicationWindow {
 
         Button {
             anchors.horizontalCenter: parent.horizontalCenter
-            text: "Close Decenza"
+            text: "Close Decendant"
             focus: true
             onClicked: Qt.quit()
             Accessible.role: Accessible.Button
