@@ -118,7 +118,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
             words = "Connected to your tablet. Now add the widget to your Home screen.";
             main.setText("Add the widget");
             main.setOnClickListener(v -> addWidget());
-            if ("No connection".equals(caption))
+            if ("Offline".equals(caption))
                 words = "Check that Decendant is open on the tablet and that Tailscale says Active.";
         }
         help.setText(problem != null ? problem : words);
@@ -133,7 +133,7 @@ public class MainActivity extends Activity implements SharedPreferences.OnShared
     }
 
     private void scan() {
-        new IntentIntegrator(this).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
+        new IntentIntegrator(this).setCaptureActivity(ScanActivity.class).setDesiredBarcodeFormats(IntentIntegrator.QR_CODE)
             .setPrompt("Point at the Phone Page code").setBeepEnabled(false).setOrientationLocked(false).initiateScan();
     }
 

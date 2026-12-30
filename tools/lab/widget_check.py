@@ -106,9 +106,14 @@ try:
     find("Connect to your tablet")
     picture("1-first")
     tap("Scan the code")
-    time.sleep(4)
+    find("(?i)camera|take pictures")
+    picture("2-permission")
+    tap("(?i)while using the app")
+    time.sleep(6)
     picture("2-scanner")
-    adb("shell", "pm", "grant", APP, "android.permission.CAMERA")
+    open(f"{out}/scanner.txt", "wb").write(adb("logcat", "-d", "-t", "3000"))
+    front = adb("shell", "dumpsys", "activity", "activities").decode(errors="replace")
+    assert re.search("ResumedActivity.*ScanActivity", front), "the scanner did not open"
     adb("shell", "am", "force-stop", APP)
     open_app("https://login.tailscale.com/a/1234")
     find("Tailscale sign-in code")
@@ -149,11 +154,11 @@ try:
     picture("9-home-off-again")
     tablet["up"] = False
     tap("^Asleep$")
-    find("No connection", 60)
+    find("^Offline$", 60)
     picture("10-home-unknown")
     tablet["up"] = True
     before = len(tablet["posts"])
-    tap("No connection")
+    tap("^Offline$")
     find("^Asleep$", 40)
     assert len(tablet["posts"]) == before, "a tap without a known state must only look"
     print("WIDGET OK")

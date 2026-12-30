@@ -70,7 +70,7 @@ public class PowerWidget extends AppWidgetProvider {
                 break;
             case SIGN_IN: state = SET_UP; caption = "Enter code"; break;
             case BAD_LINK: state = SET_UP; caption = "Scan again"; break;
-            default: caption = "No connection";
+            default: caption = "Offline";
         }
         Tablet.prefs(context).edit().putString("state", state).putString("caption", caption)
             .remove("busySince").commit();
@@ -79,7 +79,7 @@ public class PowerWidget extends AppWidgetProvider {
 
     private static String words(JSONObject status, boolean connected, boolean awake) {
         if (!connected)
-            return "DE1 offline";
+            return "No machine";
         if (!awake)
             return "Asleep";
         String phase = status.optString("phase");

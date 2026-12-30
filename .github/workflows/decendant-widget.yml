@@ -36,6 +36,7 @@ jobs:
           target: google_apis
           profile: pixel_6
           disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back emulated
           script: mkdir -p shots && adb install -r widget/build/outputs/apk/debug/widget-debug.apk && python3 tools/lab/widget_check.py shots | tee shots/result.txt
       - name: Keep the pictures
         if: always()

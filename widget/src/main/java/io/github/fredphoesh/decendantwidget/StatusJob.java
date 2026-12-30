@@ -31,7 +31,7 @@ public class StatusJob extends JobService {
     static void now(Context context, String action) {
         if (!Tablet.linked(context))
             return;
-        // No network condition: without one the tap must still end, as "No connection".
+        // No network condition: without one the tap must still end, as "Offline".
         if (Build.VERSION.SDK_INT >= 31
                 && scheduler(context).schedule(job(context, NOW_ID, action).setExpedited(true).build())
                    == JobScheduler.RESULT_SUCCESS)
