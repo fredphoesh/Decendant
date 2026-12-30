@@ -68,6 +68,9 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
 ## Waiting
 
 1. Warm-up experiment: judging of the first shot of the day is on hold until he reports back.
+2. After an in-app update the tablet stays on its home screen instead of reopening Decendant (30 Dec 2026).
+   Likely the Android permission "Display over other apps", which the renamed app has to be given again;
+   told him how to switch it on. If that does not cure it, look at `UpdateRelaunchReceiver.java`.
 
 ## How to merge an update
 
