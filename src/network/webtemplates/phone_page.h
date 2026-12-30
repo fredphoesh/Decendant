@@ -40,6 +40,7 @@ h1{font-size:26px;font-weight:600}
 #power{width:min(52vw,210px,32vh);aspect-ratio:1;border-radius:50%;background:#242438;border:6px solid #77778c;
   font-size:22px;font-weight:600;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
 #power.on{border-color:#00cc6d}
+#power.off{border-color:#e9455f}
 #power.busy{border-color:#ffb000}
 #power:disabled{opacity:.4;cursor:default}
 #power svg{width:28%;height:28%}
@@ -122,7 +123,7 @@ function show() {
   $('temp').textContent = connected ? Math.round(status.temperature) + '°C' : '–';
   $('water').textContent = connected ? Math.round(status.waterLevelMl) + ' ml' : '–';
   $('power').disabled = !connected;
-  $('power').className = wanted !== null ? 'busy' : awake ? 'on' : '';
+  $('power').className = wanted !== null ? 'busy' : awake ? 'on' : connected ? 'off' : '';
   $('powerText').textContent = wanted === true ? 'Turning on…' : wanted === false ? 'Turning off…' : awake ? 'Turn off' : 'Turn on';
   $('remote').disabled = !reach;
   if (!reach && failures) $('note').textContent = 'Check that Decendant is open on the tablet and ' + (away ? 'it has internet.' : 'both are on the same Wi-Fi.');

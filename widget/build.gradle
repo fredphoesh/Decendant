@@ -1,0 +1,31 @@
+plugins { id 'com.android.application' version '8.13.0' }
+
+android {
+    namespace = 'io.github.fredphoesh.decendantwidget'
+    compileSdk = 36
+    defaultConfig {
+        applicationId = 'io.github.fredphoesh.decendantwidget'
+        minSdk = 28
+        targetSdk = 36
+        versionCode = 1
+        versionName = '1.0'
+    }
+    buildFeatures { buildConfig = true }
+    signingConfigs {
+        release {
+            if (System.getenv('WIDGET_KEYSTORE')) {
+                storeFile = file(System.getenv('WIDGET_KEYSTORE'))
+                storePassword = System.getenv('WIDGET_KEYSTORE_PASSWORD')
+                keyAlias = 'de1-key'
+                keyPassword = System.getenv('WIDGET_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+    buildTypes { release { signingConfig = signingConfigs.release } }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies { implementation 'com.journeyapps:zxing-android-embedded:4.3.0' }

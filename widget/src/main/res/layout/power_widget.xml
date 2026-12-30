@@ -1,0 +1,16 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/root"
+    android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center">
+    <ImageView android:id="@+id/mug"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:scaleType="fitCenter" android:src="@drawable/mug_on"
+        android:contentDescription="Decendant" />
+    <TextView android:id="@+id/caption"
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:gravity="center" android:maxLines="1" android:ellipsize="end"
+        android:textColor="#ffffff" android:textSize="12sp"
+        android:shadowColor="#c0000000" android:shadowRadius="4" android:shadowDy="1"
+        android:text="Decendant" />
+</LinearLayout>

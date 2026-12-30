@@ -1,0 +1,78 @@
+name: Decendant widget
+
+# The Android Home screen widget (widget/). Tested on an emulator, then signed. The download goes
+# to the "downloads" branch, not the release page: Decendant's updater installs the first .apk there.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Sign and publish after the test
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      - run: gradle -p widget assembleDebug --no-daemon
+      - name: Allow the emulator to use KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          disable-animations: true
+          script: mkdir -p shots && adb install -r widget/build/outputs/apk/debug/widget-debug.apk && python3 tools/lab/widget_check.py shots | tee shots/result.txt
+      - name: Keep the pictures
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd shots && git init -q && git add -A
+          git -c user.name=lab-ci -c user.email=lab-ci@users.noreply.github.com commit -qm "Widget pictures ${GITHUB_SHA::8}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:refs/heads/widgetshots
+      - run: grep -q "WIDGET OK" shots/result.txt
+
+  publish:
+    needs: test
+    if: inputs.publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.14.3 }
+      - name: Build and sign
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          WIDGET_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          export WIDGET_KEYSTORE="$RUNNER_TEMP/keystore.jks"
+          trap 'rm -f "$WIDGET_KEYSTORE"' EXIT
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$WIDGET_KEYSTORE"
+          gradle -p widget assembleRelease --no-daemon
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose widget/build/outputs/apk/release/widget-release.apk
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir out && cp widget/build/outputs/apk/release/widget-release.apk out/Decendant-Widget.apk
+          cd out && git init -q && git add -A
+          git -c user.name=lab-ci -c user.email=lab-ci@users.noreply.github.com commit -qm "Decendant widget ${GITHUB_SHA::8}"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}" HEAD:refs/heads/downloads
