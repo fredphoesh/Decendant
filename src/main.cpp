@@ -283,6 +283,7 @@ extern "C" const char* __ubsan_default_options()
 #include "history/shotprojection.h"
 #include "mcp/mcpserver.h"
 #include "network/remoteaccess.h"
+#include "network/phonescreen.h"
 #include "network/relayclient.h"
 #include "weather/weathermanager.h"
 #include "models/flowcalibrationmodel.h"
@@ -3288,6 +3289,10 @@ int main(int argc, char *argv[])
         QQuickWindow* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
         if (window) {
             relayClient.setWindow(window);
+            auto* phoneScreen = new PhoneScreen(window, window);
+            mainController.shotServer()->setPhoneScreen(
+                [phoneScreen](int width, const PhoneScreen::Reply& reply) { phoneScreen->grab(width, reply); },
+                [phoneScreen](int type, QPointF position) { phoneScreen->touch(type, position); });
             // Which backend the device picked (Vulkan/GL/Metal/D3D) — for field reports of
             // rendering faults. Queued: the signal comes from the render thread. Logged now if
             // the first expose already initialised it.

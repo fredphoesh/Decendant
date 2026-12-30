@@ -2080,6 +2080,68 @@ Item {
                     }
                 }
 
+                // Decendant: the phone page (/phone) on the same Wi-Fi.
+                RowLayout {
+                    id: phonePageRow
+                    Layout.fillWidth: true
+                    spacing: Theme.scaled(12)
+                    visible: serverStatusRow.visible && serverStatusRow.serverRunning && address !== "/phone"
+                    readonly property string address: (connectionsTab.shotServerSnapshot.url || "") + "/phone"
+
+                    Rectangle {
+                        Layout.preferredWidth: Theme.scaled(110)
+                        Layout.preferredHeight: Theme.scaled(110)
+                        color: "#ffffff"
+                        radius: Theme.scaled(8)
+                        Accessible.role: Accessible.Graphic
+                        Accessible.name: TranslationManager.translate("settings.network.phone.qrAccessible",
+                            "QR code of the phone page address")
+                        QrCode {
+                            anchors.fill: parent
+                            anchors.margins: Theme.scaled(6)
+                            value: phonePageRow.address
+                            Accessible.ignored: true
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.scaled(4)
+                        Text {
+                            Layout.fillWidth: true
+                            text: TranslationManager.translate("settings.network.phone", "Phone Page")
+                            color: Theme.textColor
+                            font: Theme.bodyFont
+                            Accessible.ignored: true
+                        }
+                        Text {
+                            Layout.fillWidth: true
+                            text: TranslationManager.translate("settings.network.phone.description",
+                                "Scan with a phone on the same Wi-Fi to turn the machine on or off, see its temperature and water, and control this screen.")
+                            color: Theme.textSecondaryColor
+                            font.pixelSize: Theme.labelFont.pixelSize
+                            wrapMode: Text.WordWrap
+                            Accessible.ignored: true
+                        }
+                        Text {
+                            id: phonePageLink
+                            Layout.fillWidth: true
+                            text: phonePageRow.address
+                            color: Theme.accentColor
+                            font.pixelSize: Theme.labelFont.pixelSize
+                            font.underline: true
+                            elide: Text.ElideMiddle
+                            Accessible.ignored: true
+                            AccessibleMouseArea {
+                                anchors.fill: parent
+                                accessibleName: TranslationManager.translate("settings.network.phone", "Phone Page")
+                                accessibleRole: Accessible.Link
+                                cursorShape: Qt.PointingHandCursor
+                                onAccessibleClicked: connectionsTab.openExternal(phonePageRow.address)
+                            }
+                        }
+                    }
+                }
+
                 // Require authenticator code
                 RowLayout {
                     Layout.fillWidth: true

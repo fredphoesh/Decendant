@@ -19,6 +19,7 @@
 #include <QElapsedTimer>
 #include <QDateTime>
 #include <QNetworkAccessManager>
+#include <QPointF>
 #include <QPointer>
 #include <QThread>
 #include <memory>
@@ -142,6 +143,15 @@ public:
 
     void setRelayClient(class RelayClient* client) { m_relayClient = client; }
 
+    // Decendant: the tablet's screen for the phone page, and its touches (network/phonescreen.h).
+    using PhoneGrab = std::function<void(int width, const std::function<void(const QByteArray& jpeg)>& reply)>;
+    using PhoneTouch = std::function<void(int type, QPointF position)>;
+    void setPhoneScreen(PhoneGrab grab, PhoneTouch touch)
+    {
+        m_phoneGrab = std::move(grab);
+        m_phoneTouch = std::move(touch);
+    }
+
     void setBatteryManager(BatteryManager* manager) { m_batteryManager = manager; }
 
 signals:
@@ -216,6 +226,8 @@ private:
     // Pocket app pairing
     void handlePocketPair(QTcpSocket* socket, const QByteArray& body);
     void handlePocketStatus(QTcpSocket* socket);
+    // /phone, its manifest and /api/phone/*
+    void handlePhone(QTcpSocket* socket, const QString& method, const QUrl& url, const QByteArray& request);
 
     // HTTPS / TLS
     bool setupTls();
@@ -292,6 +304,8 @@ private:
     McpServer* m_mcpServer = nullptr;
     std::function<void(bool wake)> m_powerHandler;
     class RelayClient* m_relayClient = nullptr;
+    PhoneGrab m_phoneGrab;
+    PhoneTouch m_phoneTouch;
     // The ONE way a socket leaves this class: clears every container in this class that can
     // hold it, then closes and deletes it.
     //

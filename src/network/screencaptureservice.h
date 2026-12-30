@@ -2,6 +2,7 @@
 
 #include <QObject>
 #include <QImage>
+#include <QPointF>
 #include <QTimer>
 #include <QElapsedTimer>
 #include <QVector>
@@ -18,6 +19,8 @@ public:
     ~ScreenCaptureService();
 
     void handleTouchEvent(const QByteArray& data);
+    // touchType: 0 press, 1 move, 2 release; position as a fraction of the window.
+    static void sendTouch(QQuickWindow* window, int touchType, QPointF fraction);
 
 private slots:
     void onCaptureTimer();

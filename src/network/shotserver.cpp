@@ -11,6 +11,7 @@
 #include "webrequestguard.h"
 #include "visualizeruploader.h"
 #include "relayclient.h"
+#include "webtemplates/phone_page.h"
 #include "localnetworkaccess.h"
 #include "screensavermediarange.h"
 #include "../history/bagjoin.h"
@@ -848,7 +849,9 @@ void ShotServer::handleRequest(QTcpSocket* socket, const QByteArray& request)
     const bool neverLog = path.startsWith("/api/debug")
                           || path == "/api/settings/mqtt/status"
                           || path == "/api/telemetry"
-                          || path == "/api/power/status";
+                          || path == "/api/power/status"
+                          || path == "/api/pocket/status"
+                          || path.startsWith("/api/phone/");
     if (!neverLog) {
         const QString line = QStringLiteral("%1 %2").arg(method, path);
         LogCollapse::Collapsed collapsed;
@@ -1514,6 +1517,9 @@ btn.textContent='Copied!';setTimeout(function(){btn.textContent='Copy'},2000);
         } else {
             sendResponse(socket, 400, "application/json", R"({"error":"Missing request body"})");
         }
+    }
+    else if (routePath == "/phone" || routePath == "/phone.webmanifest" || routePath.startsWith("/api/phone/")) {
+        handlePhone(socket, method, requestUrl, request);
     }
     else if (path == "/api/pocket/status") {
         handlePocketStatus(socket);
@@ -2299,6 +2305,46 @@ void ShotServer::handlePocketPair(QTcpSocket* socket, const QByteArray& body)
     sendJson(socket, QJsonDocument(result).toJson(QJsonDocument::Compact));
 
     DIAG_DEBUG(NETWORK, "ShotServer") << "Pocket app paired successfully";
+}
+
+void ShotServer::handlePhone(QTcpSocket* socket, const QString& method, const QUrl& url, const QByteArray& request)
+{
+    const QString route = url.path();
+    const bool isTouch = route == QLatin1String("/api/phone/touch");
+    const QString allowed = isTouch ? QStringLiteral("POST") : QStringLiteral("GET");
+    if (method != allowed) {
+        sendResponse(socket, 405, "text/plain", "Use " + allowed.toUtf8(), "Allow: " + allowed.toUtf8() + "\r\n");
+    } else if (route == QLatin1String("/phone")) {
+        sendResponse(socket, 200, "text/html; charset=utf-8", WEB_PHONE_PAGE, "Cache-Control: no-store\r\n");
+    } else if (route == QLatin1String("/phone.webmanifest")) {
+        sendResponse(socket, 200, "application/manifest+json", WEB_PHONE_MANIFEST);
+    } else if (route == QLatin1String("/api/phone/screen") && m_phoneGrab) {
+        const QPointer<ShotServer> self(this);
+        const QPointer<QTcpSocket> guard(socket);
+        m_phoneGrab(QUrlQuery(url).queryItemValue(QStringLiteral("width")).toInt(), [self, guard](const QByteArray& jpeg) {
+            if (!self || !guard) return;
+            if (jpeg.isEmpty())
+                self->sendResponse(guard, 503, "text/plain", "The tablet's screen is off");
+            else
+                self->sendResponse(guard, 200, "image/jpeg", jpeg, "Cache-Control: no-store\r\n");
+        });
+    } else if (isTouch && m_phoneTouch) {
+        const qsizetype bodyStart = request.indexOf("\r\n\r\n");
+        const QJsonObject touch = bodyStart < 0 ? QJsonObject()
+                                                : QJsonDocument::fromJson(request.mid(bodyStart + 4)).object();
+        const int type = touch.value(QLatin1String("type")).toInt(-1);
+        const double x = touch.value(QLatin1String("x")).toDouble(-1);
+        const double y = touch.value(QLatin1String("y")).toDouble(-1);
+        if (type < 0 || type > 2 || x < 0 || x > 1 || y < 0 || y > 1) {
+            sendResponse(socket, 400, "application/json", R"({"error":"Expected type 0-2 and x, y from 0 to 1"})");
+            return;
+        }
+        // Answered first: the touch may open something slow, and the phone sends one at a time.
+        sendJson(socket, R"({"success":true})");
+        m_phoneTouch(type, QPointF(x, y));
+    } else {
+        sendResponse(socket, 404, "text/plain", "Not Found");
+    }
 }
 
 void ShotServer::handlePocketStatus(QTcpSocket* socket)

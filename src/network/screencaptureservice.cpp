@@ -185,11 +185,13 @@ void ScreenCaptureService::handleTouchEvent(const QByteArray& data)
     quint16 normX = (static_cast<quint8>(data[2]) << 8) | static_cast<quint8>(data[3]);
     quint16 normY = (static_cast<quint8>(data[4]) << 8) | static_cast<quint8>(data[5]);
 
-    qreal x = (normX / 65535.0) * m_window->width();
-    qreal y = (normY / 65535.0) * m_window->height();
+    sendTouch(m_window, touchType, QPointF(normX / 65535.0, normY / 65535.0));
+}
 
-    QPointF localPos(x, y);
-    QPointF globalPos = m_window->mapToGlobal(localPos);
+void ScreenCaptureService::sendTouch(QQuickWindow* window, int touchType, QPointF fraction)
+{
+    const QPointF localPos(fraction.x() * window->width(), fraction.y() * window->height());
+    const QPointF globalPos = window->mapToGlobal(localPos);
 
     QEvent::Type eventType;
     switch (touchType) {
@@ -204,5 +206,5 @@ void ScreenCaptureService::handleTouchEvent(const QByteArray& data)
                                    ? Qt::NoButton : Qt::LeftButton;
 
     QMouseEvent mouseEvent(eventType, localPos, globalPos, button, buttons, Qt::NoModifier);
-    QGuiApplication::sendEvent(m_window, &mouseEvent);
+    QGuiApplication::sendEvent(window, &mouseEvent);
 }
