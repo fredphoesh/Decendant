@@ -167,4 +167,5 @@ except Exception as e:
     open(f"{out}/failed.xml", "w").write(screen())
     print("WIDGET FAILED:", e)
 finally:
-    open(f"{out}/log.txt", "wb").write(adb("logcat", "-d", "-t", "1500"))
+    open(f"{out}/log.txt", "wb").write(
+        adb("logcat", "-b", "crash", "-d") + adb("logcat", "-d", "-t", "1500"))
