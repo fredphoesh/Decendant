@@ -328,6 +328,8 @@ private:
     // For a fresh request on a remote socket, before anything reads it (the
     // WebSocket upgrade included). True when the request was refused, or must
     // wait for the rest of its headers.
+    // Restarts an admission's 90 days, so a phone page in use never lapses. Returns the header to send.
+    QByteArray renewRemoteWebAdmission(const QByteArray& request);
     bool holdRemoteWebRequest(QTcpSocket* socket);
     void refuseRemoteWebRequest(QTcpSocket* socket, RemoteWebVerdict verdict, const QByteArray& headerBlock);
     QTimer* m_cleanupTimer = nullptr;

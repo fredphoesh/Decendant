@@ -2080,17 +2080,20 @@ Item {
                     }
                 }
 
-                // Decendant: the phone page (/phone) on the same Wi-Fi.
+                // Decendant: the phone page. Through the Remote Web Access link a phone can install
+                // it; at the tablet's own address (/phone) it only opens in a browser.
                 RowLayout {
                     id: phonePageRow
                     Layout.fillWidth: true
                     spacing: Theme.scaled(12)
                     visible: serverStatusRow.visible && serverStatusRow.serverRunning && address !== "/phone"
                     readonly property string address: (connectionsTab.shotServerSnapshot.url || "") + "/phone"
+                    readonly property bool installable: connectionsTab.networkEnabled && connectionsTab.remoteWebEnabled
+                                                        && connectionsTab.remoteWebSafeUrl.length > 0
 
                     Rectangle {
-                        Layout.preferredWidth: Theme.scaled(110)
-                        Layout.preferredHeight: Theme.scaled(110)
+                        Layout.preferredWidth: Theme.scaled(130)
+                        Layout.preferredHeight: Theme.scaled(130)
                         color: "#ffffff"
                         radius: Theme.scaled(8)
                         Accessible.role: Accessible.Graphic
@@ -2099,7 +2102,7 @@ Item {
                         QrCode {
                             anchors.fill: parent
                             anchors.margins: Theme.scaled(6)
-                            value: phonePageRow.address
+                            value: phonePageRow.installable ? connectionsTab.remoteWebSafeUrl + "?to=phone" : phonePageRow.address
                             Accessible.ignored: true
                         }
                     }
@@ -2115,7 +2118,10 @@ Item {
                         }
                         Text {
                             Layout.fillWidth: true
-                            text: TranslationManager.translate("settings.network.phone.description",
+                            text: phonePageRow.installable
+                                ? TranslationManager.translate("settings.network.phone.install",
+                                    "Turn the machine on or off, see its temperature and water, and control this screen. Scan, then install it as an app. It needs the internet; without it, open this address at home:")
+                                : TranslationManager.translate("settings.network.phone.description",
                                 "Scan with a phone on the same Wi-Fi to turn the machine on or off, see its temperature and water, and control this screen. If the phone warns that the connection is not private, tap Advanced, then Proceed.")
                             color: Theme.textSecondaryColor
                             font.pixelSize: Theme.labelFont.pixelSize

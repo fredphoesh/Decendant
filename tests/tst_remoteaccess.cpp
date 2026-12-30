@@ -1183,6 +1183,24 @@ private slots:
         const QByteArray cookie = admittedCookie(r);
         QVERIFY(!cookie.isEmpty());
         QVERIFY(host.admissions.contains(QString::fromLatin1(cookie)));
+
+        // Decendant: the phone page entry, by a browser that is already admitted.
+        const QByteArray phoneEntry = "/web/" + network.remoteWebToken().toUtf8() + RemoteWebRoute::kPhoneEntryQuery;
+        const Resp again = fetch(port, webGet(phoneEntry, cookie));
+        QCOMPARE_STATUS(again, 303);
+        QVERIFY(again.headers.contains("\r\nLocation: /phone\r\n"));
+        QCOMPARE(admittedCookie(again), cookie);
+        QCOMPARE(host.admissions.size(), qsizetype(1));
+        QVERIFY(fetch(port, webGet("/web/" + network.remoteWebToken().toUtf8() + "?to=//evil.example"))
+                    .headers.contains("\r\nLocation: /\r\n"));
+    }
+
+    void phoneTokenGoesOnlyToAppleManifests()
+    {
+        const QString chrome = QStringLiteral("Mozilla/5.0 (Linux; Android 10; K) Chrome/140.0 Mobile Safari/537.36");
+        const QString iphone = QStringLiteral("Mozilla/5.0 (iPhone; CPU iPhone OS 26_0 like Mac OS X) Safari/604.1");
+        QCOMPARE(RemoteWebRoute::phoneStartUrl(chrome, "abc"), QStringLiteral("/phone"));
+        QCOMPARE(RemoteWebRoute::phoneStartUrl(iphone, "abc"), QStringLiteral("/web/abc?to=phone"));
     }
 
     void tokensOpenOnlyTheirOwnRoute()
@@ -1432,6 +1450,9 @@ private slots:
         QTest::newRow("power wake") << "/api/power/wake" << true;
         QTest::newRow("power sleep") << "/api/power/sleep" << true;
         QTest::newRow("power status alias") << "/api/power" << false;
+        QTest::newRow("phone page") << "/phone" << true;
+        QTest::newRow("phone screen") << "/api/phone/screen?width=800" << true;
+        QTest::newRow("unlisted phone path") << "/api/phone/other" << false;
         QTest::newRow("unlisted power path") << "/api/power/reboot" << false;
         QTest::newRow("no Pocket-specific API") << "/api/pocket/status" << false;
         QTest::newRow("Home Automation state") << "/api/state" << false;

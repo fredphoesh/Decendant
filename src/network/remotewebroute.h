@@ -19,6 +19,8 @@ inline constexpr char kAdmissionCookie[] = "__Host-decenza_remote";
 inline constexpr char kEntryPrefix[] = "/web/";
 // The same as an authenticator session (ShotServer).
 inline constexpr int kAdmissionLifetimeDays = 90;
+// Decendant: added to the safe URL, opens the phone page instead of the web interface.
+inline constexpr char kPhoneEntryQuery[] = "?to=phone";
 
 inline QString pathOnly(const QString& rawPath)
 {
@@ -47,6 +49,10 @@ inline bool isAllowedPath(const QString& rawPath)
         // Pocket's home-screen widgets, admitted by the same safe URL.
         QLatin1String("/api/power/status"),
         QLatin1String("/api/power/wake"), QLatin1String("/api/power/sleep"),
+        // Decendant: the phone page.
+        QLatin1String("/phone"), QLatin1String("/phone.webmanifest"),
+        QLatin1String("/api/phone/status"), QLatin1String("/api/phone/screen"),
+        QLatin1String("/api/phone/touch"),
     };
     for (const QLatin1String& candidate : exact) {
         if (path == candidate)
@@ -77,6 +83,31 @@ inline QString admissionId(const QByteArray& headerBlock)
             return cookie.mid(name.size());
     }
     return QString();
+}
+
+inline QByteArray admissionCookieHeader(const QString& admission)
+{
+    return "Set-Cookie: " + QByteArray(kAdmissionCookie) + '=' + admission.toLatin1()
+        + "; Max-Age=" + QByteArray::number(kAdmissionLifetimeDays * 24 * 60 * 60)
+        + "; Path=/; Secure; HttpOnly; SameSite=Lax\r\n";
+}
+
+// Two fixed pages, never a page the URL names: that would be an open redirect.
+inline QByteArray entryDestination(const QString& entryPath)
+{
+    return entryPath.endsWith(QLatin1String(kPhoneEntryQuery)) ? "/phone" : "/";
+}
+
+// Where the installed phone page starts. On Apple devices an installed page has its own cookies,
+// so it must bring the token. Elsewhere it keeps the browser's, and the token stays out of the
+// manifest, which Chrome sends to Google to build the app.
+inline QString phoneStartUrl(const QString& userAgent, const QString& token)
+{
+    const bool apple = userAgent.contains(QLatin1String("iPhone")) || userAgent.contains(QLatin1String("iPad"))
+                       || userAgent.contains(QLatin1String("Macintosh"));
+    return apple && !token.isEmpty()
+        ? QLatin1String(kEntryPrefix) + token + QLatin1String(kPhoneEntryQuery)
+        : QStringLiteral("/phone");
 }
 
 } // namespace RemoteWebRoute

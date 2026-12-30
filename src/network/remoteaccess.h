@@ -141,7 +141,8 @@ private:
     // An admitted browser's next request, still unread in the socket, goes to
     // the RemoteWebHost whole. True when the socket was handed over.
     bool tryHandOffWebConnection(QTcpSocket* socket);
-    void routeWebEntry(QTcpSocket* socket, const QString& method, const QByteArray& headerBlock);
+    void routeWebEntry(QTcpSocket* socket, const QString& method, const QString& path,
+                       const QByteArray& headerBlock);
     void endWebSessions();
     void endRoutesTurnedOff();
 

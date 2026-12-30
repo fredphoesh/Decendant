@@ -1808,13 +1808,15 @@ jobs:
           printf 'firstRunComplete=true\n\n[developer]\nsimulationMode=true\n\n[visualizer]\nshowAfterShot=false\n\n[dye]\ngrinderSetting=12\n' > ~/.config/DecentEspresso/Decenza.conf
           DECENZA_LAB_SCREENSHOT="$PWD/labshots" timeout 300 \
             xvfb-run -a -s "-screen 0 2000x1200x24" build/bin/Decenza > labshots/run.log 2>&1 || true
-          # The phone page, driven in Chrome against the simulated machine; the tap opens Profiles.
-          printf '\n[shotServer]\nenabled=true\n' >> ~/.config/DecentEspresso/Decenza.conf
+          # The phone page, driven in Chrome against the simulated machine; the tap opens Settings.
+          printf '\n[shotServer]\nenabled=true\nremoteWebEnabled=true\nremoteWebToken=labtokenlabtokenlabtok\n\n[mcp]\nenabled=true\nremoteEnabled=true\nremoteMode=custom\n' >> ~/.config/DecentEspresso/Decenza.conf
           pip install -q --break-system-packages playwright || pip install -q playwright
           (timeout 150 xvfb-run -a -s "-screen 0 2000x1200x24" build/bin/Decenza > labshots/phone-app.log 2>&1 || true) &
           for i in $(seq 40); do curl -skfL -o /dev/null http://127.0.0.1:8888/phone && break; sleep 1; done
           sleep 15
           timeout 100 python3 tools/lab/phone_page_check.py http://127.0.0.1:8888 labshots 0.117,0.945 0.25,0.85,0.25 2>&1 | tee labshots/phone.log || true
+          # And through the safe-URL listener that Tailscale feeds: can Chrome install it?
+          timeout 60 python3 tools/lab/phone_install_check.py http://localhost:8890 labtokenlabtokenlabtok labshots 2>&1 | tee -a labshots/phone.log || true
           pkill Decenza || true
           cd labshots
           git init -q && git add -A

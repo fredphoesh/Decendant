@@ -830,7 +830,7 @@ void RemoteAccess::routeRequest(QTcpSocket* socket, const QString& method,
     }
 
     if (webEntry) {
-        routeWebEntry(socket, method, headerBlock);
+        routeWebEntry(socket, method, path, headerBlock);
         return;
     }
 
@@ -940,15 +940,18 @@ bool RemoteAccess::tryHandOffWebConnection(QTcpSocket* socket)
 }
 
 void RemoteAccess::routeWebEntry(QTcpSocket* socket, const QString& method,
-                                 const QByteArray& headerBlock)
+                                 const QString& path, const QByteArray& headerBlock)
 {
     if (method != QStringLiteral("GET") || !m_webHost || !m_webHost->remoteWebServing()) {
         // HEAD is the reachability probe: answered, but nobody is admitted.
         sendBare404(socket);
         return;
     }
-    const QString admission = m_webHost->createRemoteWebAdmission(
-        WebRequestGuard::headerValue(headerBlock, "User-Agent"));
+    // An installed page may start here every time: keep the admission it already holds.
+    QString admission = RemoteWebRoute::admissionId(headerBlock);
+    if (!m_webHost->remoteWebAdmissionValid(admission))
+        admission = m_webHost->createRemoteWebAdmission(
+            WebRequestGuard::headerValue(headerBlock, "User-Agent"));
     if (admission.isEmpty()) {
         sendBare404(socket);
         return;
@@ -956,10 +959,8 @@ void RemoteAccess::routeWebEntry(QTcpSocket* socket, const QString& method,
     // Off the token URL at once, so it stays out of history and Referer.
     const QByteArray response =
         "HTTP/1.1 303 See Other\r\n"
-        "Location: /\r\n"
-        "Set-Cookie: " + QByteArray(RemoteWebRoute::kAdmissionCookie) + '=' + admission.toLatin1()
-        + "; Max-Age=" + QByteArray::number(RemoteWebRoute::kAdmissionLifetimeDays * 24 * 60 * 60)
-        + "; Path=/; Secure; HttpOnly; SameSite=Lax\r\n"
+        "Location: " + RemoteWebRoute::entryDestination(path) + "\r\n"
+        + RemoteWebRoute::admissionCookieHeader(admission) +
         "Cache-Control: no-store\r\n"
         "Referrer-Policy: no-referrer\r\n"
         "Content-Length: 0\r\n\r\n";

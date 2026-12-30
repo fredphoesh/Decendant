@@ -17,6 +17,8 @@ inline QString iconResource(const QString& routePath)
         return QStringLiteral(":/apple-touch-icon.png");
     if (routePath == QLatin1String("/android-icon-192.png"))
         return QStringLiteral(":/android-icon-192.png");
+    if (routePath == QLatin1String("/phone-icon-512.png"))
+        return QStringLiteral(":/phone-icon-512.png");
     return QString();
 }
 

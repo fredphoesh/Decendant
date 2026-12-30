@@ -1,5 +1,6 @@
 #include "core/diagnosticlogging.h"
 #include "shotserver.h"
+#include "remotewebroute.h"
 #include "core/appsettings.h"
 #include "webtemplates/auth_page.h"
 #include "shotserver_webroute.h"
@@ -377,6 +378,17 @@ QString ShotServer::createSession(SessionTable& table, const char* settingsKey,
 
     saveSessions(table, settingsKey);
     return token;
+}
+
+QByteArray ShotServer::renewRemoteWebAdmission(const QByteArray& request)
+{
+    const QString admission = RemoteWebRoute::admissionId(request.left(request.indexOf("\r\n\r\n")));
+    const auto it = m_remoteWebSessions.find(hashToken(admission));
+    if (it == m_remoteWebSessions.end())
+        return QByteArray();
+    it->expiry = QDateTime::currentDateTimeUtc().addDays(RemoteWebRoute::kAdmissionLifetimeDays);
+    saveSessions(m_remoteWebSessions, kRemoteWebSessionsKey);
+    return RemoteWebRoute::admissionCookieHeader(admission);
 }
 
 bool ShotServer::hasStoredTotpSecret() const

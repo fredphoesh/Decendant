@@ -9,6 +9,7 @@
 #include "remotesessionserver.h"
 #include "shotuploads.h"
 #include "webrequestguard.h"
+#include "remotewebroute.h"
 #include "visualizeruploader.h"
 #include "relayclient.h"
 #include "webtemplates/phone_page.h"
@@ -2311,13 +2312,22 @@ void ShotServer::handlePhone(QTcpSocket* socket, const QString& method, const QU
 {
     const QString route = url.path();
     const bool isTouch = route == QLatin1String("/api/phone/touch");
+    const bool remote = m_remoteWebClients.contains(socket);
     const QString allowed = isTouch ? QStringLiteral("POST") : QStringLiteral("GET");
     if (method != allowed) {
         sendResponse(socket, 405, "text/plain", "Use " + allowed.toUtf8(), "Allow: " + allowed.toUtf8() + "\r\n");
     } else if (route == QLatin1String("/phone")) {
-        sendResponse(socket, 200, "text/html; charset=utf-8", WEB_PHONE_PAGE, "Cache-Control: no-store\r\n");
+        sendResponse(socket, 200, "text/html; charset=utf-8", WEB_PHONE_PAGE,
+                     (remote ? renewRemoteWebAdmission(request) : QByteArray()) + "Cache-Control: no-store\r\n");
     } else if (route == QLatin1String("/phone.webmanifest")) {
-        sendResponse(socket, 200, "application/manifest+json", WEB_PHONE_MANIFEST);
+        const QString start = remote && m_settings
+            ? RemoteWebRoute::phoneStartUrl(WebRequestGuard::headerValue(request.left(request.indexOf("\r\n\r\n")), "User-Agent"),
+                                            m_settings->network()->remoteWebToken())
+            : QStringLiteral("/phone");
+        sendResponse(socket, 200, "application/manifest+json",
+                     QByteArray(WEB_PHONE_MANIFEST).replace("%START%", start.toUtf8()), "Cache-Control: no-store\r\n");
+    } else if (route == QLatin1String("/api/phone/status")) {
+        handlePocketStatus(socket);
     } else if (route == QLatin1String("/api/phone/screen") && m_phoneGrab) {
         const QPointer<ShotServer> self(this);
         const QPointer<QTcpSocket> guard(socket);

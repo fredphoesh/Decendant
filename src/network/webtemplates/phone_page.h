@@ -44,6 +44,8 @@ h1{font-size:26px;font-weight:600}
 #power:disabled{opacity:.4;cursor:default}
 #power svg{width:28%;height:28%}
 #note{min-height:22px;font-size:16px;color:#ffb000;text-align:center}
+#install{height:44px;padding:0 22px;border-radius:22px;background:#33334d;font-size:17px;flex:none}
+#install[hidden]{display:none}
 #remote{height:60px;border-radius:18px;background:#4d86f7;font-size:20px;font-weight:600;flex:none}
 #remote:disabled{opacity:.4}
 #mirror{display:none;position:fixed;inset:0;background:#0b0b14;flex-direction:column}
@@ -83,6 +85,7 @@ body.mirror #app{display:none}body.mirror #mirror{display:flex}
       <span id="powerText">Turn on</span>
     </button>
     <div id="note" role="status"></div>
+    <button id="install" hidden>Install as an app</button>
   </div>
   <button id="remote" disabled>Remote control</button>
 </main>
@@ -94,6 +97,7 @@ body.mirror #app{display:none}body.mirror #mirror{display:flex}
 <script>
 const $ = id => document.getElementById(id);
 const FLOWING = ['Preinfusion', 'Pouring', 'Steaming', 'HotWater', 'Flushing', 'EspressoPreheating'];
+const away = location.hostname.endsWith('.ts.net');
 let status = null, wanted = null, wantedSince = 0, failures = 0, sawCold = false, audio = null;
 
 function get(url, options, ms) {
@@ -121,7 +125,7 @@ function show() {
   $('power').className = wanted !== null ? 'busy' : awake ? 'on' : '';
   $('powerText').textContent = wanted === true ? 'Turning on…' : wanted === false ? 'Turning off…' : awake ? 'Turn off' : 'Turn on';
   $('remote').disabled = !reach;
-  if (!reach && failures) $('note').textContent = 'Check that Decendant is open on the tablet and both are on the same Wi-Fi.';
+  if (!reach && failures) $('note').textContent = 'Check that Decendant is open on the tablet and ' + (away ? 'it has internet.' : 'both are on the same Wi-Fi.');
   else if (wanted === null && $('note').textContent.startsWith('Check')) $('note').textContent = '';
   if (connected && awake && !status.isReady) sawCold = true;
   if (connected && !awake) sawCold = false;
@@ -138,7 +142,7 @@ function chime() {
 }
 async function poll() {
   if (!document.hidden) {
-    try { status = await (await get('/api/pocket/status', {}, 5000)).json(); failures = 0; }
+    try { status = await (await get('/api/phone/status', {}, 5000)).json(); failures = 0; }
     catch (e) { if (++failures > 1) status = null; }
     show();
   }
@@ -215,6 +219,11 @@ pic.addEventListener('pointerdown', e => { if (finger !== null) return; finger =
 pic.addEventListener('pointermove', e => { if (e.pointerId === finger) touch(1, e); });
 ['pointerup', 'pointercancel'].forEach(n => pic.addEventListener(n, e => { if (e.pointerId === finger) { finger = null; touch(2, e); } }));
 pic.addEventListener('contextmenu', e => e.preventDefault());
+// Chrome offers this only where the page can really be installed; elsewhere the button stays away.
+let offer = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); offer = e; $('install').hidden = false; });
+addEventListener('appinstalled', () => { $('install').hidden = true; });
+$('install').onclick = async () => { $('install').hidden = true; if (offer) { offer.prompt(); offer = null; } };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { failures = 0; } });
 poll();
 </script>
@@ -222,6 +231,8 @@ poll();
 </html>
 )HTML";
 
-inline constexpr const char* WEB_PHONE_MANIFEST = R"JSON({"name":"Decendant","short_name":"Decendant","start_url":"/phone",
+inline constexpr const char* WEB_PHONE_MANIFEST = R"JSON({"name":"Decendant","short_name":"Decendant","id":"/phone","start_url":"%START%",
 "scope":"/","display":"standalone","background_color":"#17172a","theme_color":"#17172a",
-"icons":[{"src":"/android-icon-192.png","sizes":"192x192","type":"image/png"}]})JSON";
+"icons":[{"src":"/android-icon-192.png","sizes":"192x192","type":"image/png"},
+{"src":"/phone-icon-512.png","sizes":"512x512","type":"image/png"},
+{"src":"/phone-icon-512.png","sizes":"512x512","type":"image/png","purpose":"maskable"}]})JSON";
