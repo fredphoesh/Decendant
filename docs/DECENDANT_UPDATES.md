@@ -46,11 +46,12 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
 | Home controls | `LabAppControls.qml` | Dot, power, settings at the bottom left, floppy disk at the end of that line; not in the top bar |
 | Copy button | `localclipboard.cpp` | Plain Windows clipboard, "Copied" only when it worked. The Windows build presses it and checks ("COPY OK") |
 | Row icons | `ShotHistoryPage.qml`, `AutoFavoritesPage.qml` | Chef's hat for a recipe shot, compass for the rest |
+| Phone page | `phone_page.h`, `phonescreen.cpp`, `handlePhone` in `shotserver.cpp` | Replaces the Pocket app, home Wi-Fi only: `/phone` shows on/off, temperature, water and a connection light, plus the tablet's own screen to tap. QR code under Settings > Connections > Network. It uses the tablet's own certificate, so a browser warns once in a while; plain http was not chosen because that weakens the original security. The Linux run drives it in Chrome (`tools/lab/phone_page_check.py`, pictures `4*-phone-*`) |
 | Presets row | `LabHome.qml` | Centred under the button it belongs to |
 | AI flavour advice | `shotsummarizer.cpp`, `profile_knowledge.json` (`summary`) | Two routes, subtle and really different; the AI sees what each profile tastes like |
 | Name and identity | installer, Android manifest, icons | "Decendant", publisher SnapTo, own install identity, own logo. Official strings are renamed in one place, `TranslationCatalog::resolve`; folders keep the old name on purpose |
 
-Removed on purpose, do not bring back: Shot Map, Pocket / remote-access relay, crash reports to
+Removed on purpose, do not bring back: Shot Map, the Pocket app's relay through Decenza's server, crash reports to
 Decenza, translation downloads (languages ship inside the app), `RecipeField.qml`,
 `BottomBarSubtitle.qml`, `ShotResultsCard.qml`, the barista field (names on old shots stay stored,
 hidden, and new shots get none), and the milk weigh button on Shot Review.
