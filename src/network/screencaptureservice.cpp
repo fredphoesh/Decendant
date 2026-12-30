@@ -206,5 +206,9 @@ void ScreenCaptureService::sendTouch(QQuickWindow* window, int touchType, QPoint
                                    ? Qt::NoButton : Qt::LeftButton;
 
     QMouseEvent mouseEvent(eventType, localPos, globalPos, button, buttons, Qt::NoModifier);
+    // Flickable works out its drag from event times; without one Qt 6.12 never scrolls.
+    QElapsedTimer clock;
+    clock.start();
+    mouseEvent.setTimestamp(static_cast<quint64>(clock.msecsSinceReference()));
     QGuiApplication::sendEvent(window, &mouseEvent);
 }
