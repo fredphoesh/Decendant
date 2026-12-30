@@ -2116,7 +2116,7 @@ Item {
                         Text {
                             Layout.fillWidth: true
                             text: TranslationManager.translate("settings.network.phone.description",
-                                "Scan with a phone on the same Wi-Fi to turn the machine on or off, see its temperature and water, and control this screen.")
+                                "Scan with a phone on the same Wi-Fi to turn the machine on or off, see its temperature and water, and control this screen. If the phone warns that the connection is not private, tap Advanced, then Proceed.")
                             color: Theme.textSecondaryColor
                             font.pixelSize: Theme.labelFont.pixelSize
                             wrapMode: Text.WordWrap
