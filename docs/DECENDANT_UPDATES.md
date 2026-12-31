@@ -77,8 +77,14 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    flow, 5 to 35 g in the cup) was lower in the second shot in 8 of 10, mean -17% (95% range -6 to -26), about 5 s
    faster to 41 g (that figure alone is not certain). 7 back-to-back pairs later in the day: no consistent direction
    (mean 0%, single pairs -20 to +24%). Water starts cooler in the first shot (mean 2.6 C at 5 s), but how cool did
-   not predict the size of the drop. So: a real tendency, too variable to correct for. Proposed to him, not decided:
-   the app does not suggest a grind change from the first shot of the day alone.
+   not predict the size of the drop. So: a real tendency, too variable to correct for. AGREED by Mark
+   for the next build (3721), NOT coded yet: after the first shot of the day, when it came out only a little too fine
+   (`grindCall` "tooFine", `grindCallSteps` 1, not a rescue, choke or cut-short shot), the verdict says it is a
+   little slow, which is common for the first shot of the day, and to keep the grind; NEXT GRIND does not move. His
+   condition: only when the next shot follows quite soon, so NEXT GRIND holds for about 30 minutes after that shot
+   and then gives its normal suggestion. Much too fine, or too coarse, keeps the normal advice at once. Nothing shows
+   before a shot. Places: verdict in `ShotAnalysis::analyzeShot`, NEXT GRIND in `grindSuggestionFor` (`judge`),
+   and the AI's `shot.grindDiagnosis`, so all three agree.
 2. After an in-app update the tablet stays on its home screen instead of reopening Decendant (30 and
    31 Dec 2026). The code is intact; it needs Android's "Display over other apps" for Decendant, and he has
    not yet said whether that is on. The app asks for it once only and shows its state nowhere: a permanent
