@@ -621,7 +621,7 @@ jobs:
           fi
           APKSIGNER=$(find "$ANDROID_SDK_ROOT/build-tools" -name apksigner -not -name "*.bat" -type f | sort -V | tail -1)
           "$APKSIGNER" verify --print-certs "${SIGNED[0]}"
-          APK="$(dirname "${SIGNED[0]}")/Decenza_${VERSION}.apk"
+          APK="$(dirname "${SIGNED[0]}")/Decendant_${VERSION}.apk"
           cp "${SIGNED[0]}" "$APK"
           echo "apk_path=$APK" >> "$GITHUB_OUTPUT"
 
@@ -673,6 +673,8 @@ jobs:
           # Upload APK
           if [ -n "$APK" ] && [ -f "$APK" ]; then
             gh release upload "$TAG" "$APK" --clobber
+            # The updater installs the first .apk listed, so the file under its old name must go.
+            gh release delete-asset "$TAG" "Decenza_${VERSION}.apk" --yes 2>/dev/null || echo "No file under the old name"
           fi
 
       - name: Inject build number into release notes
@@ -1687,7 +1689,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           VERSION=${{ steps.version.outputs.version }}
-          INSTALLER="installer/Output/Decenza_v${VERSION}_winx64_installer.exe"
+          INSTALLER="installer/Output/Decendant_v${VERSION}_winx64_installer.exe"
 
           # Find the release (by tag or latest)
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
@@ -1701,6 +1703,7 @@ jobs:
             gh release create "$TAG" --title "Decendant $TAG" --generate-notes
           fi
           gh release upload "$TAG" "$INSTALLER" --clobber
+          gh release delete-asset "$TAG" "Decenza_v${VERSION}_winx64_installer.exe" --yes 2>/dev/null || echo "No file under the old name"
 
   build-linux:
     needs: plan

@@ -60,7 +60,7 @@ DisableProgramGroupPage=yes
 
 ; Output settings
 OutputDir=Output
-OutputBaseFilename={#TargetName}_v{#VersionNumber}_win{#TargetArch}_installer
+OutputBaseFilename=Decendant_v{#VersionNumber}_win{#TargetArch}_installer
 Compression=lzma2
 SolidCompression=yes
 LZMAUseSeparateProcess=yes

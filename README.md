@@ -14,8 +14,6 @@ to compare shots and choose your next grind.
 | **Windows** | [Download the latest version](https://github.com/fredphoesh/Decenza-Lab/releases/latest) and choose the `.exe` file |
 | **Android phone widget** | [How to install it](docs/WIDGET.md) |
 
-The files are still named "Decenza", but they are Decendant.
-
 **Android:** open the downloaded file. If Android asks, allow your browser to install apps.
 
 **Windows:** if Windows shows a blue warning, click **More info**, then **Run anyway**.

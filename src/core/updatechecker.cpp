@@ -577,7 +577,7 @@ void UpdateChecker::startDownload()
         return;
     }
 
-    QString filename = QString("Decenza_%1.apk").arg(m_latestVersion);
+    QString filename = QString("Decendant_%1.apk").arg(m_latestVersion);
     QString fullPath = savePath + "/" + filename;
 
     m_downloadFile = new QFile(fullPath);
