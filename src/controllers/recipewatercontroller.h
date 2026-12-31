@@ -52,6 +52,8 @@ public:
     void recipeSetup(qint64 id, QJsonObject water, double targetG, bool targetEdited) {
         if (id <= 0 && m_state.setupRecipeId() <= 0) return;
         water = normalize(water);
+        // Decendant: water without a cup leaves the Hot Water page's own setting in charge.
+        if (water.value(QStringLiteral("vesselName")).toString().isEmpty()) water = {};
         m_state.setup(id, water, targetG, targetEdited);
         apply();
     }

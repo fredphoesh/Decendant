@@ -213,6 +213,10 @@ private slots:
         QVERIFY(Recipe::saveValidationPasses("Capp", "D-Flow", QString()));
         // Name + hot-water block, no profile: hot-water tea.
         QVERIFY(Recipe::saveValidationPasses("Earl Grey", QString(), water));
+        // The cup is optional; a broken amount is not.
+        QVERIFY(Recipe::saveValidationPasses("Latte", "D-Flow", "{\"hasWater\":true,\"order\":\"before\"}"));
+        QVERIFY(!Recipe::saveValidationPasses("Latte", "D-Flow",
+                                              "{\"hasWater\":true,\"amountMode\":\"fixed\",\"volume\":0}"));
         // No profile and no hot water: rejected on every surface.
         QVERIFY(!Recipe::saveValidationPasses("Broken", QString(), QString()));
         // hasWater:false does not excuse a missing profile; no name never passes.

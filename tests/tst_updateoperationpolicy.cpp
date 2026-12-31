@@ -15,6 +15,7 @@ private slots:
         QVERIFY(UpdateOperationPolicy::supported(QStringLiteral("startFirmware")));
         QVERIFY(UpdateOperationPolicy::supported(QStringLiteral("downloadAndInstall")));
         QVERIFY(UpdateOperationPolicy::supported(QStringLiteral("installLocalApk")));
+        QVERIFY(UpdateOperationPolicy::supported(QStringLiteral("requestReopenPermission")));
         QVERIFY(!UpdateOperationPolicy::supported(QStringLiteral("fetchUrl")));
         QVERIFY(!UpdateOperationPolicy::supported(QStringLiteral("writeFile")));
         QVERIFY(!UpdateOperationPolicy::supported(QStringLiteral("")));

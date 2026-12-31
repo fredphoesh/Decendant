@@ -31,7 +31,8 @@ Item {
             canCheckForUpdates: false, checking: false, downloading: false, installing: false,
             downloadReady: false, updateAvailable: false, canDownloadUpdate: false,
             releaseNotes: "", latestVersion: "", latestVersionCode: 0, latestIsBeta: false,
-            downloadProgress: 0, errorMessage: ""
+            downloadProgress: 0, errorMessage: "",
+            reopenSupported: false, reopenAllowed: false
         }
         return Object.assign(defaults, updateTab.updateSnapshot.app || ({}))
     }
@@ -316,6 +317,44 @@ Item {
                         }
                     }
 
+                    // Android only lets an app reopen itself with "Appear on top" switched on for it.
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.scaled(8)
+                        visible: updateTab.app.reopenSupported === true
+
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: Theme.scaled(1)
+
+                            Tr {
+                                Layout.fillWidth: true
+                                key: "settings.update.reopen"
+                                fallback: "Reopen after an update"
+                                color: Theme.textColor
+                                font.pixelSize: Theme.scaled(13)
+                                wrapMode: Text.WordWrap
+                            }
+
+                            Text {
+                                Layout.fillWidth: true
+                                text: updateTab.app.reopenAllowed
+                                    ? TranslationManager.translate("settings.update.reopenOn", "On")
+                                    : TranslationManager.translate("settings.update.reopenOff", "Off. Tap Turn on, then switch on Appear on top for Decendant.")
+                                color: updateTab.app.reopenAllowed ? Theme.successColor : Theme.warningColor
+                                font.pixelSize: Theme.scaled(11)
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+
+                        AccessibleButton {
+                            visible: !updateTab.app.reopenAllowed
+                            enabled: UpdateService.ready && updateTab.updateRequestId === ""
+                            text: TranslationManager.translate("settings.update.reopenTurnOn", "Turn on")
+                            accessibleName: TranslationManager.translate("settings.update.reopen", "Reopen after an update")
+                            onClicked: updateTab.requestUpdate("requestReopenPermission")
+                        }
+                    }
 
                     // Divider
                     Rectangle {

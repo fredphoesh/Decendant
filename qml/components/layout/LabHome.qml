@@ -260,6 +260,8 @@ Rectangle {
         else if (step === "endBrowse") endBrowse()
         else if (step === "openHistory") AppShell.shotHistoryRequested({})
         else if (step === "equipmentSettings") AppShell.settingsRequested("calibration")
+        else if (step === "aboutSettings") AppShell.settingsRequested("about")
+        else if (step === "newRecipe") AppShell.recipeWizardRequested("create", {})
         else if (step === "compareTwo" && shotIds.length > 1) {
             ComparisonService.setShots([Number(shotIds[1]), Number(shotIds[0])])
             AppShell.shotComparisonRequested()

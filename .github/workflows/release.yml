@@ -1814,7 +1814,7 @@ jobs:
           # The phone page, driven in Chrome against the simulated machine; the tap opens Settings.
           printf '\n[shotServer]\nenabled=true\nremoteWebEnabled=true\nremoteWebToken=labtokenlabtokenlabtok\n\n[mcp]\nenabled=true\nremoteEnabled=true\nremoteMode=custom\n' >> ~/.config/DecentEspresso/Decenza.conf
           pip install -q --break-system-packages playwright || pip install -q playwright
-          (timeout 150 xvfb-run -a -s "-screen 0 2000x1200x24" build/bin/Decenza > labshots/phone-app.log 2>&1 || true) &
+          (QT_SCALE_FACTOR=1.5 timeout 150 xvfb-run -a -s "-screen 0 2000x1200x24" build/bin/Decenza > labshots/phone-app.log 2>&1 || true) &
           for i in $(seq 40); do curl -skfL -o /dev/null http://127.0.0.1:8888/phone && break; sleep 1; done
           sleep 15
           timeout 100 python3 tools/lab/phone_page_check.py http://127.0.0.1:8888 labshots 0.117,0.945 0.25,0.85,0.25 2>&1 | tee labshots/phone.log || true

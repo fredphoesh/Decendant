@@ -75,6 +75,16 @@ with sync_playwright() as p:
         page.set_viewport_size({"width": 780, "height": 360})
         page.wait_for_timeout(800)
         page.screenshot(path=f"{out}/43-phone-mirror-sideways.png")
+        corner = page.evaluate("""() => {
+            const i = document.getElementById('screen'), c = document.createElement('canvas'), seen = new Set();
+            c.width = i.naturalWidth; c.height = i.naturalHeight;
+            const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+            const x = Math.floor(c.width * .7), y = Math.floor(c.height * .7);
+            const d = g.getImageData(x, y, c.width - x, c.height - y).data;
+            for (let n = 0; n < d.length; n += 4) seen.add(d[n] >> 4 << 8 | d[n + 1] >> 4 << 4 | d[n + 2] >> 4);
+            return {size: [c.width, c.height], colours: seen.size}; }""")
+        print("picture:", corner)
+        assert corner["colours"] > 5, "the app does not fill the picture"
         before = picture(page)
         assert before[0] == 200 and before[1] > 5000 and before[2] == [255, 216, 255], before[:3]
         for spot in sys.argv[3:]:

@@ -1169,7 +1169,7 @@ bool UpdateChecker::autoRelaunchSupported() const
 #ifdef Q_OS_ANDROID
     return true;
 #else
-    return false;
+    return qEnvironmentVariableIsSet("DECENZA_LAB_SCREENSHOT");  // for CI's picture of the row
 #endif
 }
 

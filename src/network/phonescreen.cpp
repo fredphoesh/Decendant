@@ -37,9 +37,11 @@ void PhoneScreen::grab(int width, const Reply& reply)
     if (m_grabbing)
         return;
 
-    const int pictureWidth = std::min(std::clamp(width, kMinWidth, kMaxWidth),
-                                      qRound(m_window->width() * m_window->effectiveDevicePixelRatio()));
-    const QSize size(pictureWidth, qRound(double(pictureWidth) * m_window->height() / m_window->width()));
+    // grabToImage() takes logical pixels: its image is the screen's pixel ratio times larger.
+    const double ratio = m_window->effectiveDevicePixelRatio();
+    const double pictureWidth = std::min(double(std::clamp(width, kMinWidth, kMaxWidth)),
+                                         m_window->width() * ratio) / ratio;
+    const QSize size(qRound(pictureWidth), qRound(pictureWidth * m_window->height() / m_window->width()));
     const QSharedPointer<QQuickItemGrabResult> result = m_window->contentItem()->grabToImage(size);
     if (!result) {
         finish({});
@@ -51,9 +53,11 @@ void PhoneScreen::grab(int width, const Reply& reply)
     // The connection holds the result until it is ready, as its owner must.
     connect(result.data(), &QQuickItemGrabResult::ready, this, [this, result, grabId]() {
         const QPointer<PhoneScreen> self(this);
-        QThreadPool::globalInstance()->start([self, grabId, image = result->image(), background = m_window->color()]() {
+        QThreadPool::globalInstance()->start([self, grabId, image = result->image(), background = m_window->color()]() mutable {
             QByteArray jpeg;
             if (!image.isNull()) {
+                // Left on, the ratio makes the painter below draw it that many times too small.
+                image.setDevicePixelRatio(1);
                 QImage flat(image.size(), QImage::Format_RGB32);
                 flat.fill(background);
                 QPainter(&flat).drawImage(0, 0, image);

@@ -59,8 +59,9 @@ body.mirror #app{display:none}body.mirror #mirror{display:flex}
 @media (orientation:landscape){
   #turn{display:none}
   #mirror{flex-direction:row}
-  #back{width:54px;height:auto;padding:0 0 0 env(safe-area-inset-left);order:-1}
-  #back span{display:inline-block;writing-mode:vertical-rl;transform:rotate(180deg)}
+  #back{width:calc(54px + env(safe-area-inset-left));height:auto;padding:0;order:-1;
+    display:flex;align-items:center;justify-content:center}
+  #back span{writing-mode:vertical-rl;transform:rotate(180deg);line-height:1;white-space:nowrap}
   #app{max-width:760px;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:auto auto 1fr auto;column-gap:24px;
     padding:12px calc(20px + env(safe-area-inset-right)) 12px calc(20px + env(safe-area-inset-left))}
   header{grid-column:1/3}

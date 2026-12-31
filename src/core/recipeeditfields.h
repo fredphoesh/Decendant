@@ -69,7 +69,7 @@ inline DrinkSequence drinkSequence(const QVariantMap& recipe)
 inline QString waterError(const QString& profileTitle, const QString& hotWaterJson)
 {
     return WaterAmount::definitionError(QJsonDocument::fromJson(hotWaterJson.toUtf8()).object(),
-                                        !profileTitle.trimmed().isEmpty());
+                                        !profileTitle.trimmed().isEmpty(), false);
 }
 
 inline bool saveValidationPasses(const QString& name, const QString& profileTitle,

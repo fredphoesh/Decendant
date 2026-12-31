@@ -245,17 +245,18 @@ private slots:
         QCOMPARE(f.water->historySnapshot().value("vesselName").toString(), QStringLiteral("Runtime cup"));
     }
 
-    void waterRuntimeRequiresAnExplicitVessel() {
+    void waterWithoutAVesselKeepsTheLiveSetting() {
         SequenceFixture f("after");
         const auto original = f.settings.brew()->selectedWaterVessel();
+        const int volume = f.settings.brew()->waterVolume();
         for (const auto& spec : {
                 QJsonObject{{"hasWater", true}, {"order", "after"}},
                 QJsonObject{{"hasWater", true}, {"volume", 100}, {"amountMode", "fixed"}},
                 QJsonObject{{"hasWater", true}, {"amountMode", "ratio"}, {"waterToEspressoRatio", 2.5}}}) {
             f.water->recipeSetup(1, spec, 40, false);
-            QVERIFY(!f.water->startError(false).isEmpty());
+            QCOMPARE(f.water->startError(false), QString());
             QCOMPARE(f.settings.brew()->selectedWaterVessel(), original);
-            QVERIFY(!f.device.startHotWater());
+            QCOMPARE(f.settings.brew()->waterVolume(), volume);
         }
         f.setupWater(40);
         QVERIFY(f.water->startError(false).isEmpty());

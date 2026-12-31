@@ -3504,7 +3504,23 @@ int main(int argc, char *argv[])
             QTimer::singleShot(230000, shotWindow, [grab]() { grab(QStringLiteral("21-compare-values-left.png")); });
             QTimer::singleShot(230500, shotWindow, [lab]() { lab(QStringLiteral("openHistory")); });
             QTimer::singleShot(234000, shotWindow, [grab]() { grab(QStringLiteral("28-history.png")); });
-            QTimer::singleShot(235000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(234500, shotWindow, [lab]() { lab(QStringLiteral("aboutSettings")); });
+            QTimer::singleShot(238500, shotWindow, [grab]() { grab(QStringLiteral("31-about.png")); });
+            // A recipe with hot water and no cup chosen can be saved.
+            QTimer::singleShot(239000, shotWindow, [lab]() { lab(QStringLiteral("newRecipe")); });
+            QTimer::singleShot(242000, shotWindow, [child, grab]() {
+                QObject* page = child("recipeWizardPage");
+                if (!page) { DIAG_WARN(APP, "LabTest") << "recipe page missing"; return; }
+                page->setProperty("fProfileTitle", QStringLiteral("Cremina 42g"));
+                QMetaObject::invokeMethod(page, "selectDrinkType", Q_ARG(QVariant, QStringLiteral("latte_hotwater")));
+                QMetaObject::invokeMethod(page, "_enterStep", Q_ARG(QVariant, QStringLiteral("summary")));
+                QTimer::singleShot(1500, page, [page, grab]() {
+                    DIAG_INFO(APP, "LabTest") << "recipe with water and no cup: canSave =" << page->property("canSave").toBool()
+                                              << "cup =" << page->property("fVesselName").toString();
+                    grab(QStringLiteral("32-recipe-no-cup.png"));
+                });
+            });
+            QTimer::singleShot(245000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

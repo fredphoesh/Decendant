@@ -49,6 +49,7 @@ NativeUpdateServiceSource::NativeUpdateServiceSource(
         connect(m_appUpdater, &UpdateChecker::latestIsBetaChanged, this, &NativeUpdateServiceSource::publish);
         connect(m_appUpdater, &UpdateChecker::downloadReadyChanged, this, &NativeUpdateServiceSource::publish);
         connect(m_appUpdater, &UpdateChecker::canDownloadUpdateChanged, this, &NativeUpdateServiceSource::publish);
+        connect(m_appUpdater, &UpdateChecker::autoRelaunchPermissionGrantedChanged, this, &NativeUpdateServiceSource::publish);
         connect(m_appUpdater, &QObject::destroyed, this, [this] { m_appUpdater = nullptr; publish(); });
     }
     connect(&m_firmwareUpdater, &FirmwareUpdater::stateChanged, this, &NativeUpdateServiceSource::publish);
@@ -106,6 +107,8 @@ QVariantMap NativeUpdateServiceSource::capture() const
             {QStringLiteral("latestIsBeta"), m_appUpdater->latestIsBeta()},
             {QStringLiteral("installing"), m_appUpdater->isInstalling()},
             {QStringLiteral("canInstallLocalApk"), m_appUpdater->canInstallLocalApk()},
+            {QStringLiteral("reopenSupported"), m_appUpdater->autoRelaunchSupported()},
+            {QStringLiteral("reopenAllowed"), m_appUpdater->autoRelaunchPermissionGranted()},
             {QStringLiteral("preparingLocalApk"), !m_apkRequest.isEmpty()}
         };
     }
@@ -233,6 +236,11 @@ void NativeUpdateServiceSource::execute(QString id, QString operation, QVariantM
     } else if (operation == QLatin1String("dismissAppUpdate")) {
         if (!m_appUpdater) { finish(id, operation, false, {}, QStringLiteral("unavailable")); return; }
         m_appUpdater->dismissUpdate();
+    } else if (operation == QLatin1String("requestReopenPermission")) {
+        if (!m_appUpdater || !m_appUpdater->autoRelaunchSupported()) {
+            finish(id, operation, false, {}, QStringLiteral("unsupportedPlatform")); return;
+        }
+        m_appUpdater->requestAutoRelaunchPermission();
     } else if (operation == QLatin1String("checkFirmware")) {
         const auto state = m_firmwareUpdater.state();
         if (state == FirmwareUpdater::State::Checking || state == FirmwareUpdater::State::Downloading
