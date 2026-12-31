@@ -6,7 +6,7 @@ A modern Qt/QML controller application for the Decent DE1 espresso machine with 
 ![Qt](https://img.shields.io/badge/Qt-6.12-green)
 ![License](https://img.shields.io/badge/license-GPL--3.0-orange)
 
-**[Download a release](https://github.com/Kulitorum/Decenza/releases)** · **[User manual](https://github.com/Kulitorum/Decenza/wiki/Manual)**
+**[Download a release](https://github.com/Kulitorum/Decenza/releases)** · **[User manual](https://github.com/Kulitorum/Decenza/wiki/Manual)** · **[Phone widget](docs/WIDGET.md)**
 
 ## Features
 
