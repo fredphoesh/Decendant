@@ -79,13 +79,10 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    line in Settings > About was offered. If the permission is on and it still fails, look at
    `UpdateRelaunchReceiver.java`.
    31 Dec 2026: Mark found "Appear on top" was OFF for Decendant and has switched it on. The next update is the test.
-3. Recipe page (31 Dec 2026, his video): changing a recipe to a drink with hot water greys out Save until a
-   cup is chosen in the Hot water card. DECIDED by Mark: the cup must not be required; Save works without one.
-   The rule is `WaterAmount::definitionError(requireVessel)`, used by the page, storage, `recipeservicesource`
-   and the MCP recipe tool. Removing it there is not enough: `WaterAmount::plan()` also requires a vessel, and
-   `RecipeWaterState::startError()` would then refuse to start hot water while that recipe is active. A recipe
-   with water but no cup must leave the live hot water setting alone and never block it. A chosen cup keeps
-   working as now (choosing the recipe selects that water preset). Official Decenza 2.2.3 has the same rule.
+3. Recipe page: DONE in 3720. A recipe that gains milk or hot water starts with the steam preset and cup used last
+   (`lastUsedPreset()` in RecipeWizardPage.qml; Heater off is skipped, then the newest recipe naming one, then the
+   first preset). A cup is no longer required to save: `RecipeEditFields::waterError`, `recipeWaterError` in
+   recipestorage.cpp and `RecipeWaterController::recipeSetup` accept water without one and leave the live setting.
 4. "Support This Project" in Settings > About still shows the Decenza developers' donation codes; asked
    whether to remove it.
 5. Phone page, Remote control (31 Dec 2026): the app fills only a third to a half of the picture, with blank space

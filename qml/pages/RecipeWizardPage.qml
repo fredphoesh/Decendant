@@ -983,12 +983,37 @@ T.Page {
         _steamChoiceEdited = true
         _steamRemoved = !included
         fHasMilk = included
+        if (included && fPitcherName === "") {
+            const pitcher = lastUsedPreset(SteamService.state.steamPitcherPresets,
+                SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher), "steamJson", "pitcherName")
+            if (pitcher) selectPitcher(pitcher)
+        }
+    }
+
+    // Decendant: milk or hot water starts with the jug or cup used last. A milk-free recipe
+    // selects Heater off, so then the newest recipe naming one answers, then the first there is.
+    function lastUsedPreset(presets: var, selected: var, jsonKey: string, nameKey: string): var {
+        const usable = Array.from(presets || []).filter(p => p && p.disabled !== true && (p.name || "") !== "")
+        if (selected && selected.disabled !== true && (selected.name || "") !== "") return selected
+        for (const recipe of RecipeService.recipes) {
+            let name = ""
+            try { name = String(JSON.parse(recipe[jsonKey] || "{}")[nameKey] || "") } catch (e) { continue }
+            const match = name === "" ? undefined : usable.find(p => RecipeContext.presetNamed(p, name))
+            if (match) return match
+        }
+        return usable.length > 0 ? usable[0] : null
     }
 
     function setWaterIncluded(included) {
         _waterChoiceEdited = true
         _waterRemoved = !included
         fHasWater = included
+        if (included && fVesselName === "") {
+            const presets = RecipeContext.preferences.waterVesselPresets || []
+            const vessel = lastUsedPreset(presets, presets[RecipeContext.preferences.selectedWaterVessel],
+                                          "hotWaterJson", "vesselName")
+            if (vessel) selectVessel(vessel)
+        }
     }
 
     function selectDrinkType(type) {

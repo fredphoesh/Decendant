@@ -3506,7 +3506,7 @@ int main(int argc, char *argv[])
             QTimer::singleShot(234000, shotWindow, [grab]() { grab(QStringLiteral("28-history.png")); });
             QTimer::singleShot(234500, shotWindow, [lab]() { lab(QStringLiteral("aboutSettings")); });
             QTimer::singleShot(238500, shotWindow, [grab]() { grab(QStringLiteral("31-about.png")); });
-            // A recipe with hot water and no cup chosen can be saved.
+            // A new milk and hot water recipe starts with the last jug and cup, and saves.
             QTimer::singleShot(239000, shotWindow, [lab]() { lab(QStringLiteral("newRecipe")); });
             QTimer::singleShot(242000, shotWindow, [child, grab]() {
                 QObject* page = child("recipeWizardPage");
@@ -3515,15 +3515,16 @@ int main(int argc, char *argv[])
                 QMetaObject::invokeMethod(page, "selectDrinkType", Q_ARG(QVariant, QStringLiteral("latte_hotwater")));
                 QMetaObject::invokeMethod(page, "_enterStep", Q_ARG(QVariant, QStringLiteral("summary")));
                 QTimer::singleShot(1500, page, [page, grab]() {
-                    DIAG_INFO(APP, "LabTest") << "recipe with water and no cup: canSave =" << page->property("canSave").toBool()
-                                              << "cup =" << page->property("fVesselName").toString();
-                    grab(QStringLiteral("32-recipe-no-cup.png"));
+                    DIAG_INFO(APP, "LabTest") << "new recipe with milk and water: canSave =" << page->property("canSave").toBool()
+                                              << "cup =" << page->property("fVesselName").toString()
+                                              << "jug =" << page->property("fPitcherName").toString();
+                    grab(QStringLiteral("32-recipe-defaults.png"));
                     QMetaObject::invokeMethod(page, "save");
                 });
             });
             QTimer::singleShot(247000, shotWindow, [child, grab]() {
                 const QObject* page = child("recipeWizardPage");
-                DIAG_INFO(APP, "LabTest") << "recipe with water and no cup:" << (page ? "NOT SAVED" : "SAVED OK")
+                DIAG_INFO(APP, "LabTest") << "new recipe with milk and water:" << (page ? "NOT SAVED" : "SAVED OK")
                                           << (page ? page->property("errorMessage").toString() : QString());
                 grab(QStringLiteral("33-recipe-saved.png"));
             });
