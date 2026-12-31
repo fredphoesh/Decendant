@@ -79,9 +79,12 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    line in Settings > About was offered. If the permission is on and it still fails, look at
    `UpdateRelaunchReceiver.java`.
 3. Recipe page (31 Dec 2026, his video): changing a recipe to a drink with hot water greys out Save until a
-   cup is chosen in the Hot water card ("Choose a vessel for added water", `WaterAmount::definitionError`),
-   and nothing on screen says so; the details page even says "Everything here is optional". Offered: say it
-   beside Save and take him to the card. Official Decenza 2.2.3 has the same fault.
+   cup is chosen in the Hot water card. DECIDED by Mark: the cup must not be required; Save works without one.
+   The rule is `WaterAmount::definitionError(requireVessel)`, used by the page, storage, `recipeservicesource`
+   and the MCP recipe tool. Removing it there is not enough: `WaterAmount::plan()` also requires a vessel, and
+   `RecipeWaterState::startError()` would then refuse to start hot water while that recipe is active. A recipe
+   with water but no cup must leave the live hot water setting alone and never block it. A chosen cup keeps
+   working as now (choosing the recipe selects that water preset). Official Decenza 2.2.3 has the same rule.
 4. "Support This Project" in Settings > About still shows the Decenza developers' donation codes; asked
    whether to remove it.
 
