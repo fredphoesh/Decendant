@@ -78,20 +78,15 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    not yet said whether that is on. The app asks for it once only and shows its state nowhere: a permanent
    line in Settings > About was offered. If the permission is on and it still fails, look at
    `UpdateRelaunchReceiver.java`.
-   31 Dec 2026: Mark found "Appear on top" was OFF for Decendant and has switched it on. The next update is the test.
+   31 Dec 2026: Mark found "Appear on top" was OFF for Decendant and has switched it on. The next update is the test. Settings > About shows the state since 3720.
 3. Recipe page: DONE in 3720. A recipe that gains milk or hot water starts with the steam preset and cup used last
    (`lastUsedPreset()` in RecipeWizardPage.qml; Heater off is skipped, then the newest recipe naming one, then the
    first preset). A cup is no longer required to save: `RecipeEditFields::waterError`, `recipeWaterError` in
    recipestorage.cpp and `RecipeWaterController::recipeSetup` accept water without one and leave the live setting.
 4. "Support This Project" in Settings > About still shows the Decenza developers' donation codes; asked
    whether to remove it.
-5. Phone page, Remote control (31 Dec 2026): the app fills only a third to a half of the picture, with blank space
-   below and beside it, also with the phone sideways. CAUSE (reproduced with Qt 6.12): on a screen with device pixel
-   ratio above 1 `grabToImage()` returns an image that carries that ratio and is that many times larger than asked.
-   `PhoneScreen::grab()` paints it onto a plain image, so it is drawn at 1/ratio size in the top left corner.
-   Taps are placed by the full picture, so they land in the wrong spot too. Fix: `image.setDevicePixelRatio(1)`
-   before painting and divide the asked size by the ratio. Test with QT_SCALE_FACTOR=2 (CI ran at 1, so it passed).
-   Separate offer: turn the picture sideways when the phone is held upright.
+5. Phone page, Remote control: picture size and tap position fixed in 3720 (CI now runs it at pixel ratio 1.5).
+   Not built, offered only: turn the picture sideways when the phone is held upright.
 6. Release notes: Decendant is its own app now, so no "experimental redesign of Decenza" line in them.
 
 ## How to merge an update
