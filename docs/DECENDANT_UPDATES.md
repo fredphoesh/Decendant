@@ -78,6 +78,12 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    not yet said whether that is on. The app asks for it once only and shows its state nowhere: a permanent
    line in Settings > About was offered. If the permission is on and it still fails, look at
    `UpdateRelaunchReceiver.java`.
+3. Recipe page (31 Dec 2026, his video): changing a recipe to a drink with hot water greys out Save until a
+   cup is chosen in the Hot water card ("Choose a vessel for added water", `WaterAmount::definitionError`),
+   and nothing on screen says so; the details page even says "Everything here is optional". Offered: say it
+   beside Save and take him to the card. Official Decenza 2.2.3 has the same fault.
+4. "Support This Project" in Settings > About still shows the Decenza developers' donation codes; asked
+   whether to remove it.
 
 ## How to merge an update
 
