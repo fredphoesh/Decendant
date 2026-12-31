@@ -56,7 +56,10 @@ Tap the widget to turn the machine on or off. The picture changes a few seconds 
 | **No machine** | The tablet is reachable but is not connected to the DE1 |
 | **Scan again** | The link was replaced. Open Decendant Widget and scan the new code |
 
-## Using official Decenza instead
+## Using another app on the tablet
+
+The widget does not work with Decent's own DE1 app. It talks to the app on the tablet, not to the machine,
+and Decent's app does not have the link it needs.
 
 The widget uses the same Remote Web Access link as official Decenza 2.2.3, so it should work there too,
 but this has not been tested. Decenza has no Phone Page code: scan the **Remote Web Access** code, which
