@@ -1,6 +1,6 @@
 # Decendant
 
-An app for the Decent DE1 espresso machine, based on [Decenza](https://github.com/Kulitorum/Decenza).
+An app for the Decent DE1 espresso machine, based on the open-source app Decenza.
 It has a redesigned home screen, everything you need for the next shot in one place, and simpler ways
 to compare shots and choose your next grind.
 
@@ -36,9 +36,7 @@ because the DE1 should be connected to one app at a time.
 - **Phone widget:** turn the machine on or off from your Android phone's Home screen.
 - **No crash reports** are sent to anyone.
 
-Everything else comes from Decenza, including its profiles, recipes, stop-at-weight, AI advice and
-Visualizer uploads. The [Decenza manual](https://github.com/Kulitorum/Decenza/wiki/Manual) explains
-those, though some screens look different here.
+It also has profiles, recipes, stop-at-weight, AI advice and Visualizer uploads, all from Decenza.
 
 ## Screenshots
 
@@ -74,22 +72,16 @@ Without a scale, Decendant can estimate cup weight from the machine's flow.
 
 ## Problems and ideas
 
-Please [open an issue here](https://github.com/fredphoesh/Decenza-Lab/issues). Do not report Decendant
-problems to the Decenza team, because the cause may be something changed here.
+Please [open an issue here](https://github.com/fredphoesh/Decenza-Lab/issues), not with the Decenza team.
 
 If a scale will not connect, check that it is on, that Bluetooth is on, and that Decendant has Android's
 Location permission, which Android requires for finding Bluetooth devices.
 
 ## Credit
 
-Decendant exists because of **[Decenza](https://github.com/Kulitorum/Decenza)**, and most of the work in it
-is theirs. **Michael Holm** created Decenza and **Jeff Heller** has led its development since. If you find
-this app useful, please support them:
-
-- [Donate to Michael Holm via PayPal](https://www.paypal.com/donate/?business=QS7GZPKLQ8HNU&no_recurring=0&item_name=For+work+on+Decenza)
-- [Buy Jeff Heller a coffee](https://buymeacoffee.com/jeff.heller)
-
-Decendant is a separate project. It is not made, checked or supported by the Decenza team.
+Decendant is built on [Decenza](https://github.com/Kulitorum/Decenza), created by Michael Holm and led by
+Jeff Heller since. Most of the work in it is theirs. Decendant is a separate project, and the Decenza team
+does not make, check or support it.
 
 ## For developers
 
