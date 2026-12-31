@@ -1428,8 +1428,8 @@ private slots:
         });
     }
 
-    void enabledWaterRequiresAVesselOnEveryWrite() {
-        withRawDb(freshDbPath(), "water_required_vessel", [](QSqlDatabase& db) {
+    void enabledWaterSavesWithoutAVesselOnEveryWrite() {
+        withRawDb(freshDbPath(), "water_optional_vessel", [](QSqlDatabase& db) {
             QVERIFY(RecipeStorage::ensureTableStatic(db));
             Recipe recipe;
             recipe.name = "Explicit vessel";
@@ -1443,13 +1443,16 @@ private slots:
                 QStringLiteral(R"({"hasWater":true})"),
                 QStringLiteral(R"({"hasWater":true,"vesselName":" ","volume":100,"amountMode":"fixed"})"),
                 QStringLiteral(R"({"hasWater":true,"amountMode":"ratio","waterToEspressoRatio":2.5})")}) {
-                QVERIFY(!Recipe::saveValidationPasses(recipe.name, recipe.profileTitle, json));
-                QVERIFY(!RecipeStorage::updateRecipeFieldsStatic(db, id, {{"hotWaterJson", json}}));
-                QCOMPARE(RecipeStorage::loadRecipeStatic(db, id).hotWaterJson, recipe.hotWaterJson);
-                auto invalid = recipe;
-                invalid.hotWaterJson = json;
-                QVERIFY(RecipeStorage::insertRecipeStatic(db, invalid) < 0);
+                QVERIFY(Recipe::saveValidationPasses(recipe.name, recipe.profileTitle, json));
+                QVERIFY(RecipeStorage::updateRecipeFieldsStatic(db, id, {{"hotWaterJson", json}}));
+                QCOMPARE(RecipeStorage::loadRecipeStatic(db, id).hotWaterJson, json);
+                auto cupless = recipe;
+                cupless.hotWaterJson = json;
+                QVERIFY(RecipeStorage::insertRecipeStatic(db, cupless) > 0);
             }
+            // A broken amount is still refused, cup or no cup.
+            QVERIFY(!RecipeStorage::updateRecipeFieldsStatic(db, id,
+                {{"hotWaterJson", QStringLiteral(R"({"hasWater":true,"amountMode":"unknown"})")}}));
         });
     }
 

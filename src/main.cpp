@@ -3518,9 +3518,16 @@ int main(int argc, char *argv[])
                     DIAG_INFO(APP, "LabTest") << "recipe with water and no cup: canSave =" << page->property("canSave").toBool()
                                               << "cup =" << page->property("fVesselName").toString();
                     grab(QStringLiteral("32-recipe-no-cup.png"));
+                    QMetaObject::invokeMethod(page, "save");
                 });
             });
-            QTimer::singleShot(245000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(247000, shotWindow, [child, grab]() {
+                const QObject* page = child("recipeWizardPage");
+                DIAG_INFO(APP, "LabTest") << "recipe with water and no cup:" << (page ? "NOT SAVED" : "SAVED OK")
+                                          << (page ? page->property("errorMessage").toString() : QString());
+                grab(QStringLiteral("33-recipe-saved.png"));
+            });
+            QTimer::singleShot(248000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

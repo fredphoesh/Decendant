@@ -1062,8 +1062,10 @@ QString recipeWaterError(QSqlDatabase& db, const Recipe& recipe, WaterAmount::Va
 {
     const auto water = QJsonDocument::fromJson(recipe.hotWaterJson.toUtf8()).object();
     if (!water.value(QStringLiteral("hasWater")).toBool()) return {};
-    const auto spec = WaterAmount::parse(water, !recipe.profileTitle.trimmed().isEmpty(), true);
+    const auto spec = WaterAmount::parse(water, !recipe.profileTitle.trimmed().isEmpty());
     if (!spec.error.isEmpty()) return spec.error;
+    // Decendant: without a cup the recipe sets no water, so there is no amount to check.
+    if (spec.snapshot.value(QStringLiteral("vesselName")).toString().isEmpty()) return {};
     if (spec.kind == WaterAmount::Kind::LegacyPreset) return {};
     if (!spec.ratio()) return WaterAmount::resolve(spec, 0).error;
     const auto bag = recipe.bagId > 0 ? CoffeeBagStorage::loadBagStatic(db, recipe.bagId) : CoffeeBag();
