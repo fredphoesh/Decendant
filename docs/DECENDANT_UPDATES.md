@@ -78,6 +78,7 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    not yet said whether that is on. The app asks for it once only and shows its state nowhere: a permanent
    line in Settings > About was offered. If the permission is on and it still fails, look at
    `UpdateRelaunchReceiver.java`.
+   31 Dec 2026: Mark found "Appear on top" was OFF for Decendant and has switched it on. The next update is the test.
 3. Recipe page (31 Dec 2026, his video): changing a recipe to a drink with hot water greys out Save until a
    cup is chosen in the Hot water card. DECIDED by Mark: the cup must not be required; Save works without one.
    The rule is `WaterAmount::definitionError(requireVessel)`, used by the page, storage, `recipeservicesource`
@@ -87,6 +88,11 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    working as now (choosing the recipe selects that water preset). Official Decenza 2.2.3 has the same rule.
 4. "Support This Project" in Settings > About still shows the Decenza developers' donation codes; asked
    whether to remove it.
+5. Phone page, Remote control (31 Dec 2026): the tablet picture fills only a third of the phone. The phone is
+   upright and the picture is wide. `phone_page.h` asks for full screen + `screen.orientation.lock('landscape')`
+   and ignores a refusal. Offered: draw the picture turned sideways itself when the phone stays upright
+   (touch positions must be turned with it).
+6. Release notes: Decendant is its own app now, so no "experimental redesign of Decenza" line in them.
 
 ## How to merge an update
 
