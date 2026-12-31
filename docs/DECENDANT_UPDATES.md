@@ -88,10 +88,13 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    working as now (choosing the recipe selects that water preset). Official Decenza 2.2.3 has the same rule.
 4. "Support This Project" in Settings > About still shows the Decenza developers' donation codes; asked
    whether to remove it.
-5. Phone page, Remote control (31 Dec 2026): the tablet picture fills only a third of the phone. The phone is
-   upright and the picture is wide. `phone_page.h` asks for full screen + `screen.orientation.lock('landscape')`
-   and ignores a refusal. Offered: draw the picture turned sideways itself when the phone stays upright
-   (touch positions must be turned with it).
+5. Phone page, Remote control (31 Dec 2026): the app fills only a third to a half of the picture, with blank space
+   below and beside it, also with the phone sideways. CAUSE (reproduced with Qt 6.12): on a screen with device pixel
+   ratio above 1 `grabToImage()` returns an image that carries that ratio and is that many times larger than asked.
+   `PhoneScreen::grab()` paints it onto a plain image, so it is drawn at 1/ratio size in the top left corner.
+   Taps are placed by the full picture, so they land in the wrong spot too. Fix: `image.setDevicePixelRatio(1)`
+   before painting and divide the asked size by the ratio. Test with QT_SCALE_FACTOR=2 (CI ran at 1, so it passed).
+   Separate offer: turn the picture sideways when the phone is held upright.
 6. Release notes: Decendant is its own app now, so no "experimental redesign of Decenza" line in them.
 
 ## How to merge an update
