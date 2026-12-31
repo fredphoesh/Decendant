@@ -78,8 +78,8 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    not yet said whether that is on. The app asks for it once only and shows its state nowhere: a permanent
    line in Settings > About was offered. If the permission is on and it still fails, look at
    `UpdateRelaunchReceiver.java`.
-   31 Dec 2026: Mark found "Appear on top" was OFF for Decendant and has switched it on. The next update is the test. Settings > About shows the state since 3720.
-3. Recipe page: DONE in 3720. A recipe that gains milk or hot water starts with the steam preset and cup used last
+   31 Dec 2026: Mark found "Appear on top" was OFF for Decendant and has switched it on. DONE: it reopened by itself after updating to 3720. Settings > About shows the state.
+3. Recipe page: DONE in 3720, confirmed by Mark. A recipe that gains milk or hot water starts with the steam preset and cup used last
    (`lastUsedPreset()` in RecipeWizardPage.qml; Heater off is skipped, then the newest recipe naming one, then the
    first preset). A cup is no longer required to save: `RecipeEditFields::waterError`, `recipeWaterError` in
    recipestorage.cpp and `RecipeWaterController::recipeSetup` accept water without one and leave the live setting.
