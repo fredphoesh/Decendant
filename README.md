@@ -10,8 +10,8 @@ to compare shots and choose your next grind.
 
 | | |
 |---|---|
-| **Android tablet** | [Download the latest version](https://github.com/fredphoesh/Decenza-Lab/releases/latest) and choose the `.apk` file |
-| **Windows** | [Download the latest version](https://github.com/fredphoesh/Decenza-Lab/releases/latest) and choose the `.exe` file |
+| **Android tablet** | [Download the latest version](https://github.com/fredphoesh/Decendant/releases/latest) and choose the `.apk` file |
+| **Windows** | [Download the latest version](https://github.com/fredphoesh/Decendant/releases/latest) and choose the `.exe` file |
 | **Android phone widget** | [How to install it](docs/WIDGET.md) |
 
 **Android:** open the downloaded file. If Android asks, allow your browser to install apps.
@@ -70,7 +70,7 @@ Without a scale, Decendant can estimate cup weight from the machine's flow.
 
 ## Problems and ideas
 
-Please [open an issue here](https://github.com/fredphoesh/Decenza-Lab/issues), not with the Decenza team.
+Please [open an issue here](https://github.com/fredphoesh/Decendant/issues), not with the Decenza team.
 
 If a scale will not connect, check that it is on, that Bluetooth is on, and that Decendant has Android's
 Location permission, which Android requires for finding Bluetooth devices.

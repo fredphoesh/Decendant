@@ -11,6 +11,10 @@ Decendant differs from official Decenza, what Mark decided, and how updates are 
   `git merge-tree --write-tree --merge-base=<last official commit> main <new official tag>`.
 - Before that, Decendant was built on `99d06f9d6` (between 2.2.1 and 2.2.2).
 
+- The GitHub project was renamed from `Decenza-Lab` to `Decendant` on 31 Dec 2026. GitHub forwards the
+  old name; never create a new project called Decenza-Lab, or old links and app updates break. Copies of
+  the app up to build 3719 still look for updates at the old name.
+
 ## Who and how
 
 - Mark is not a coder. British English, plain words, short answers. Answer questions first.

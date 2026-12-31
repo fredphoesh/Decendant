@@ -30,7 +30,7 @@ If the text beside the **Phone Page** code already says "Scan, then install it a
 
 ## Part 2: on the phone
 
-1. Download **[Decendant Widget](https://github.com/fredphoesh/Decenza-Lab/raw/downloads/Decendant-Widget.apk)**
+1. Download **[Decendant Widget](https://github.com/fredphoesh/Decendant/raw/downloads/Decendant-Widget.apk)**
    and open the file. If Android asks, allow your browser to install apps.
 2. Open **Decendant Widget** and tap **Scan the code**. Allow the camera.
 3. On the tablet, go to **Settings > Connections** and point the phone at the **Phone Page** code.

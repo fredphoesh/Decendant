@@ -42,7 +42,7 @@ static bool isStorePackage();
 #include <QAtomicInt>
 #include <QThread>
 
-const QString UpdateChecker::GITHUB_REPO = "fredphoesh/Decenza-Lab";
+const QString UpdateChecker::GITHUB_REPO = "fredphoesh/Decendant";
 
 // Bumped by startDownload() once a new file is open. File scope so the remove
 // threads read it without capturing `this`.
