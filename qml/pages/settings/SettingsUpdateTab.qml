@@ -128,7 +128,7 @@ Item {
             searchId: "checkUpdates"
             title: TranslationManager.translate("settings.update.currentversion", "Current Version")
             description: TranslationManager.translate("settings.search.checkUpdatesDesc", "Auto-check and download app updates")
-            keywords: ["update", "version", "download", "beta", "release", "donate", "paypal", "support", "money", "tip"]
+            keywords: ["update", "version", "download", "beta", "release"]
             showHeader: false
             fillContent: true
             Layout.fillWidth: false
@@ -363,16 +363,6 @@ Item {
                         color: Theme.borderColor
                         Layout.topMargin: Theme.spacingSmall
                         Layout.bottomMargin: Theme.spacingSmall
-                    }
-
-                    // Support button
-                    AccessibleButton {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: Theme.scaled(44)
-                        text: TranslationManager.translate("about.supportProject", "Support This Project")
-                        accessibleName: TranslationManager.translate("about.supportProject", "Support This Project")
-                        primary: true
-                        onClicked: donateDialog.open()
                     }
 
                     // About section
@@ -1066,83 +1056,6 @@ Item {
             NumberAnimation { target: translationUploadToast; property: "opacity"; to: 1; duration: 150 }
             PauseAnimation { duration: 2000 }
             NumberAnimation { target: translationUploadToast; property: "opacity"; to: 0; duration: 300 }
-        }
-    }
-
-    DecenzaDialog {
-        id: donateDialog
-        parent: Overlay.overlay
-        anchors.centerIn: parent
-        width: Math.min(parent.width * 0.85, Theme.scaled(720))
-        height: Math.min(implicitHeight, parent.height - 2 * Theme.spacingMedium)
-        modal: true
-        dim: true
-        padding: Theme.spacingMedium
-        closePolicy: Dialog.CloseOnEscape | Dialog.CloseOnPressOutside
-
-        background: Rectangle {
-            color: Theme.surfaceColor
-            radius: Theme.cardRadius
-            border.width: 1
-            border.color: Theme.borderColor
-        }
-
-        contentItem: ColumnLayout {
-            spacing: Theme.spacingSmall
-
-            Text {
-                Layout.fillWidth: true
-                text: TranslationManager.translate("about.supportProject", "Support This Project")
-                font: Theme.subtitleFont
-                color: Theme.textColor
-                horizontalAlignment: Text.AlignHCenter
-            }
-
-            Text {
-                Layout.fillWidth: true
-                text: TranslationManager.translate("about.donationMessage", "If you find this app useful, donations are welcome but never expected.")
-                font: Theme.bodyFont
-                color: Theme.textSecondaryColor
-                wrapMode: Text.Wrap
-                horizontalAlignment: Text.AlignHCenter
-            }
-
-            RowLayout {
-                id: donateRow
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                spacing: Theme.spacingMedium
-
-                readonly property real qrSize: (donateDialog.availableWidth - spacing) / 2
-
-                DonateOption {
-                    who: "Michael Holm"
-                    qrSource: "qrc:/qrcode.png"
-                    qrSize: donateRow.qrSize
-                    active: donateDialog.visible
-                    caption: "paypal@kulitorum.com"
-                    buttonText: TranslationManager.translate("about.donateViaPaypal", "Donate via PayPal")
-                    link: "https://www.paypal.com/donate/?business=QS7GZPKLQ8HNU&no_recurring=0&item_name=For+work+on+Decenza"
-                }
-
-                DonateOption {
-                    who: "Jeff Heller"
-                    qrSource: "qrc:/qrcode-jeff.png"
-                    qrSize: donateRow.qrSize
-                    active: donateDialog.visible
-                    caption: "buymeacoffee.com/jeff.heller"
-                    buttonText: TranslationManager.translate("about.donateViaBuyMeACoffee", "Buy Me a Coffee")
-                    link: "https://buymeacoffee.com/jeff.heller"
-                }
-            }
-
-            // Close button
-            AccessibleButton {
-                Layout.fillWidth: true
-                text: TranslationManager.translate("common.button.close", "Close")
-                accessibleName: TranslationManager.translate("common.accessibility.dismissDialog", "Dismiss dialog")
-                onClicked: donateDialog.close()
-            }
         }
     }
 }

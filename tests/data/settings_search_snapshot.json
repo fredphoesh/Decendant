@@ -654,18 +654,6 @@
       ]
     },
     {
-      "tabId": "about",
-      "cardId": "checkUpdates",
-      "title": "Support This Project",
-      "keywords": [
-        "donate",
-        "paypal",
-        "support",
-        "money",
-        "tip"
-      ]
-    },
-    {
       "tabId": "machine",
       "cardId": "temperatureUnit",
       "title": "Temperature unit",

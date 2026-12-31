@@ -83,8 +83,8 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    (`lastUsedPreset()` in RecipeWizardPage.qml; Heater off is skipped, then the newest recipe naming one, then the
    first preset). A cup is no longer required to save: `RecipeEditFields::waterError`, `recipeWaterError` in
    recipestorage.cpp and `RecipeWaterController::recipeSetup` accept water without one and leave the live setting.
-4. "Support This Project" in Settings > About still shows the Decenza developers' donation codes; asked
-   whether to remove it.
+4. "Support This Project" (donation codes) removed from Settings > About on 31 Dec 2026, Mark's decision. In code,
+   waiting for the next build (3721). The credits to Michael Holm and Jeff Heller stay.
 5. Phone page, Remote control: picture size and tap position fixed in 3720 (CI now runs it at pixel ratio 1.5).
    Not built, offered only: turn the picture sideways when the phone is held upright.
 6. Release notes: Decendant is its own app now, so no "experimental redesign of Decenza" line in them.
