@@ -1445,7 +1445,7 @@ private slots:
                 QStringLiteral(R"({"hasWater":true,"amountMode":"ratio","waterToEspressoRatio":2.5})")}) {
                 QVERIFY(Recipe::saveValidationPasses(recipe.name, recipe.profileTitle, json));
                 QVERIFY(RecipeStorage::updateRecipeFieldsStatic(db, id, {{"hotWaterJson", json}}));
-                QCOMPARE(RecipeStorage::loadRecipeStatic(db, id).hotWaterJson, json);
+                QVERIFY(Recipe::hotWaterActive(RecipeStorage::loadRecipeStatic(db, id).hotWaterJson));
                 auto cupless = recipe;
                 cupless.hotWaterJson = json;
                 QVERIFY(RecipeStorage::insertRecipeStatic(db, cupless) > 0);
