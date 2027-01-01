@@ -113,6 +113,19 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    (LabPrefs: reference shots, NEXT GRIND choices, home screen choices). They are missing from both the backup's
    extra settings and the Wi-Fi transfer. Offered: add them to the backup in 3721, before he moves. Reference shots
    are stored by shot number, so check those numbers survive a restore with "Merge with existing data" off.
+9. Dial-in boxes on the home screen. AGREED by Mark 1 Jan 2027 for the next build (3721), NOT coded yet. Drawing:
+   https://claude.ai/artifact/LkpqAwAvWSAGfooWmDDpd9 (four screens). In `LabHome.qml`, in the empty space of the left
+   panel under the verdict and above the power button; nothing else moves or shrinks.
+   - Three boxes: the last shots of this bean AND profile (grind number, "too slow" / "too fast" / "a bit slow" /
+     "match"), the last box is the next grind. Two matching shots in a row: green, "Dialled in after N shots".
+   - Small difference from the reference: "Normal variation. Pull it again at 19", no grind change. Repeat shots at one
+     setting differ by about 12% in time in his own data, so that is the starting size of "small".
+   - "Did you grind at 19?" Yes / No, in the same place, right after a shot and only when a change had been suggested.
+     No lets him enter the real number, which corrects the shot.
+   - NEXT GRIND line says why: "one finer", "stay here", "dialled in".
+   - Long notes or an AI answer fill the panel: hide the boxes, the text has priority.
+   - Must agree with the verdict, NEXT GRIND, the AI and the first-shot-of-the-day rule (item 1).
+   Ideas not picked yet: how far to move on this grinder, a starting grind for a new bag, a note on ageing beans.
 
 ## How to merge an update
 
