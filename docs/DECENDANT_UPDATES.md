@@ -101,11 +101,12 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    Not built, offered only: turn the picture sideways when the phone is held upright.
 6. Release notes: Decendant is its own app now, so no "experimental redesign of Decenza" line in them.
 7. Grind chart (UGS) positions, 1 Jan 2027: Mark wants them checked against more people and extended to more profiles.
-   Decent's reference shots (decentespresso.com/commons/shots) would suit, but the shot pages disallow automated
-   reading; do not work round it. He was given an email asking Decent for the data. His own history was TESTED and is
-   not good enough: repeat Cremina shots at the same setting differ by 12% in time (about 3 dial units), and the
-   slope of time against grind is only known to -2..-9% per unit. Rao Allonge stands clear of Cremina; positions
-   between -0.5 and 2 cannot be told apart. Do not change the chart from his history.
+   Two sources TESTED, neither sets positions between -0.5 and 2, so do not change the chart from them. (a) His own
+   history: repeat Cremina shots at one setting differ by 12% in time, about 3 dial units. (b) Decent's 2,230 reference
+   shots, allowed for programs via `/api/commons?kind=shot` and `/shot/<serial>/<time>` (120 requests a minute; the
+   filtered `/commons/shots/?` pages are off limits): most owners never update the recorded setting. Both confirm the
+   coarse end. What (b) does give is real targets for 20 or so profiles: project doc `claude/Reference shot targets.md`.
+   Offered, not decided: give the AI and the verdict those targets when there is no reference shot of his own.
 
 ## How to merge an update
 
