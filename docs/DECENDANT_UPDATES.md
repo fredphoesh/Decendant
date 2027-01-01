@@ -105,8 +105,10 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    history: repeat Cremina shots at one setting differ by 12% in time, about 3 dial units. (b) Decent's 2,230 reference
    shots, allowed for programs via `/api/commons?kind=shot` and `/shot/<serial>/<time>` (120 requests a minute; the
    filtered `/commons/shots/?` pages are off limits): most owners never update the recorded setting. Both confirm the
-   coarse end. What (b) does give is real targets for 20 or so profiles: project doc `claude/Reference shot targets.md`.
-   Offered, not decided: give the AI and the verdict those targets when there is no reference shot of his own.
+   coarse end. REJECTED by Mark, 1 Jan 2027: the typical
+   figures from (b) must NOT go into the verdict, NEXT GRIND or the AI. They show what owners repeat, not what is good:
+   Cremina came out at 32 s, which he knows makes a horrible cup, and Decent's own guide says about 50 s at 1:2. The
+   table is kept only as a record in `claude/Reference shot targets.md`.
 
 ## How to merge an update
 
