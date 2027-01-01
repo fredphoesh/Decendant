@@ -100,6 +100,12 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
 5. Phone page, Remote control: picture size and tap position fixed in 3720 (CI now runs it at pixel ratio 1.5).
    Not built, offered only: turn the picture sideways when the phone is held upright.
 6. Release notes: Decendant is its own app now, so no "experimental redesign of Decenza" line in them.
+7. Grind chart (UGS) positions, 1 Jan 2027: Mark wants them checked against more people and extended to more profiles.
+   Decent's reference shots (decentespresso.com/commons/shots) would suit, but the shot pages disallow automated
+   reading; do not work round it. He was given an email asking Decent for the data. His own history was TESTED and is
+   not good enough: repeat Cremina shots at the same setting differ by 12% in time (about 3 dial units), and the
+   slope of time against grind is only known to -2..-9% per unit. Rao Allonge stands clear of Cremina; positions
+   between -0.5 and 2 cannot be told apart. Do not change the chart from his history.
 
 ## How to merge an update
 
