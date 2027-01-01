@@ -78,7 +78,9 @@ struct ShotJudgeContext {
 
     static ShotJudgeContext forShot(qint64 shotId, const QString& profileTitle, const QString& stoppedBy)
     {
-        ShotJudgeContext judge{stoppedBy, ReferenceShot::forProfile(profileTitle)};
+        ShotJudgeContext judge;
+        judge.stoppedBy = stoppedBy;
+        judge.reference = ReferenceShot::forProfile(profileTitle);
         judge.isReference = judge.reference.isValid() && judge.reference.shotId == shotId;
         return judge;
     }
