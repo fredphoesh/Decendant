@@ -109,6 +109,10 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    figures from (b) must NOT go into the verdict, NEXT GRIND or the AI. They show what owners repeat, not what is good:
    Cremina came out at 32 s, which he knows makes a horrible cup, and Decent's own guide says about 50 s at 1:2. The
    table is kept only as a record in `claude/Reference shot targets.md`.
+8. Moving to a new tablet (1 Jan 2027, he is getting one): a backup does NOT carry Decendant's own `lab/*` settings
+   (LabPrefs: reference shots, NEXT GRIND choices, home screen choices). They are missing from both the backup's
+   extra settings and the Wi-Fi transfer. Offered: add them to the backup in 3721, before he moves. Reference shots
+   are stored by shot number, so check those numbers survive a restore with "Merge with existing data" off.
 
 ## How to merge an update
 
