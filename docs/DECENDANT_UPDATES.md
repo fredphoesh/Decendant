@@ -125,7 +125,13 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    - NEXT GRIND line says why: "one finer", "stay here", "dialled in".
    - Long notes or an AI answer fill the panel: hide the boxes, the text has priority.
    - Must agree with the verdict, NEXT GRIND, the AI and the first-shot-of-the-day rule (item 1).
-   Ideas not picked yet: how far to move on this grinder, a starting grind for a new bag, a note on ageing beans.
+   Also AGREED by Mark 1 Jan 2027, same build, all worked out on the tablet without AI:
+   - How far to move: learn what one step does on this grinder from his own close-together shots (same bean, profile and
+     kit, within a few days). His history gives only -2..-9% time per unit, so start with small steps, widen only when
+     the shots agree, and show "about" until then.
+   - New bag: a starting grind from his own earlier bags (same profile, like roast level), marked "estimate".
+   - Ageing beans: a note when shots of one bag at one setting get steadily faster over several days. A trend only,
+     never from one or two shots.
 
 ## How to merge an update
 
