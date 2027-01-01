@@ -2644,13 +2644,61 @@ void fillLegacyProfileKbId(ShotRecord& record)
     }
 }
 
+// No espresso or other drink since local midnight, nor in the 3 h before (a late evening).
+bool isFirstShotOfDay(QSqlDatabase& db, qint64 shotId)
+{
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT timestamp FROM shots WHERE id = ?"));
+    q.addBindValue(shotId);
+    if (!q.exec() || !q.next()) return false;
+    const qint64 ts = q.value(0).toLongLong();
+    const qint64 midnight = QDateTime::fromSecsSinceEpoch(ts).date().startOfDay().toSecsSinceEpoch();
+    QSqlQuery earlier(db);
+    earlier.prepare(QStringLiteral("SELECT 1 FROM shots WHERE timestamp >= ? AND timestamp < ? LIMIT 1"));
+    earlier.addBindValue(std::min(midnight, ts - 3 * 3600));
+    earlier.addBindValue(ts);
+    return earlier.exec() && !earlier.next();
+}
+
+// ShotJudgeContext::previousCall.
+QString callOfPreviousShot(QSqlDatabase& db, qint64 shotId)
+{
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral(
+        "SELECT p.id, TRIM(COALESCE(p.grinder_setting, '')) != '' "
+        "AND TRIM(COALESCE(p.grinder_setting, '')) = TRIM(COALESCE(s.grinder_setting, '')) "
+        "AND COALESCE(p.rpm, 0) = COALESCE(s.rpm, 0) "
+        "FROM shots s %1 JOIN shots p ON p.profile_name = s.profile_name "
+        "AND COALESCE(p.equipment_id, 0) = COALESCE(s.equipment_id, 0) "
+        "AND p.timestamp < s.timestamp AND p.timestamp >= s.timestamp - 7 * 86400 %2 "
+        "WHERE s.id = ? AND %3 AND %4 ORDER BY p.timestamp DESC LIMIT 1")
+        .arg(BagJoin::joins(), BagJoin::joins(QStringLiteral("p")),
+             BagJoin::sameTextSql(BagJoin::col(BagJoin::Field::Roaster), BagJoin::col(BagJoin::Field::Roaster, QStringLiteral("p"))),
+             BagJoin::sameTextSql(BagJoin::col(BagJoin::Field::Coffee), BagJoin::col(BagJoin::Field::Coffee, QStringLiteral("p")))));
+    q.addBindValue(shotId);
+    if (!q.exec()) {
+        DIAG_WARN(STORAGE, "ShotHistoryStorage") << "Shot before" << shotId << "unreadable:" << q.lastError().text();
+        return {};
+    }
+    if (!q.next() || !q.value(1).toBool()) return {};
+    const auto d = ShotHistoryStorage::analyzeStoredShotStatic(db, q.value(0).toLongLong(), /*alone=*/true);
+    return d && d->grindCallBasis == QLatin1String("reference") ? d->grindCall : QString();
+}
+
 // The one analyzeShot call for a stored shot, shared by the load path and
 // analyzeStoredShotStatic so the grind calibration ranks shots by exactly what
 // the Shot Summary shows. As on the save path, the gate comes from
 // AnalysisInputs, which re-resolves from the shot's own stored profile.
 ShotAnalysis::AnalysisResult analyzeLoadedRecord(const ShotRecord& record,
-                                                 const decenza::storage::detail::AnalysisInputs& inputs)
+                                                 const decenza::storage::detail::AnalysisInputs& inputs,
+                                                 QSqlDatabase& db, bool alone = false)
 {
+    ShotJudgeContext judge = ShotJudgeContext::forShot(record.summary.id, record.summary.profileName,
+                                                       record.stoppedBy);
+    if (!alone) {
+        judge.firstShotOfDay = [&db, id = record.summary.id] { return isFirstShotOfDay(db, id); };
+        judge.previousCall = [&db, id = record.summary.id] { return callOfPreviousShot(db, id); };
+    }
     return ShotAnalysis::analyzeShot(
         record.pressure, record.flow, record.weight,
         record.conductanceDerivative,
@@ -2660,13 +2708,13 @@ ShotAnalysis::AnalysisResult analyzeLoadedRecord(const ShotRecord& record,
         record.targetWeight, record.summary.finalWeight,
         inputs.frameCount, inputs.expertBand,
         inputs.profileKbResolved, inputs.framePressureLimitsBar,
-        ShotJudgeContext::forShot(record.summary.id, record.summary.profileName, record.stoppedBy));
+        judge);
 }
 
 } // namespace
 
 std::optional<ShotAnalysis::DetectorResults>
-ShotHistoryStorage::analyzeStoredShotStatic(QSqlDatabase& db, qint64 shotId)
+ShotHistoryStorage::analyzeStoredShotStatic(QSqlDatabase& db, qint64 shotId, bool alone)
 {
     ShotRecord record;
     {
@@ -2700,7 +2748,7 @@ ShotHistoryStorage::analyzeStoredShotStatic(QSqlDatabase& db, qint64 shotId)
     fillLegacyProfileKbId(record);
     const auto inputs = decenza::storage::detail::prepareAnalysisInputs(record.profileKbId,
                                                                          record.profileJson);
-    return analyzeLoadedRecord(record, inputs).detectors;
+    return analyzeLoadedRecord(record, inputs, db, alone).detectors;
 }
 
 ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 shotId,
@@ -2954,7 +3002,7 @@ ShotRecord ShotHistoryStorage::loadShotRecordStatic(QSqlDatabase& db, qint64 sho
             record.pressure, record.flow);
         if (!record.pressure.isEmpty() && !record.phases.isEmpty())
             computePhaseSummaries(record);
-        auto analysis = analyzeLoadedRecord(record, inputs);
+        auto analysis = analyzeLoadedRecord(record, inputs, db);
         decenza::applyBadgesToTarget(record, analysis.detectors);
         // Cached so convertShotRecord need not re-run analyzeShot; see
         // cachedAnalysis on ShotRecord for the invalidation contract.

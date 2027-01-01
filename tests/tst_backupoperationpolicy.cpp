@@ -1,4 +1,5 @@
 #include "remote/backupoperationpolicy.h"
+#include "core/labsettingsbackup.h"
 #include "remote/backupservicesource.h"
 #include "core/databasebackupmanager.h"
 #include "core/fullbackuprestore.h"
@@ -87,7 +88,17 @@ private slots:
         translations.registerString(QStringLiteral("fixture.source"), QStringLiteral("Pitcher"));
         translations.registerString(QStringLiteral("fixture.local"), QStringLiteral("Local"));
         TranslationTestAccess::setTranslation(translations, QStringLiteral("fixture.local"), QStringLiteral("Local edit"));
+        // Decendant's own settings: packed on the old tablet, then another choice made on this one.
+        settings.setValue(QStringLiteral("lab/referenceShots"), QStringLiteral("old tablet"));
+        settings.setValue(QStringLiteral("lab/steamAfterPlainShots"), true);
+        settings.setValue(QStringLiteral("lab/grindBadgeRecheck"), true);
+        const QJsonObject lab = LabSettingsBackup::toJson();
+        QVERIFY(!lab.contains(QStringLiteral("grindBadgeRecheck")));
+        settings.setValue(QStringLiteral("lab/referenceShots"), QStringLiteral("new tablet"));
+        AppSettings().remove(QStringLiteral("lab/steamAfterPlainShots"));
+        const auto removeLab = qScopeGuard([] { AppSettings().remove(QStringLiteral("lab")); });
         const QJsonObject extra{
+            {QStringLiteral("lab"), lab},
             {QStringLiteral("language"), QStringLiteral("en")},
             {QStringLiteral("languageTranslation"), QJsonObject{
                 {QStringLiteral("language"), QStringLiteral("en")},
@@ -108,6 +119,9 @@ private slots:
         QCOMPARE(translations.translateString(QStringLiteral("fixture.source"), QStringLiteral("Pitcher")), QStringLiteral("Jug"));
         QCOMPARE(translations.translateString(QStringLiteral("fixture.local"), QStringLiteral("Local")),
                  merge ? QStringLiteral("Local edit") : QStringLiteral("Local"));
+        QCOMPARE(AppSettings().value(QStringLiteral("lab/referenceShots")).toString(),
+                 merge ? QStringLiteral("new tablet") : QStringLiteral("old tablet"));
+        QVERIFY(AppSettings().value(QStringLiteral("lab/steamAfterPlainShots")).toBool());
     }
 
     void failedZipReplacementPreservesPreviousBackup()

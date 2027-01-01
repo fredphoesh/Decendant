@@ -3368,13 +3368,13 @@ int main(int argc, char *argv[])
             QTimer::singleShot(88000, shotWindow, [grab]() { grab(QStringLiteral("3-after.png")); });
             // Second shot with the first locked as the grey master.
             QTimer::singleShot(91000, shotWindow, [lab]() { lab(QStringLiteral("lockNewest")); });
-            // The second shot counts as a milk recipe's: Steam must open by itself once it is
-            // over, and weigh a 300 g jug holding 150 g of milk after the cup is lifted.
+            // The second shot is pulled without a recipe and "Open Steam after every shot" is on:
+            // Steam must open by itself once it is over, swap Heater off for a jug, and weigh a 300 g jug holding 150 g of milk after the cup is lifted.
             settings.brew()->setMilkAutoCaptureEnabled(true);
             settings.brew()->setSteamPitcherCalibration(0, 150.0);
             settings.brew()->setSteamPitcherWeight(0, 300.0);
-            settings.brew()->setSelectedSteamCup(0);
-            QTimer::singleShot(93000, shotWindow, [lab]() { lab(QStringLiteral("milkShot")); });
+            settings.brew()->setSelectedSteamCup(SettingsBrew::HeaterOffPitcherIndex);
+            QTimer::singleShot(93000, shotWindow, [lab]() { lab(QStringLiteral("plainShots")); });
             const auto onScale = [&machineState](double grams) {
                 QMetaObject::invokeMethod(machineState.scale(), "setSimulatedWeight", Q_ARG(double, grams));
             };
@@ -3384,6 +3384,15 @@ int main(int argc, char *argv[])
             QTimer::singleShot(151500, shotWindow, [grab]() { grab(QStringLiteral("29-jug-weighed.png")); });
             QTimer::singleShot(155000, &machineState, [onScale]() { onScale(0.0); });
             QTimer::singleShot(157000, shotWindow, [lab]() { lab(QStringLiteral("closeList")); });
+            // The dial-in boxes: still dialling in, dialled in, the question and its two answers.
+            const QStringList dialSteps{QStringLiteral("dialBoxes"), QStringLiteral("dialDone"), QStringLiteral("dueGrind"),
+                                        QStringLiteral("answerNo"), QStringLiteral("answerYes")};
+            for (qsizetype i = 0; i < dialSteps.size(); ++i) {
+                QTimer::singleShot(158500 + 1800 * i, shotWindow, [lab, step = dialSteps[i]]() { lab(step); });
+                QTimer::singleShot(159900 + 1800 * i, shotWindow, [grab, step = dialSteps[i], i]() {
+                    grab(QStringLiteral("%1-%2.png").arg(34 + i).arg(step));
+                });
+            }
             QTimer::singleShot(94000, &de1Device, [&de1Device]() { de1Device.startEspresso(); });
             QTimer::singleShot(110000, shotWindow, [grab]() { grab(QStringLiteral("4-live-master.png")); });
             QTimer::singleShot(168000, shotWindow, [lab]() { lab(QStringLiteral("lockOlder")); lab(QStringLiteral("slow")); });
@@ -3528,7 +3537,13 @@ int main(int argc, char *argv[])
                                           << (page ? page->property("errorMessage").toString() : QString());
                 grab(QStringLiteral("33-recipe-saved.png"));
             });
-            QTimer::singleShot(248000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(247500, shotWindow, [lab]() { lab(QStringLiteral("steamSettings")); });
+            QTimer::singleShot(251000, shotWindow, [child]() {
+                if (QObject* flick = child("steamEditorScroll"))
+                    flick->setProperty("contentY", flick->property("contentHeight").toReal() - flick->property("height").toReal());
+            });
+            QTimer::singleShot(252000, shotWindow, [grab]() { grab(QStringLiteral("39-steam-settings.png")); });
+            QTimer::singleShot(253000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

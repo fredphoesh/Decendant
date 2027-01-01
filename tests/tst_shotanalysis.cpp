@@ -3392,6 +3392,44 @@ private slots:
                                          targetG, finalG, 2, std::nullopt, true, {}, judge);
     }
 
+    // A little off is pulled again before the grind moves, unless the shot before said the
+    // same; the first shot of the day may run a little slow (Decendant).
+    void grindHold_data()
+    {
+        QTest::addColumn<double>("flow");
+        QTest::addColumn<bool>("firstOfDay");
+        QTest::addColumn<QString>("previous");
+        QTest::addColumn<QString>("hold");
+        QTest::addColumn<QString>("category");
+        // Against a reference resistance of 4: 1.6 ml/s is 1.25, 2.45 is 0.82, 1.45 is 1.38, 1.2 is 1.67.
+        QTest::newRow("a little slow")          << 1.6  << false << ""          << "smallDifference" << "referenceSmallDifference";
+        QTest::newRow("a little slow, again")   << 1.6  << false << "tooFine"   << ""                << "referenceTooFine";
+        QTest::newRow("a little slow, other way before") << 1.6 << false << "tooCoarse" << "smallDifference" << "referenceSmallDifference";
+        QTest::newRow("a little fast")          << 2.45 << false << "good"      << "smallDifference" << "referenceSmallDifference";
+        QTest::newRow("first of the day, slow") << 1.45 << true  << ""          << "firstShot"       << "firstShotOfDay";
+        QTest::newRow("same, not the first")    << 1.45 << false << ""          << ""                << "referenceTooFine";
+        QTest::newRow("first of the day, much too slow") << 1.2 << true << ""   << ""                << "referenceTooFine";
+        QTest::newRow("first of the day, fast") << 2.8  << true  << ""          << ""                << "referenceTooCoarse";
+        QTest::newRow("two matches")            << 2.0  << false << "good"      << ""                << "dialledIn";
+        QTest::newRow("one match")              << 2.0  << false << "tooFine"   << ""                << "referenceMatch";
+    }
+
+    void grindHold()
+    {
+        QFETCH(double, flow);
+        QFETCH(bool, firstOfDay);
+        QFETCH(QString, previous);
+        ShotJudgeContext judge;
+        judge.stoppedBy = QStringLiteral("weight");
+        judge.reference = {7, 4.0, 40.0, 36.0};
+        judge.firstShotOfDay = [firstOfDay] { return firstOfDay; };
+        judge.previousCall = [previous] { return previous; };
+        const auto d = judged(flow, 36.0, 36.0, 40.0, judge).detectors;
+        QTEST(d.grindHold, "hold");
+        QTEST(d.verdictCategory, "category");
+        if (!d.grindHold.isEmpty()) QVERIFY(!decenza::deriveBadgesFromAnalysis(d).grindIssueDetected);
+    }
+
     void grindDiagnosis_data()
     {
         QTest::addColumn<double>("flow");

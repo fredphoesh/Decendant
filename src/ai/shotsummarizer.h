@@ -123,6 +123,7 @@ struct ShotSummary {
     // starts from the same one the Shot Summary and NEXT GRIND use.
     QString grindCall;
     QString grindCallBasis;
+    QString grindHold;
 
     // The authoritative bean/grinder identity, shared with dialing_get_context
     // so the two cannot drift. The flat fields above mirror a subset for the

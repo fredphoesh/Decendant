@@ -1446,6 +1446,7 @@ T.Page {
 
                 Flickable {
                     id: editorFlick
+                    objectName: "steamEditorScroll"
                     anchors.fill: parent
                     anchors.margins: Theme.scaled(16)
                     contentWidth: width
@@ -2072,6 +2073,32 @@ T.Page {
                         onToggled: {
                             labSteamSettings.setValue("showPostSteamPurgeScreen", checked)
                             labSteamSettings.sync()
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.scaled(4)
+                        StyledSwitch {
+                            SettingsSearch.route: "steam"
+                            SettingsSearch.title: TranslationManager.translate("lab.steam.afterPlainShots", "Open Steam after every shot")
+                            SettingsSearch.keywords: ["steam", "milk", "jug", "automatic"]
+                            Layout.fillWidth: true
+                            text: TranslationManager.translate("lab.steam.afterPlainShots", "Open Steam after every shot")
+                            accessibleName: text
+                            checked: LabPrefs.steamAfterPlainShots
+                            onToggled: {
+                                LabPrefs.steamAfterPlainShots = checked
+                                LabPrefs.sync()
+                            }
+                        }
+                        Tr {
+                            Layout.fillWidth: true
+                            key: "lab.steam.afterPlainShotsHint"
+                            fallback: "For shots pulled without a recipe: your steam presets open on the home screen with the one you used last selected, just as they do after a milk recipe. A recipe without milk still leaves Steam closed."
+                            wrapMode: Text.WordWrap
+                            color: Theme.textSecondaryColor
+                            font.pixelSize: Theme.labelFont.pixelSize
                         }
                     }
 

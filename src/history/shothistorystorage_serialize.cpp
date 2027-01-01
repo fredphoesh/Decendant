@@ -264,6 +264,8 @@ ShotProjection ShotHistoryStorage::convertShotRecord(const ShotRecord& record)
         detectorResults["verdictCategory"] = d.verdictCategory;
         detectorResults["grindCall"] = d.grindCall;
         if (!d.grindCallBasis.isEmpty()) detectorResults["grindCallBasis"] = d.grindCallBasis;
+        if (!d.grindHold.isEmpty()) detectorResults["grindHold"] = d.grindHold;
+        if (d.dialledIn) detectorResults["dialledIn"] = true;
         if (d.pourResistance > 0.0) {
             QVariantMap pour;
             pour["resistance"] = d.pourResistance;

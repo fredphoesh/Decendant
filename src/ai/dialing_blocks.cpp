@@ -1803,9 +1803,264 @@ namespace {
 constexpr int kSuggestionLadderSteps = 20;
 constexpr int kSuggestionJudgedShots = 5;
 constexpr int kSuggestionReadShots = 60;
+
+void addLadder(QVariantMap& out, const GrinderAliases::GrinderEntry& gEntry, double center, double step)
+{
+    QStringList ladder;
+    for (int n = -kSuggestionLadderSteps; n <= kSuggestionLadderSteps; ++n) {
+        const double v = center + n * step;
+        if (v >= 0.0) ladder.append(GrinderAliases::formatGrinderSetting(gEntry, v));
+    }
+    out.insert(QStringLiteral("ladder"), ladder);
+    out.insert(QStringLiteral("step"), step);
 }
 
-QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
+// How long after the day's first shot NEXT GRIND waits for a second one (Mark, January 2027).
+constexpr qint64 kFirstShotHoldSec = 30 * 60;
+
+// How much one unit of this grinder's dial changes a shot's time, from the user's own shots.
+// Time, not resistance: it is a stored column, so no shot has to be analysed.
+struct DialResponse {
+    qsizetype pairs = 0;
+    double lnTimePerUnit = 0.0;
+    bool agreed = false;   // enough pairs, and they say the same
+};
+constexpr int kResponseReadShots = 400;
+constexpr qsizetype kResponseMinPairs = 8;
+constexpr double kResponseMinT = 3.0;
+constexpr qint64 kResponsePairSec = 3 * 86400;
+
+DialResponse learnDialResponse(QSqlDatabase& db, qint64 packageId, const GrinderAliases::GrinderEntry& gEntry,
+                               double coarser)
+{
+    DialResponse r;
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral(
+        "SELECT %1, s.profile_name, COALESCE(s.rpm, 0), s.timestamp, s.grinder_setting, s.dose_weight, "
+        "s.duration_seconds, s.final_weight FROM shots s %2 WHERE equipment_id = ? %3"
+        "ORDER BY timestamp DESC LIMIT %4")
+        .arg(BagJoin::identityKeySql(), BagJoin::joins(), QLatin1String(kEspressoShotSql))
+        .arg(kResponseReadShots));
+    q.addBindValue(packageId);
+    if (!q.exec()) {
+        DIAG_WARN(AI, "dialing_blocks") << "learnDialResponse: query failed:" << q.lastError().text();
+        return r;
+    }
+    struct Seen { qint64 ts; double dial, dose, sec, yield; };
+    QHash<QString, Seen> newer;
+    QList<std::pair<double, double>> pairs;   // dial change, ln(time) change
+    while (q.next()) {
+        const auto dial = GrinderAliases::parseGrinderSetting(gEntry, q.value(4).toString());
+        const Seen s{q.value(3).toLongLong(), dial.value_or(0.0), q.value(5).toDouble(),
+                     q.value(6).toDouble(), q.value(7).toDouble()};
+        if (!dial || s.sec < 10.0 || s.yield < 15.0) continue;
+        const QString key = q.value(0).toString() + QChar(0x1F) + q.value(1).toString() + QChar(0x1F)
+            + q.value(2).toString();
+        const auto it = newer.constFind(key);
+        if (it != newer.cend() && it->ts - s.ts <= kResponsePairSec && std::abs(it->dial - s.dial) > 1e-9
+            && std::abs(it->dose - s.dose) <= 0.3 && std::abs(it->yield - s.yield) <= 0.1 * s.yield)
+            pairs.append({it->dial - s.dial, std::log(it->sec / s.sec)});
+        newer.insert(key, s);
+    }
+    double xx = 0.0, xy = 0.0;
+    for (const auto& [x, y] : std::as_const(pairs)) { xx += x * x; xy += x * y; }
+    r.pairs = pairs.size();
+    if (r.pairs < kResponseMinPairs || xx <= 0.0) return r;
+    r.lnTimePerUnit = xy / xx;
+    double rest = 0.0;
+    for (const auto& [x, y] : std::as_const(pairs)) rest += std::pow(y - r.lnTimePerUnit * x, 2);
+    const double error = std::sqrt(rest / double(r.pairs - 1) / xx);
+    r.agreed = r.lnTimePerUnit * coarser < 0.0 && std::abs(r.lnTimePerUnit) >= kResponseMinT * error;
+    return r;
+}
+
+// The shots of one bag on one profile (by title) on one package, newest first.
+struct BagShot {
+    qint64 id = 0, ts = 0;
+    QString setting;
+    int rpm = 0;
+    double dose = 0.0, sec = 0.0, yield = 0.0;
+};
+QList<BagShot> bagShots(QSqlDatabase& db, qint64 packageId, const QString& beanBrand, const QString& beanType,
+                        const QString& roastDate, const QString& profileTitle)
+{
+    const bool dated = !roastDate.trimmed().isEmpty() && roastDate.trimmed() != QLatin1String("--");
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral(
+        "SELECT s.id, s.timestamp, s.grinder_setting, COALESCE(s.rpm, 0), s.dose_weight, s.duration_seconds, "
+        "s.final_weight FROM shots s %1 WHERE equipment_id = :pkg AND s.profile_name = :profile AND %2 ")
+            .arg(BagJoin::joins(),
+                 BagJoin::identityMatchSql(QStringLiteral(":brand"), QStringLiteral(":type")))
+        + QLatin1String(kEspressoShotSql)
+        + (dated ? QStringLiteral("AND TRIM(%1) = TRIM(:roast) ")
+                 : QStringLiteral("AND TRIM(COALESCE(%1, '')) IN ('', '--') "))
+              .arg(BagJoin::col(BagJoin::Field::RoastDate))
+        + QStringLiteral("ORDER BY timestamp DESC LIMIT %1").arg(kSuggestionReadShots));
+    q.bindValue(QStringLiteral(":pkg"), packageId);
+    q.bindValue(QStringLiteral(":profile"), profileTitle);
+    q.bindValue(QStringLiteral(":brand"), beanBrand);
+    q.bindValue(QStringLiteral(":type"), beanType);
+    if (dated) q.bindValue(QStringLiteral(":roast"), roastDate);
+    QList<BagShot> shots;
+    if (!q.exec()) {
+        DIAG_WARN(AI, "dialing_blocks") << "bagShots: query failed:" << q.lastError().text();
+        return shots;
+    }
+    while (q.next()) {
+        const BagShot s{q.value(0).toLongLong(), q.value(1).toLongLong(), q.value(2).toString().trimmed(),
+                        q.value(3).toInt(), q.value(4).toDouble(), q.value(5).toDouble(), q.value(6).toDouble()};
+        // An undated coffee: a long gap is another bag.
+        if (!dated && !shots.isEmpty() && shots.last().ts - s.ts > kUndatedBatchGapDays * 86400) break;
+        shots.append(s);
+    }
+    return shots;
+}
+
+constexpr qsizetype kTrailShots = 3;
+constexpr qsizetype kTrailRunShots = 6;
+
+// The last shots as the home screen's boxes show them, oldest first, and how many shots it
+// took to get two matching ones in a row.
+void addTrail(QSqlDatabase& db, const QList<BagShot>& shots, QVariantMap& out)
+{
+    QVariantList trail;
+    qsizetype run = 0;   // newest shots that match the reference at one setting
+    for (qsizetype i = 0; i < shots.size() && i < kTrailRunShots; ++i) {
+        if (i >= kTrailShots && run < i) break;
+        const auto d = ShotHistoryStorage::analyzeStoredShotStatic(db, shots[i].id);
+        const QString call = d ? d->grindCall : QStringLiteral("unknown");
+        const bool onReference = d && d->grindCallBasis == QLatin1String("reference");
+        if (run == i && onReference && call == QLatin1String("good") && !shots[i].setting.isEmpty()
+            && shots[i].setting == shots[0].setting && shots[i].rpm == shots[0].rpm)
+            ++run;
+        if (i < kTrailShots)
+            trail.prepend(QVariantMap{
+                {QStringLiteral("shotId"), shots[i].id},
+                {QStringLiteral("setting"), shots[i].setting},
+                {QStringLiteral("call"), call},
+                {QStringLiteral("hold"), d ? d->grindHold : QString()},
+                {QStringLiteral("onReference"), onReference}});
+    }
+    if (!trail.isEmpty()) out.insert(QStringLiteral("trail"), trail);
+    if (run < 2) return;
+    out.insert(QStringLiteral("dialledIn"), true);
+    // Known only when the whole matching run was read and the bag's shots all were.
+    if (run < kTrailRunShots && shots.size() < kSuggestionReadShots)
+        out.insert(QStringLiteral("dialledInAfter"), shots.size() - (run - 2));
+}
+
+// The bag runs steadily faster at the grind in use: the beans are ageing. A trend over
+// days, never one or two shots.
+void addAgeing(const QList<BagShot>& shots, QVariantMap& out)
+{
+    if (shots.isEmpty() || shots.first().setting.isEmpty()) return;
+    const BagShot& now = shots.first();
+    QList<std::pair<double, double>> points;   // days before now (negative), ln(time)
+    for (const BagShot& s : shots)
+        if (s.setting == now.setting && s.rpm == now.rpm && s.sec >= 10.0 && now.yield > 0.0
+            && std::abs(s.dose - now.dose) <= 0.3 && std::abs(s.yield - now.yield) <= 0.1 * now.yield)
+            points.append({double(s.ts - now.ts) / 86400.0, std::log(s.sec)});
+    const qsizetype n = points.size();
+    if (n < 5 || -points.last().first < 3.0) return;
+    double mx = 0.0, my = 0.0;
+    for (const auto& [x, y] : std::as_const(points)) { mx += x / double(n); my += y / double(n); }
+    double xx = 0.0, xy = 0.0;
+    for (const auto& [x, y] : std::as_const(points)) { xx += (x - mx) * (x - mx); xy += (x - mx) * (y - my); }
+    const double slope = xy / xx;
+    double rest = 0.0;
+    for (const auto& [x, y] : std::as_const(points)) rest += std::pow(y - my - slope * (x - mx), 2);
+    const double error = std::sqrt(rest / double(n - 2) / xx);
+    const double faster = 1.0 - std::exp(slope * -points.last().first);
+    if (slope >= 0.0 || -slope < 3.0 * error || faster < 0.1) return;
+    out.insert(QStringLiteral("ageingPercent"), qRound(faster * 100.0));
+    out.insert(QStringLiteral("ageingDays"), qRound(-points.last().first));
+}
+
+// A first grind for a bag with no usable shot on this profile: what the user's earlier bags
+// ended on, this coffee's own if there are any, else those of the same roast level.
+struct EarlierBags {
+    double setting = std::numeric_limits<double>::quiet_NaN();
+    qsizetype bags = 0;
+    bool sameCoffee = false;
+    qint64 shotId = 0, ts = 0;
+    QString profileName;
+};
+EarlierBags earlierBagsStart(QSqlDatabase& db, qint64 packageId, const QString& beanBrand, const QString& beanType,
+                             const QString& roastDate, const QString& profileTitle)
+{
+    EarlierBags out;
+    const QString own = BagJoin::identityKey(beanBrand, beanType);
+    const QString ownRoast = roastDate.trimmed() == QLatin1String("--") ? QString() : roastDate.trimmed();
+    QString level;
+    QSqlQuery lv(db);
+    lv.prepare(QStringLiteral("SELECT roast_level FROM bean_values WHERE %1 AND %2 "
+                              "AND TRIM(COALESCE(roast_level, '')) != '' "
+                              "ORDER BY TRIM(COALESCE(roast_date, '')) = ? DESC, id DESC LIMIT 1")
+                   .arg(BagJoin::sameTextSql(QStringLiteral("roaster_name"), QStringLiteral("?")),
+                        BagJoin::sameTextSql(QStringLiteral("coffee_name"), QStringLiteral("?"))));
+    lv.addBindValue(beanBrand);
+    lv.addBindValue(beanType);
+    lv.addBindValue(ownRoast);
+    if (lv.exec() && lv.next()) level = lv.value(0).toString().trimmed().toLower();
+
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral(
+        "SELECT s.id, s.timestamp, s.grinder_setting, COALESCE(s.enjoyment, 0), %1, "
+        "TRIM(COALESCE(%2, '')), LOWER(TRIM(COALESCE(%3, ''))), eg.model "
+        "FROM shots s %4 LEFT JOIN equipment_items eg ON eg.package_id = s.equipment_id AND eg.kind = 'grinder' "
+        "WHERE s.equipment_id = ? AND s.profile_name = ? %5ORDER BY s.timestamp DESC LIMIT %6")
+        .arg(BagJoin::identityKeySql(), BagJoin::col(BagJoin::Field::RoastDate),
+             BagJoin::col(BagJoin::Field::RoastLevel), BagJoin::joins(), QLatin1String(kEspressoShotSql))
+        .arg(kResponseReadShots));
+    q.addBindValue(packageId);
+    q.addBindValue(profileTitle);
+    if (!q.exec()) {
+        DIAG_WARN(AI, "dialing_blocks") << "earlierBagsStart: query failed:" << q.lastError().text();
+        return out;
+    }
+    struct Bag { double dial; int rating; qint64 id, ts; bool same; };
+    QHash<QString, qsizetype> at;
+    QList<Bag> bags;   // newest first
+    const qint64 referenceId = ReferenceShot::forProfile(profileTitle).shotId;
+    while (q.next()) {
+        const QString bean = q.value(4).toString();
+        QString roast = q.value(5).toString();
+        if (roast == QLatin1String("--")) roast.clear();
+        const bool same = bean == own;
+        if ((same && roast == ownRoast) || (!same && (level.isEmpty() || q.value(6).toString() != level)))
+            continue;
+        const auto dial = GrinderAliases::parseGrinderSetting(grinderEntryOrDefault(q.value(7).toString()),
+                                                              q.value(2).toString());
+        const int rating = q.value(0).toLongLong() == referenceId ? 1000 : q.value(3).toInt();
+        if (!dial || (rating > 0 && rating < kCalibBadRatingBelow)) continue;
+        // A bag's own number: its reference shot, its best shot rated 75+, else the last one.
+        const Bag b{*dial, rating >= kCalibReproduceRating ? rating : 0, q.value(0).toLongLong(),
+                    q.value(1).toLongLong(), same};
+        const QString key = bean + QChar(0x1F) + roast;
+        if (const auto it = at.constFind(key); it == at.cend()) {
+            at.insert(key, bags.size());
+            bags.append(b);
+        } else if (b.rating > bags[*it].rating) {
+            bags[*it] = b;
+        }
+    }
+    out.sameCoffee = std::any_of(bags.cbegin(), bags.cend(), [](const Bag& b) { return b.same; });
+    QList<double> dials;
+    for (const Bag& b : std::as_const(bags)) {
+        if (b.same != out.sameCoffee || dials.size() == (out.sameCoffee ? 3 : 5)) continue;
+        if (dials.isEmpty()) { out.shotId = b.id; out.ts = b.ts; }
+        dials.append(b.dial);
+    }
+    // One bag of another coffee is too little to go by.
+    if (dials.isEmpty() || (!out.sameCoffee && dials.size() < 2)) return out;
+    out.bags = dials.size();
+    out.setting = computeMedian(dials);
+    out.profileName = profileTitle;
+    return out;
+}
+}
+
+static QVariantMap calculatedSuggestion(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
                                const QString& beanType, const QString& roastDate,
                                const QString& profileKbId, const QString& profileTitle)
 {
@@ -1876,13 +2131,7 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
     // The settings either side of `center`, in the grinder's own notation, so the
     // popup's - and + never parse a dial themselves.
     const auto withLadder = [&](QVariantMap r, double center) {
-        QStringList ladder;
-        for (int n = -kSuggestionLadderSteps; n <= kSuggestionLadderSteps; ++n) {
-            const double v = center + n * step;
-            if (v >= 0.0) ladder.append(fmt(v));
-        }
-        r.insert(QStringLiteral("ladder"), ladder);
-        r.insert(QStringLiteral("step"), step);
+        addLadder(r, gEntry, center, step);
         return r;
     };
 
@@ -1949,7 +2198,10 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
     newer.bindValue(QStringLiteral(":brand"), beanBrand);
     newer.bindValue(QStringLiteral(":type"), beanType);
     if (dated) newer.bindValue(QStringLiteral(":roast"), roastDate);
-    newer.bindValue(QStringLiteral(":since"), ownBase ? baseTs : qint64(0));
+    // A start that is only the latest good shot is judged too, so the number agrees with its
+    // verdict; one the user rated or marked is not second-guessed.
+    const bool judgeBase = out.value(QStringLiteral("source")).toString() == QLatin1String("history");
+    newer.bindValue(QStringLiteral(":since"), !ownBase ? qint64(0) : judgeBase ? baseTs - 1 : baseTs);
     QList<qint64> newerIds;
     if (newer.exec())
         while (newer.next()) newerIds.append(newer.value(0).toLongLong());
@@ -1973,6 +2225,7 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
 
     double anyNearby = base;
     int analysed = 0;
+    std::optional<DialResponse> response;
     // True once a shot has had its say, which ends the search.
     const auto judge = [&](const NewerShot& n) {
         const bool same = n.kbId == kbId;
@@ -1990,11 +2243,57 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
         if (++analysed > kSuggestionJudgedShots) return true;
         const auto d = ShotHistoryStorage::analyzeStoredShotStatic(db, n.shot.id);
         if (!d || d->grindCall == QLatin1String("unknown")) return false;
-        if (d->grindCall == QLatin1String("good")) return true;
+        // Stay at this shot's own setting: it matched the reference, or it is only a little off
+        // and should be pulled again before the grind moves.
+        const auto stay = [&](const QString& source) {
+            base = n.dial;
+            GrindStartShot s;
+            s.shotId = n.shot.id;
+            s.profileName = n.shot.profileName;
+            s.setting = n.dial;
+            s.timestamp = n.shot.timestamp;
+            out = {};
+            out.insert(QStringLiteral("source"), source);
+            putShot(out, QStringLiteral("start"), s);
+        };
+        if (d->grindCall == QLatin1String("good")) {
+            if (same && d->grindCallBasis == QLatin1String("reference")) stay(QStringLiteral("match"));
+            return true;
+        }
+        const qint64 holdUntil = n.shot.timestamp + kFirstShotHoldSec;
+        if (same && d->grindHold == QLatin1String("firstShot")
+            && QDateTime::currentSecsSinceEpoch() < holdUntil) {
+            stay(d->grindHold);
+            out.insert(QStringLiteral("holdUntil"), holdUntil);
+            return true;
+        }
+        if (same && d->grindHold == QLatin1String("smallDifference")) {
+            stay(d->grindHold);
+            return true;
+        }
         const bool tooFine = d->grindCall == QLatin1String("tooFine");
         // A higher number is coarser unless the user's own shots say this dial runs backwards.
         const double coarser = st.keyPublished && st.conversionKey < 0.0 ? -1.0 : 1.0;
-        const double moved = onTarget + (tooFine ? coarser : -coarser) * d->grindCallSteps * step;
+        // How far: the verdict's own 1 or 2 steps, unless this grinder's shots agree on what a
+        // step does and the two times can be compared. Never more than twice the verdict's.
+        int steps = d->grindCallSteps;
+        bool learned = false;
+        if (const ReferenceShot ref = ReferenceShot::forProfile(profileTitle);
+            same && d->grindCallBasis == QLatin1String("reference") && ref.durationSec > 0.0 && ref.yieldG > 0.0) {
+            QSqlQuery t(db);
+            t.prepare(QStringLiteral("SELECT duration_seconds, final_weight FROM shots WHERE id = ?"));
+            t.addBindValue(n.shot.id);
+            if (t.exec() && t.next() && t.value(0).toDouble() >= 10.0
+                && std::abs(t.value(1).toDouble() - ref.yieldG) <= 0.1 * ref.yieldG) {
+                if (!response) response = learnDialResponse(db, packageId, gEntry, coarser);
+                const double off = std::log(t.value(0).toDouble() / ref.durationSec);
+                if (response->agreed && (off > 0.0) == tooFine) {
+                    learned = true;
+                    steps = std::clamp(qRound(std::abs(off / (response->lnTimePerUnit * step))), 1, 2 * steps);
+                }
+            }
+        }
+        const double moved = onTarget + (tooFine ? coarser : -coarser) * steps * step;
         const bool alreadyPast = !std::isnan(base) && (ownBase || !same)
             && (tooFine ? (base - onTarget) * coarser : (onTarget - base) * coarser) > 1e-9;
         if (alreadyPast) return true;
@@ -2007,6 +2306,12 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
         out = {};
         out.insert(QStringLiteral("source"), tooFine ? QStringLiteral("tooFine") : QStringLiteral("tooCoarse"));
         out.insert(QStringLiteral("startBasis"), d->grindCallBasis);
+        out.insert(QStringLiteral("moveSteps"), steps);
+        if (learned) {
+            out.insert(QStringLiteral("stepPairs"), response->pairs);
+            out.insert(QStringLiteral("stepPercent"),
+                       qRound((1.0 - std::exp(-std::abs(response->lnTimePerUnit * step))) * 100.0));
+        }
         if (d->manualPressureRescue)
             out.insert(QStringLiteral("startRescueSec"), qRound(d->manualPressureAtSec));
         putShot(out, QStringLiteral("start"), s);
@@ -2020,6 +2325,42 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
         return withLadder(out, base);
     }
     return std::isnan(anyNearby) ? out : withLadder(out, anyNearby);
+}
+
+QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
+                               const QString& beanType, const QString& roastDate,
+                               const QString& profileKbId, const QString& profileTitle)
+{
+    QVariantMap out = calculatedSuggestion(db, packageId, beanBrand, beanType, roastDate, profileKbId, profileTitle);
+    if (packageId <= 0 || profileTitle.isEmpty()
+        || (beanBrand.trimmed().isEmpty() && beanType.trimmed().isEmpty()))
+        return out;
+    const QString reason = out.value(QStringLiteral("reason")).toString();
+    if (!out.contains(QStringLiteral("setting"))
+        && (reason == QLatin1String("noShots") || reason == QLatin1String("noStart"))) {
+        const EarlierBags e = earlierBagsStart(db, packageId, beanBrand, beanType, roastDate, profileTitle);
+        if (const std::optional<CalibShot> shot = e.bags > 0 ? loadCalibShot(db, e.shotId) : std::nullopt) {
+            const GrinderAliases::GrinderEntry& gEntry = grinderEntryOrDefault(shot->grinderModel);
+            const double step = ShotHistoryStorage::grindStepStatic(db, shot->grinderModel);
+            // On a position the dial has: a median of two bags can fall between steps.
+            const double setting = step > 0.0 && e.bags % 2 == 0 ? std::round(e.setting / step) * step : e.setting;
+            out = {{QStringLiteral("source"), QStringLiteral("earlierBags")},
+                   {QStringLiteral("setting"), GrinderAliases::formatGrinderSetting(gEntry, setting)},
+                   {QStringLiteral("startBags"), e.bags},
+                   {QStringLiteral("startSameCoffee"), e.sameCoffee},
+                   {QStringLiteral("startShotId"), e.shotId},
+                   {QStringLiteral("startProfileName"), e.profileName},
+                   {QStringLiteral("startShotSetting"), shot->grinderSetting},
+                   {QStringLiteral("startTimestamp"), e.ts},
+                   {QStringLiteral("startRating"), 0},
+                   {QStringLiteral("startRpm"), 0}};
+            addLadder(out, gEntry, setting, step);
+        }
+    }
+    const QList<BagShot> shots = bagShots(db, packageId, beanBrand, beanType, roastDate, profileTitle);
+    addTrail(db, shots, out);
+    addAgeing(shots, out);
+    return out;
 }
 
 bool GrindCalibrationStatus::inRange(double ugs) const

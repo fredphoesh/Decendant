@@ -1,4 +1,5 @@
 #include "core/diagnosticlogging.h"
+#include "labsettingsbackup.h"
 #include "datamigrationclient.h"
 #include "appsettings.h"
 #include "settings.h"
@@ -1007,6 +1008,7 @@ void DataMigrationClient::onExtraSettingsReply()
                         settings.setValue(QStringLiteral("accessibility/") + field, accessibility.value(field).toVariant());
                 if (extra.contains(QStringLiteral("language")))
                     settings.setValue(QStringLiteral("localization/language"), extra.value(QStringLiteral("language")).toString());
+                LabSettingsBackup::apply(extra.value(QStringLiteral("lab")).toObject(), /*keepExisting=*/false);
                 if (hasLanguage) {
                     const bool imported = manager && manager->commitTranslationImport(prepared)
                         .value(QStringLiteral("success")).toBool();

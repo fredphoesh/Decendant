@@ -6,6 +6,7 @@
 #define DECENZA_SHOTANALYSIS_H
 
 #include <algorithm>
+#include <functional>
 #include <optional>
 #include <QVector>
 #include <QPointF>
@@ -69,6 +70,11 @@ struct ShotJudgeContext {
     QString stoppedBy;              // manual | weight | volume | profileEnd | ""
     ReferenceShot reference;
     bool isReference = false;       // this shot is the reference
+    // Asked only when the answer changes the advice. Unset = not known.
+    std::function<bool()> firstShotOfDay;
+    // The grind call of the shot just before this one, when it is the same coffee, profile,
+    // equipment and grind setting a few days at most earlier; "" otherwise.
+    std::function<QString()> previousCall;
 
     static ShotJudgeContext forShot(qint64 shotId, const QString& profileTitle, const QString& stoppedBy)
     {
@@ -253,6 +259,10 @@ public:
     // beyond the second pair.
     static constexpr double REFERENCE_FINE_RATIO = 1.18;
     static constexpr double REFERENCE_COARSE_RATIO = 0.85;
+    // Out to here one shot alone does not move the grind: repeats at one setting spread
+    // about 12% in time (Mark's own history, January 2027).
+    static constexpr double REFERENCE_SMALL_FINE_RATIO = 1.3;
+    static constexpr double REFERENCE_SMALL_COARSE_RATIO = 0.77;
     static constexpr double REFERENCE_FAR_FINE_RATIO = 1.5;
     static constexpr double REFERENCE_FAR_COARSE_RATIO = 0.67;
     static constexpr double REFERENCE_MIN_PRESSURE_BAR = 2.0;
@@ -479,6 +489,12 @@ public:
         // "yield" or "target". Empty when grindCall is "unknown".
         QString grindCallBasis;
         int grindCallSteps = 0;   // how far off: 1 = a little, 2 = a lot
+        // Why a grindCall that is a little off is no reason to move the grind yet, or "":
+        // "firstShot" = a little slow, and the first shot of the day (the next one usually
+        // runs faster); "smallDifference" = within what two shots at one setting differ by,
+        // and the shot before it did not say the same.
+        QString grindHold;
+        bool dialledIn = false;   // this shot and the one before it, at one setting, match the reference
 
         // Puck resistance over the pressurised part of the pour, for comparing one
         // shot with another on the same profile. 0 = too little data.
@@ -501,6 +517,8 @@ public:
         //   "skipFirstFrame"              — frame 0 not executed
         //   "manualPressureRescue"        — pressure raised by hand to keep a choking
         //                                   puck flowing: grind too fine
+        //   "firstShotOfDay", "referenceSmallDifference" — grindHold says why to keep the grind
+        //   "dialledIn"                   — see dialledIn
         //   "yieldOvershoot"              — gusher
         //   "chokedPuck"                  — puck choked off
         //   "puckIntegrityGrindFine"      — channeling/warning + grind too fine

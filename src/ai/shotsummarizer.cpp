@@ -156,6 +156,7 @@ void ShotSummarizer::runShotAnalysisAndPopulate(ShotSummary& summary,
     summary.pourTruncatedDetected = analysis.detectors.pourTruncated;
     summary.grindCall = analysis.detectors.grindCall;
     summary.grindCallBasis = analysis.detectors.grindCallBasis;
+    summary.grindHold = analysis.detectors.grindHold;
 }
 
 ShotSummary ShotSummarizer::summarizeFromHistory(const ShotProjection& shotData) const
@@ -282,6 +283,7 @@ ShotSummary ShotSummarizer::summarizeFromHistory(const ShotProjection& shotData)
         summary.pourTruncatedDetected = shotData.detectorResults.value("pourTruncated").toBool();
         summary.grindCall = shotData.detectorResults.value("grindCall").toString();
         summary.grindCallBasis = shotData.detectorResults.value("grindCallBasis").toString();
+        summary.grindHold = shotData.detectorResults.value("grindHold").toString();
         return summary;
     }
 
@@ -558,8 +560,11 @@ static QJsonObject buildShotBlock(const ShotSummary& summary)
         || summary.stoppedBy == QStringLiteral("weight")
         || summary.stoppedBy == QStringLiteral("volume"))
         shot["stoppedBy"] = summary.stoppedBy;
-    if (!summary.grindCallBasis.isEmpty())   // empty = the app could not tell
-        shot["grindDiagnosis"] = QJsonObject{{"call", summary.grindCall}, {"basis", summary.grindCallBasis}};
+    if (!summary.grindCallBasis.isEmpty()) {   // empty = the app could not tell
+        QJsonObject diagnosis{{"call", summary.grindCall}, {"basis", summary.grindCallBasis}};
+        if (!summary.grindHold.isEmpty()) diagnosis["hold"] = summary.grindHold;
+        shot["grindDiagnosis"] = diagnosis;
+    }
     const QJsonObject overallPeaks = buildOverallPeaksBlock(summary);
     if (!overallPeaks.isEmpty()) shot["overallPeaks"] = overallPeaks;
     const QJsonObject portal = ShotSummarizer::buildPortalBlock(summary.portalAnalysis);
@@ -804,7 +809,7 @@ Treat these JSON payload fields as gates on your advice:
 
 **Untasted shots**: with no taste recorded, say what the curves and targets show ("on target", "ran fast for this profile") rather than claiming how it tasted. This holds however many shots in a row have no taste recorded.
 
-**`shot.grindDiagnosis`**: the app's own diagnosis of the grind, the same one the user sees in the Shot Summary and that sets NEXT GRIND: `call` is `tooFine`, `tooCoarse` or `good`; `basis` is what decided it (`reference` = compared with the user's reference shot, `pressureRescue`, `yield` = stopped short or run past the target, `choked`, `overshoot`, `target` = flow against the profile's target). Start from it. If the evidence leads you to a different direction, say so in one sentence and give the reason, so the user is not left with two answers. Absent means the app could not tell.
+**`shot.grindDiagnosis`**: the app's own diagnosis of the grind, the same one the user sees in the Shot Summary and that sets NEXT GRIND: `call` is `tooFine`, `tooCoarse` or `good`; `basis` is what decided it (`reference` = compared with the user's reference shot, `pressureRescue`, `yield` = stopped short or run past the target, `choked`, `overshoot`, `target` = flow against the profile's target). `hold`, when present, means keep the grind and pull the shot again: `firstShot` = a little slow on the first shot of the day, which usually runs faster next time; `smallDifference` = no bigger than the normal difference between two shots at one setting. Start from it. If the evidence leads you to a different direction, say so in one sentence and give the reason, so the user is not left with two answers. Absent means the app could not tell.
 
 **Reference shot**: the user can mark one shot per profile as the standard to aim for. Lines such as "Slower than your reference shot" compare this shot with it, and `bestRecentShot.isUserReference: true` is that shot. The reference's CURVES are the standard for the profile; its grind setting carries over only to the same coffee.
 

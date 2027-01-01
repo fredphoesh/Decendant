@@ -155,6 +155,7 @@ set(shared_qml_files
     layout/PillPager.qml
     layout/PresetInventory.qml
     layout/LayoutItemDelegate.qml
+    layout/DialInPanel.qml
     layout/LabHome.qml
     layout/LabPrefs.qml
     layout/LabAppControls.qml

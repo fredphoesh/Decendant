@@ -432,7 +432,14 @@ QVariantMap grindCalibrationForPackage(QSqlDatabase& db, qint64 packageId);
 // Decendant: the user's reference shot (source "reference") comes first when it is this
 // coffee, and a newer shot judged too fine or too coarse moves the number past its own
 // setting (source "tooFine" | "tooCoarse", start* naming that shot, startBasis = its grindCallBasis,
-// startRescueSec when its pressure was raised by hand). `ladder` holds the
+// startRescueSec when its pressure was raised by hand, moveSteps, and stepPairs/stepPercent when
+// the size of the move was learned from this grinder's shots). Sources that stay at the newest
+// shot's own setting: "match" (it matched the reference), "smallDifference" and "firstShot"
+// (ShotAnalysis grindHold; the latter with holdUntil, when to ask again). "earlierBags" is an
+// estimate for a new bag (startBags, startSameCoffee).
+// Any result may also carry `trail` (the bag's last shots on this profile, oldest first:
+// shotId, setting, call, hold, onReference), dialledIn, dialledInAfter, and
+// ageingPercent/ageingDays. `ladder` holds the
 // settings around the number in the grinder's notation, `step` their spacing.
 QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
                                const QString& beanType, const QString& roastDate,

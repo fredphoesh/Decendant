@@ -30,6 +30,13 @@ QtObject {
                                              startShotId: 0, startRpm: 0 })
         : root.computed
     property string _requestId: ""
+    // A shot's advice that stands only for a while (holdUntil) is asked for again when it ends.
+    readonly property Timer _holdEnds: Timer {
+        readonly property double until: Number(root.computed.holdUntil || 0) * 1000
+        running: root.active && until > 0
+        interval: Math.max(1000, until - Date.now() + 1000)
+        onTriggered: root.request()
+    }
 
     // The host reads the package's grinder live, so editing it in place asks again.
     readonly property var _grinder: EquipmentService.packages.find(function(pkg) {

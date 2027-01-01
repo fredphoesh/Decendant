@@ -1,4 +1,5 @@
 #include "../core/backupfilepolicy.h"
+#include "core/labsettingsbackup.h"
 #include "core/diagnosticlogging.h"
 #include "shotserver.h"
 #include "core/appsettings.h"
@@ -235,6 +236,7 @@ QJsonObject ShotServer::buildExtraSettingsObject()
     extra["accessibility"] = accessibility;
 
     extra["language"] = settings.value("localization/language", "en").toString();
+    extra["lab"] = LabSettingsBackup::toJson();
     return extra;
 }
 

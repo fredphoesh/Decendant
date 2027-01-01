@@ -2023,6 +2023,7 @@ set(QML_FILES
     qml/components/SettingsActionRow.qml
 
     qml/components/layout/LayoutItemDelegate.qml
+    qml/components/layout/DialInPanel.qml
     qml/components/layout/LabHome.qml
     qml/components/layout/LabPrefs.qml
     qml/components/layout/LabAppControls.qml

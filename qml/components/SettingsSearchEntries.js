@@ -317,6 +317,7 @@ var entries = [
     {"externalRoute": "steam", "kind": "external", "key": "steam.weightTimed.captureSound", "fallback": "Play a sound when a weight is captured", "keywords": ["steam", "milk", "sound", "bell", "beep", "ding"], "availability": []},
     {"externalRoute": "steam", "kind": "external", "key": "steam.rate.title.accessible", "fallback": "Steam rate seconds per gram", "keywords": ["steam", "calibration", "milk", "weight", "time"], "availability": []},
     {"externalRoute": "steam", "kind": "external", "key": "settings.search.steamView", "fallback": "Steam timer or chart view", "keywords": ["steam", "timer", "chart", "graph", "view"], "availability": []},
+    {"externalRoute": "steam", "kind": "external", "key": "lab.steam.afterPlainShots", "fallback": "Open Steam after every shot", "keywords": ["steam", "milk", "jug", "automatic"], "availability": []},
     {"externalRoute": "steam", "kind": "external", "key": "steam.coaching.banner", "fallback": "Show coaching banner", "keywords": ["steam", "coaching", "milk"], "availability": []},
     {"externalRoute": "steam", "kind": "external", "key": "steam.coaching.voice", "fallback": "Speak coaching cues", "keywords": ["steam", "coaching", "milk", "voice"], "availability": []},
     {"externalRoute": "hotWater", "kind": "external", "key": "settings.search.hotWaterTarget", "fallback": "Hot water weight or volume", "keywords": ["hot water", "vessel", "target", "weight", "volume"], "availability": []},

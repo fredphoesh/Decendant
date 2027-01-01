@@ -12,6 +12,17 @@ function sourceLine(s, targetTitle, when, translate) {
         return translate("nextGrind.source.you", "Set by you. It stays until you next pull this bean with this profile.")
     case "claude":
         return translate("nextGrind.source.claude", "Suggested by Claude after your last shot.")
+    case "match":
+        return translate("nextGrind.source.match", "Your %1 shot of %2 at %3 matched your reference shot, so stay there.")
+                   .arg(profile).arg(when).arg(setting)
+    case "smallDifference":
+        return translate("nextGrind.source.small", "Your %1 shot of %2 at %3 was only a little off, so pull it again there.")
+                   .arg(profile).arg(when).arg(setting)
+    case "firstShot":
+        return translate("nextGrind.source.firstShot", "Your %1 shot of %2 at %3 was a little slow, which is common for the first shot of the day.")
+                   .arg(profile).arg(when).arg(setting)
+    case "earlierBags":
+        return earlierBagsText(s, translate)
     case "reference":
         return translate("nextGrind.source.reference", "Your reference shot for %1, %2, at %3.")
                    .arg(profile).arg(when).arg(setting)
@@ -42,6 +53,38 @@ function sourceLine(s, targetTitle, when, translate) {
     }
 }
 
+function earlierBagsText(s, translate) {
+    var bags = Number(s.startBags || 0)
+    if (s.startSameCoffee)
+        return bags > 1
+            ? translate("nextGrind.source.sameCoffeeBags", "An estimate for this new bag: where your last %1 bags of this coffee ended up.").arg(bags)
+            : translate("nextGrind.source.sameCoffeeBag", "An estimate for this new bag: where your last bag of this coffee ended up.")
+    return translate("nextGrind.source.sameRoastBags", "An estimate for this new bag: the middle of your last %1 bags with the same roast level.").arg(bags)
+}
+
+// What the app has learned about this grinder and bag, added under the reason; "" when nothing.
+function learnedText(s, translate) {
+    var out = []
+    if (Number(s.stepPairs || 0) > 0)
+        out.push(translate("nextGrind.learned.step", "On your grinder, moving %1 changes the time by about %2%, going by %3 pairs of your shots.")
+                     .arg(s.step).arg(s.stepPercent).arg(s.stepPairs))
+    if (Number(s.ageingDays || 0) > 0)
+        out.push(translate("nextGrind.learned.ageing", "These beans are ageing: at the same grind they run %1% faster than %2 days ago.")
+                     .arg(s.ageingPercent).arg(s.ageingDays))
+    return out.join(" ")
+}
+
+// How far the number is from the shot it rests on: "0.5 finer". "about" while the size of
+// the move is a rule of thumb, not learned from this grinder's shots.
+function moveText(s, translate) {
+    var fine = s.source === "tooFine"
+    var steps = Number(s.moveSteps || 1)
+    var amount = Math.round(steps * Number(s.step || 1) * 100) / 100
+    var sure = steps === 1 || Number(s.stepPairs || 0) > 0
+    return (fine ? (sure ? translate("nextGrind.note.coarser", "%1 coarser") : translate("nextGrind.note.aboutCoarser", "about %1 coarser"))
+                 : (sure ? translate("nextGrind.note.finer", "%1 finer") : translate("nextGrind.note.aboutFiner", "about %1 finer"))).arg(amount)
+}
+
 // The Next Grind popup's account of a calculated number: { title, body }. `s` is the
 // suggestion as GrindSuggestionRequest.computed.
 function basis(s, targetTitle, when, translate) {
@@ -53,6 +96,16 @@ function basis(s, targetTitle, when, translate) {
         : translate("nextGrind.basis.other", "Same bean on %1, ground at %2.").arg(profile).arg(setting)
     var title = translate("nextGrind.basis.title", "Based on your shot of %1").arg(when)
     var source = String(s.source || "")
+    if (source === "earlierBags")
+        return { title: translate("nextGrind.basis.estimate", "Estimate"), body: earlierBagsText(s, translate) }
+    if (source === "match")
+        return { title: title, body: shot + " " + translate("nextGrind.basis.match", "It matched your reference shot, so stay there.") }
+    if (source === "smallDifference")
+        return { title: title, body: shot + " " + translate("nextGrind.basis.small",
+                 "It was only a little off, no more than two shots at one grind often differ. Pull it again before you change anything.") }
+    if (source === "firstShot")
+        return { title: title, body: shot + " " + translate("nextGrind.basis.firstShot",
+                 "It was a little slow, which is common for the first shot of the day. If the next one follows soon, keep this grind.") }
     // Another profile's shot, converted: never worded as a verdict on this one's grind.
     var rough = translate("nextGrind.basis.rough",
         "%1 is a rough estimate from that, as you have no usable shot of this bean on %2 yet.")

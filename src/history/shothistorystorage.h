@@ -234,8 +234,10 @@ public:
     // Read-only: a stored shot's Shot Summary detector results, computed as
     // loadShotRecordStatic computes them, with none of its writes and only the
     // columns the analysis needs. nullopt when the shot does not exist.
+    // `alone`: judged without the shots around it (no grindHold, never dialledIn).
     static std::optional<ShotAnalysis::DetectorResults> analyzeStoredShotStatic(QSqlDatabase& db,
-                                                                                qint64 shotId);
+                                                                                qint64 shotId,
+                                                                                bool alone = false);
     struct UploadSnapshot {
         quint32 dirty = 0;
         qint64 sequence = -1;

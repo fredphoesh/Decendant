@@ -11,6 +11,7 @@ import QtQuick.Layouts
 import QtQuick.Effects
 import QtQuick.Window
 import Decenza
+import "../GrindSuggestionText.js" as GrindSuggestionText
 
 Rectangle {
     id: root
@@ -237,6 +238,7 @@ Rectangle {
     // CI only: the screenshot run drives the home screen through these steps.
     // CI test run only: text for the notes box when the simulated shot has none.
     property string _testBoxText: ""
+    property var _testDial: null       // the dial-in boxes' content, whatever the simulated shots say
     function copyButtonScenePos(): var {
         const p = copyButton.mapToItem(null, copyButton.width / 2, copyButton.height / 2)
         return [p.x, p.y]
@@ -248,6 +250,21 @@ Rectangle {
         else if (step === "unlock") LabPrefs.lockedShotId = 0
         else if (step === "openRecipes") toggleList("recipes")
         else if (step === "openSteamNext") { _steamNext = true; openSteamNext() }
+        else if (step === "plainShots") LabPrefs.steamAfterPlainShots = true
+        else if (step === "dueGrind" && shotIds.length > 0) {
+            _dueGrind = "19"
+            _askShotId = Number(shotData.id || 0)
+        }
+        else if (step === "answerNo") { dialPanel.candidate = String(shotData.grinderSetting || "20"); dialPanel.choosing = true }
+        else if (step === "answerYes") { _testDial = null; answerGrind("19") }
+        else if (step === "dialBoxes")
+            _testDial = { setting: "19", step: 1, ladder: ["17", "18", "19", "20"],
+                          trail: [{ setting: "17", call: "tooFine" }, { setting: "20", call: "tooCoarse" }] }
+        else if (step === "dialDone")
+            _testDial = { setting: "19", dialledIn: true, dialledInAfter: 4,
+                          trail: [{ setting: "20", call: "tooCoarse", hold: "smallDifference" },
+                                  { setting: "19", call: "good", onReference: true }, { setting: "19", call: "good", onReference: true }] }
+        else if (step === "steamSettings") AppShell.steamRequested()
         else if (step === "milkShot") _testMilkShot = true
         else if (step === "openProfiles") toggleList("profiles")
         else if (step === "closeList" && openList !== "") toggleList(openList)
@@ -346,12 +363,17 @@ Rectangle {
             root._waterBaseline = root._lastWaterMl
             if (MachineState.isFlowing) root._steamNext = false
             else root.openSteamNext()
+            if (MachineState.phase === MachineState.Phase.Steaming) {
+                const preset = SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher)
+                if (preset && preset.disabled !== true && preset.name) LabPrefs.lastSteamPreset = preset.name
+            }
             if (MachineState.isFlowing && root.openList !== "") {
                 root.openList = ""
                 HomePresetActions.withdrawMilkSample("idleRow")
             }
             // The new shot shows as usual, whatever was being browsed.
             if (MachineState.phase === MachineState.Phase.Preinfusion || MachineState.phase === MachineState.Phase.Pouring) {
+                if (!root._shotPulled) root.noteDueGrind()
                 root._shotPulled = true
                 root.endBrowse()
             }
@@ -459,10 +481,14 @@ Rectangle {
         _lastSavedShot = _savedShot
         if (liveMode || !added || !_shotPulled) return
         _shotPulled = false
+        askAboutGrind(_savedShot)
         const recipe = followingRecipe ? RecipeService.recipes.find(r => r.id === RecipeService.activeRecipeId) : null
         let milk = false
         try { milk = !!(recipe && recipe.steamJson && JSON.parse(recipe.steamJson).hasMilk) } catch (e) { return }
-        _steamNext = milk || _testMilkShot
+        // Without a recipe the user's own choice decides (Steam settings); tea and cleaning never.
+        const plain = !recipe && LabPrefs.steamAfterPlainShots
+                      && ["", "espresso"].includes(String(ProfileService.currentProfileSummary.beverageType || ""))
+        _steamNext = milk || plain || _testMilkShot
         openSteamNext()
     }
     // Whether the page holding this one is the settled current page: leaving it, and the slide
@@ -484,8 +510,59 @@ Rectangle {
         if (!_steamNext || !pageActive || !canWeighMilk()) return
         _steamNext = false
         if (openList !== "steam" && listItems("steam").length > 0) toggleList("steam")
+        selectLastSteamPreset()
         cupStillOn = _milkLoad
     }
+    // A recipe without milk leaves Heater off selected; the steam row opens with the preset
+    // last steamed with instead.
+    function selectLastSteamPreset(): void {
+        const selected = SteamService.getSteamPitcherPreset(SteamService.state.selectedSteamPitcher)
+        if (openList !== "steam" || (selected && selected.disabled !== true && selected.name)) return
+        const presets = Array.from(SteamService.state.steamPitcherPresets || [])
+        const usable = p => p && p.disabled !== true && !!p.name
+        let index = presets.findIndex(p => usable(p) && p.name === LabPrefs.lastSteamPreset)
+        if (index < 0) index = presets.findIndex(usable)
+        if (index < 0) return
+        HomePresetActions.selectSteamPitcher(index)
+        HomePresetActions.offerMilkSample("idleRow")
+    }
+    // ---- "Did you grind at 19?" ----
+    // Asked once after a shot for which NEXT GRIND was not the grind recorded.
+    property string _dueGrind: ""
+    property int _askShotId: 0
+    readonly property string askGrind: _askShotId > 0 && Number(shotData.id || 0) === _askShotId
+                                       && String(shotData.grinderSetting || "") !== _dueGrind ? _dueGrind : ""
+    function noteDueGrind(): void {
+        const due = String(geniusRequest.suggestion.setting || "")
+        _askShotId = 0
+        _dueGrind = due !== String(RecipeContext.preferences.dyeGrinderSetting || "") ? due : ""
+    }
+    function askAboutGrind(shotId: int): void {
+        if (_dueGrind !== "") _askShotId = shotId
+    }
+    function answerGrind(setting: string): void {
+        const id = _askShotId
+        _askShotId = 0
+        if (id <= 0 || setting === "" || setting === String(shotData.grinderSetting || "")) return
+        HistoryService.requestUpdateShotMetadata(id, { grinderSetting: setting })
+        if (Number(shotData.id) === id) shotData = Object.assign({}, shotData, { grinderSetting: setting })
+        // The grinder is where it was for that shot.
+        if (RecipeContext.ready)
+            RecipeContext.setPreference(RecipeContext.newRequestId(), "grindDialIn",
+                                        { dyeGrinderSetting: setting }, RecipeContext.revision)
+    }
+    // The boxes belong to the newest shot, on the bean and profile now loaded.
+    readonly property bool dialPanelMatches: isLatestShot && !liveMode
+        && LabPrefs.grindKey(String(shotData.beanBrand || ""), String(shotData.beanType || ""),
+                             String(shotData.profileName || "")) === geniusRequest.planKey
+    // The verdict says which way; this adds the number it comes to.
+    readonly property string verdictNumber: {
+        const s = geniusRequest.suggestion
+        const moves = s.source === "tooFine" || s.source === "tooCoarse"
+        return moves && Number(s.startShotId || 0) === Number(shotData.id || -1)
+            ? " " + TranslationManager.translate("lab.dial.verdictNumber", "Next grind: %1.").arg(s.setting) : ""
+    }
+
     // The coffee cup just filled, until it is lifted: not something to ask "Not Jug?" about.
     property bool cupStillOn: false
     readonly property bool _milkLoad: PreparationService.state.milk.loadPresent
@@ -664,6 +741,13 @@ Rectangle {
                  : TranslationManager.translate("nextGrind.note.claudeWas", "Claude, was %1").arg(was)
         }
         case "reference": return TranslationManager.translate("nextGrind.note.reference", "reference")
+        case "tooFine":
+        case "tooCoarse": return GrindSuggestionText.moveText(s, TranslationManager.translate)
+        case "match": return s.dialledIn === true ? TranslationManager.translate("nextGrind.note.dialledIn", "dialled in")
+                                                 : TranslationManager.translate("nextGrind.note.stay", "stay here")
+        case "smallDifference":
+        case "firstShot": return TranslationManager.translate("nextGrind.note.stay", "stay here")
+        case "earlierBags":
         case "derived": return TranslationManager.translate("nextGrind.note.estimate", "estimate")
         default: return TranslationManager.translate("nextGrind.note.fromDate", "from %1")
             .arg(new Date(Number(s.startTimestamp || 0) * 1000).toLocaleDateString(Qt.locale(), "d MMM"))
@@ -719,7 +803,7 @@ Rectangle {
 
     Connections {
         target: HistoryService
-        function onHistoryChanged() { root.refreshShots() }
+        function onHistoryChanged() { LabPrefs.reload(); root.refreshShots() }
         function onPageReady(requestId, offset, results, totalCount, reason) {
             if (requestId !== root._pageRequestId) return
             root._pageRequestId = ""
@@ -1235,6 +1319,7 @@ Rectangle {
                     spacing: 6 * root.u
 
                     ColumnLayout {
+                        id: textColumn
                         Layout.preferredWidth: root.width * 0.21
                         Layout.minimumWidth: root.width * 0.21
                         Layout.maximumWidth: root.width * 0.21
@@ -1317,7 +1402,7 @@ Rectangle {
                                             required property var modelData
                                             width: summaryColumn.width
                                             wrapMode: Text.Wrap
-                                            text: modelData.text || ""
+                                            text: (modelData.text || "") + (modelData.type === "verdict" ? root.verdictNumber : "")
                                             font.family: Theme.bodyFont.family
                                             font.pixelSize: (modelData.type === "verdict" ? 15 : 13) * root.u
                                             color: modelData.type === "verdict" ? Theme.textColor : Theme.textSecondaryColor
@@ -1328,7 +1413,26 @@ Rectangle {
 
                         }
 
+                        // Only in space the text leaves free; the question always shows, over a text
+                        // that scrolls.
+                        DialInPanel {
+                            id: dialPanel
+                            Layout.fillWidth: true
+                            Layout.leftMargin: 8 * root.u
+                            Layout.rightMargin: 4 * root.u
+                            u: root.u
+                            valueColor: root.valueColor
+                            suggestion: root._testDial || root.geniusRequest.suggestion
+                            askSetting: root.askGrind
+                            recordedSetting: String(root.shotData.grinderSetting || "")
+                            visible: asking || (hasContent && (root.dialPanelMatches || root._testDial)
+                                     && summaryColumn.implicitHeight + 16 * root.u + 74 * root.u
+                                        + controlsRow.height + 2 * textColumn.spacing <= textColumn.height)
+                            onAnswered: (setting) => root.answerGrind(setting)
+                        }
+
                         RowLayout {
+                            id: controlsRow
                             Layout.fillWidth: true
                             spacing: 0
                             LabAppControls { size: 30 * root.u }

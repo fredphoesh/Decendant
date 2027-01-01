@@ -1,4 +1,5 @@
 #include "fullbackuprestore.h"
+#include "labsettingsbackup.h"
 
 #include "ai/aiconversation.h"
 #include "ai/aimanager.h"
@@ -475,6 +476,7 @@ void FullBackupRestore::applySettingsData(const std::shared_ptr<PreparedArchive>
                 settings.setValue(QStringLiteral("localization/language"),
                                   extra.value(QStringLiteral("language")).toString());
             settings.sync();
+            LabSettingsBackup::apply(extra.value(QStringLiteral("lab")).toObject(), options.merge);
         }
     }
 }

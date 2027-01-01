@@ -35,7 +35,9 @@ inline BadgeFlags deriveBadgesFromAnalysis(const ShotAnalysis::DetectorResults& 
     flags.skipFirstFrameDetected = d.skipFirstFrame;
     flags.channelingDetected = (d.channelingSeverity == QStringLiteral("sustained"));
     // The user's reference shot settles the grind either way.
-    if (d.grindCallBasis == QLatin1String("reference"))
+    if (!d.grindHold.isEmpty())
+        flags.grindIssueDetected = false;
+    else if (d.grindCallBasis == QLatin1String("reference"))
         flags.grindIssueDetected = d.grindCall != QLatin1String("good");
     else
         flags.grindIssueDetected = d.manualPressureRescue

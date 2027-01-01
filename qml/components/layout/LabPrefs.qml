@@ -4,10 +4,15 @@ import QtCore as QC
 
 // Decenza-Lab: which home screen is shown, kept in one place so every page follows it.
 QC.Settings {
+    id: root
     category: "lab"
     property bool newHome: true
     // Shot shown greyed under the next live shot for comparison (0 = none).
     property int lockedShotId: 0
+    // After a shot pulled without a recipe, the steam presets open as after a milk recipe.
+    property bool steamAfterPlainShots: false
+    // Name of the steam preset last steamed with, for when Heater off is the one selected.
+    property string lastSteamPreset: ""
     // Live graph zooms to full screen when a shot starts.
     property bool fullScreenDuringShots: false
     // The home screen's own line choice, separate from Shot Review's (JSON of show* keys).
@@ -31,6 +36,16 @@ QC.Settings {
     // The shot each profile is judged against. JSON, read by src/core/referenceshot.h:
     // {profile title: {shotId, resistance, durationSec, yieldG}}.
     property string referenceShots: "{}"
+
+    // A restored backup writes these behind this object's back.
+    function reload(): void {
+        sync()
+        for (const key of ["homeCurves", "nextGrinds", "referenceShots", "aiExcludedRecipes", "lastSteamPreset"])
+            root[key] = String(value(key, root[key]))
+        for (const key of ["newHome", "fullScreenDuringShots", "steamAfterPlainShots"])
+            root[key] = String(value(key, root[key])) === "true"
+        root.lockedShotId = Number(value("lockedShotId", root.lockedShotId))
+    }
 
     function _map(json: string): var {
         try { return JSON.parse(json) || {} } catch (e) { return {} }

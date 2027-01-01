@@ -156,10 +156,13 @@ DecenzaDialog {
         return DateUtils.shotTimeLabel(ts, Qt.locale(), Settings.app.use12HourTime)
     }
     readonly property var calculated: root._request.computed
-    readonly property var basis: String(root.calculated.setting || "").length > 0
-        ? GrindSuggestionText.basis(root.calculated, root.profileTitle,
-                                    root.shotTime(Number(root.calculated.startTimestamp || 0)), TranslationManager.translate)
-        : null
+    readonly property var basis: {
+        if (String(root.calculated.setting || "").length === 0) return null
+        const b = GrindSuggestionText.basis(root.calculated, root.profileTitle,
+                                            root.shotTime(Number(root.calculated.startTimestamp || 0)), TranslationManager.translate)
+        const learned = GrindSuggestionText.learnedText(root.calculated, TranslationManager.translate)
+        return learned === "" ? b : { title: b.title, body: b.body + " " + learned }
+    }
     // Once Claude or the user has set a number: every number on offer, to compare and switch.
     readonly property var options: {
         const plan = root._request.planned

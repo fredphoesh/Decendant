@@ -78,7 +78,7 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    faster to 41 g (that figure alone is not certain). 7 back-to-back pairs later in the day: no consistent direction
    (mean 0%, single pairs -20 to +24%). Water starts cooler in the first shot (mean 2.6 C at 5 s), but how cool did
    not predict the size of the drop. So: a real tendency, too variable to correct for. AGREED by Mark
-   for the next build (3721), NOT coded yet: after the first shot of the day, when it came out only a little too fine
+   for 3721, CODED (`grindHold` "firstShot"): after the first shot of the day, when it came out only a little too fine
    (`grindCall` "tooFine", `grindCallSteps` 1, not a rescue, choke or cut-short shot), the verdict says it is a
    little slow, which is common for the first shot of the day, and to keep the grind; NEXT GRIND does not move. His
    condition: only when the next shot follows quite soon, so NEXT GRIND holds for about 30 minutes after that shot
@@ -111,9 +111,10 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    table is kept only as a record in `claude/Reference shot targets.md`.
 8. Moving to a new tablet (1 Jan 2027, he is getting one): a backup does NOT carry Decendant's own `lab/*` settings
    (LabPrefs: reference shots, NEXT GRIND choices, home screen choices). They are missing from both the backup's
-   extra settings and the Wi-Fi transfer. Offered: add them to the backup in 3721, before he moves. Reference shots
-   are stored by shot number, so check those numbers survive a restore with "Merge with existing data" off.
-9. Dial-in boxes on the home screen. AGREED by Mark 1 Jan 2027 for the next build (3721), NOT coded yet. Drawing:
+   extra settings and the Wi-Fi transfer. CODED in 3721: `src/core/labsettingsbackup.h` carries the whole `lab` group both
+   ways. Shot numbers survive a restore with "Merge with existing data" off; with it on, choices already made on the
+   new tablet stay.
+9. Dial-in boxes on the home screen. AGREED by Mark 1 Jan 2027 for 3721. CODED. Drawing:
    https://claude.ai/artifact/LkpqAwAvWSAGfooWmDDpd9 (four screens). In `LabHome.qml`, in the empty space of the left
    panel under the verdict and above the power button; nothing else moves or shrinks.
    - Three boxes: the last shots of this bean AND profile (grind number, "too slow" / "too fast" / "a bit slow" /
@@ -132,6 +133,13 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    - New bag: a starting grind from his own earlier bags (same profile, like roast level), marked "estimate".
    - Ageing beans: a note when shots of one bag at one setting get steadily faster over several days. A trend only,
      never from one or two shots.
+   How it is built: `DialInPanel.qml` draws it; `grindSuggestionFor` (`addTrail`, `learnDialResponse`, `earlierBagsStart`,
+   `addAgeing` in dialing_blocks.cpp) supplies it; the verdict's own reasons are `grindHold` and `dialledIn` in
+   ShotAnalysis. "Dialled in" needs a reference shot for the profile; without one the boxes say "on target".
+   Checked against his backup of 31 Dec: 79 pairs of his shots agree that 0.5 on his dial changes the time by about 3%.
+10. Steam option, asked for 1 Jan 2027, CODED in 3721: Steam settings, lower down, "Open Steam after every shot"
+   (`LabPrefs.steamAfterPlainShots`, off to begin with). A shot without a recipe then opens the steam row as a milk recipe
+   does, with the preset steamed with last if Heater off was selected. A recipe without milk leaves it closed.
 
 ## How to merge an update
 

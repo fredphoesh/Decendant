@@ -2884,6 +2884,155 @@ private slots:
         });
     }
 
+    // Decendant: small differences and the day's first shot keep the grind, two matches are
+    // "dialled in", and the trail shows the same shots the number rests on.
+    void nextGrind_holdsAndTrail()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("next_grind_hold"), [&](QSqlDatabase& db) {
+            const QString title = QStringLiteral("D-Flow / Q");
+            const qint64 now = QDateTime::currentSecsSinceEpoch();
+            const qint64 day = now - 5 * 86400;
+            const qint64 ref = ggSeedQ(db, QStringLiteral("h-0"), day, QStringLiteral("5"), 8.0);
+            const qint64 second = ggSeedQ(db, QStringLiteral("h-1"), day + 600, QStringLiteral("5"), 8.0);
+            QVERIFY(ref > 0 && second > 0);
+            const qint64 pkg = projectionForShot(db, ref).equipmentId;
+            const auto measured = ShotHistoryStorage::analyzeStoredShotStatic(db, ref, true);
+            QVERIFY(measured && measured->pourResistance > 0.0);
+            // The reference `ratio` times easier to push water through than the shots stored here.
+            const auto reference = [&](double ratio) {
+                const QJsonObject one{{QStringLiteral("shotId"), ref},
+                                      {QStringLiteral("resistance"), measured->pourResistance / ratio}};
+                AppSettings().setValue(QStringLiteral("lab/referenceShots"), QString::fromUtf8(
+                    QJsonDocument(QJsonObject{{title, one}}).toJson(QJsonDocument::Compact)));
+            };
+            const auto cleanup = qScopeGuard([] { AppSettings().remove(QStringLiteral("lab/referenceShots")); });
+            const auto suggest = [&] {
+                return DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                    QStringLiteral("TestBean"), QString(), kbOf(title), title);
+            };
+            const auto source = [](const QVariantMap& r) { return r.value(QStringLiteral("source")).toString(); };
+            const auto setting = [](const QVariantMap& r) { return r.value(QStringLiteral("setting")).toString(); };
+
+            reference(1.0);
+            QVariantMap r = suggest();
+            QCOMPARE(source(r), QStringLiteral("match"));
+            QCOMPARE(setting(r), QStringLiteral("5"));
+            QCOMPARE(r.value(QStringLiteral("dialledIn")).toBool(), true);
+            QCOMPARE(r.value(QStringLiteral("dialledInAfter")).toInt(), 2);
+            QCOMPARE(r.value(QStringLiteral("trail")).toList().size(), qsizetype(2));
+            QCOMPARE(r.value(QStringLiteral("trail")).toList().last().toMap().value(QStringLiteral("shotId")).toLongLong(), second);
+
+            // 1.25 times slower: normal variation, stay.
+            reference(1.25);
+            r = suggest();
+            QCOMPARE(source(r), QStringLiteral("smallDifference"));
+            QCOMPARE(setting(r), QStringLiteral("5"));
+            QVERIFY(!r.contains(QStringLiteral("dialledIn")));
+            // The same again at the same grind: now it counts.
+            QVERIFY(ggSeedQ(db, QStringLiteral("h-2"), day + 1200, QStringLiteral("5"), 8.0) > 0);
+            r = suggest();
+            QCOMPARE(source(r), QStringLiteral("tooFine"));
+            QVERIFY(setting(r).toDouble() > 5.0);
+
+            // The first shot of a day, 1.4 times slower: stay for half an hour, then move.
+            const qint64 morning = ggSeedQ(db, QStringLiteral("h-3"), now - 60, QStringLiteral("5"), 8.0);
+            QVERIFY(morning > 0);
+            reference(1.4);
+            r = suggest();
+            QCOMPARE(source(r), QStringLiteral("firstShot"));
+            QCOMPARE(setting(r), QStringLiteral("5"));
+            QCOMPARE(r.value(QStringLiteral("holdUntil")).toLongLong(), now - 60 + 1800);
+            QSqlQuery u(db);
+            QVERIFY(u.exec(QStringLiteral("UPDATE shots SET timestamp = %1 WHERE id = %2").arg(now - 3600).arg(morning)));
+            QCOMPARE(source(suggest()), QStringLiteral("tooFine"));
+        });
+    }
+
+    // Decendant: what one step does is used only once the grinder's own shots agree on it.
+    void nextGrind_learnsStepSize()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("next_grind_step"), [&](QSqlDatabase& db) {
+            const QString title = QStringLiteral("D-Flow / Q");
+            constexpr qint64 kDay = 86400;
+            const qint64 slow = ggSeedQ(db, QStringLiteral("s-0"), 100 * kDay, QStringLiteral("10"), 8.0);
+            QVERIFY(slow > 0);
+            const qint64 pkg = projectionForShot(db, slow).equipmentId;
+            QSqlQuery u(db);
+            QVERIFY(u.exec(QStringLiteral("UPDATE shots SET duration_seconds = 40 WHERE id = %1").arg(slow)));
+            const auto measured = ShotHistoryStorage::analyzeStoredShotStatic(db, slow, true);
+            QVERIFY(measured && measured->pourResistance > 0.0);
+            const QJsonObject one{{QStringLiteral("shotId"), 99999}, {QStringLiteral("durationSec"), 30.0},
+                                  {QStringLiteral("resistance"), measured->pourResistance / 1.45},
+                                  {QStringLiteral("yieldG"), 36.0}};
+            AppSettings().setValue(QStringLiteral("lab/referenceShots"), QString::fromUtf8(
+                QJsonDocument(QJsonObject{{title, one}}).toJson(QJsonDocument::Compact)));
+            const auto cleanup = qScopeGuard([] { AppSettings().remove(QStringLiteral("lab/referenceShots")); });
+            const auto suggest = [&] {
+                return DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                    QStringLiteral("TestBean"), QString(), kbOf(title), title);
+            };
+            QVariantMap r = suggest();
+            QCOMPARE(r.value(QStringLiteral("source")).toString(), QStringLiteral("tooFine"));
+            QCOMPARE(r.value(QStringLiteral("moveSteps")).toInt(), 1);
+            QVERIFY(!r.contains(QStringLiteral("stepPercent")));
+
+            // Ten shots of another coffee, one dial unit apart, each unit coarser 15% faster.
+            for (int i = 0; i < 10; ++i) {
+                const qint64 id = ggSeed(db, QStringLiteral("p-%1").arg(i), 50 * kDay + i * 3600, title,
+                                         QStringLiteral("d-flow-q-variant"), QString::number(8 + i % 2), 0, 36.0,
+                                         QStringLiteral("OtherBean"));
+                QVERIFY(u.exec(QStringLiteral("UPDATE shots SET duration_seconds = %1 WHERE id = %2")
+                                   .arg(i % 2 ? 34.0 : 40.0).arg(id)));
+            }
+            r = suggest();
+            QCOMPARE(r.value(QStringLiteral("stepPairs")).toInt(), 9);
+            const double step = r.value(QStringLiteral("step")).toDouble();
+            // ln(40/30) / ln(40/34) = 1.77 units.
+            QCOMPARE(r.value(QStringLiteral("moveSteps")).toInt(), std::clamp(qRound(1.77 / step), 1, 2));
+        });
+    }
+
+    // Decendant: a new bag starts from the coffee's own earlier bag, and beans that run
+    // steadily faster at one grind are called ageing.
+    void nextGrind_newBagAndAgeing()
+    {
+        const QString path = freshDbPath();
+        initAndClose(path);
+        withRawDb(path, QStringLiteral("next_grind_bag"), [&](QSqlDatabase& db) {
+            const QString title = QStringLiteral("Cremina");
+            const QString kb = QStringLiteral("cremina-lever-machine");
+            constexpr qint64 kDay = 86400;
+            QSqlQuery u(db);
+            qint64 pkg = 0;
+            for (int i = 0; i < 6; ++i) {
+                const qint64 id = ggSeed(db, QStringLiteral("b-%1").arg(i), (100 + i) * kDay, title, kb,
+                                         QStringLiteral("12"), 0);
+                pkg = projectionForShot(db, id).equipmentId;
+                QVERIFY(u.exec(QStringLiteral("UPDATE shots SET duration_seconds = %1 WHERE id = %2")
+                                   .arg(40.0 - 2.0 * i + (i % 2) * 0.3).arg(id)));
+            }
+            const auto suggest = [&](const QString& roast) {
+                return DialingBlocks::grindSuggestionFor(db, pkg, QStringLiteral("TestRoaster"),
+                    QStringLiteral("TestBean"), roast, kbOf(title), title);
+            };
+            const QVariantMap old = suggest(QString());
+            QCOMPARE(old.value(QStringLiteral("ageingDays")).toInt(), 5);
+            QVERIFY(old.value(QStringLiteral("ageingPercent")).toInt() >= 20);
+            const QVariantMap fresh = suggest(QStringLiteral("2026-12-20"));
+            QCOMPARE(fresh.value(QStringLiteral("source")).toString(), QStringLiteral("earlierBags"));
+            QCOMPARE(fresh.value(QStringLiteral("setting")).toString(), QStringLiteral("12"));
+            QCOMPARE(fresh.value(QStringLiteral("startSameCoffee")).toBool(), true);
+            QVERIFY(!fresh.contains(QStringLiteral("ageingDays")));
+            // One bad day is not a trend.
+            QVERIFY(u.exec(QStringLiteral("UPDATE shots SET duration_seconds = 40")));
+            QVERIFY(!suggest(QString()).contains(QStringLiteral("ageingDays")));
+        });
+    }
+
     // Decendant: a newer shot of the bean on another profile, judged too fine, must not
     // overrule the bean's own shots on the asked profile; without any it still counts.
     void nextGrind_ownProfileComesBeforeNewerOtherProfile()

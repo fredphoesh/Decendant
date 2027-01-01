@@ -649,6 +649,7 @@ Task ownership refers to sections in `tasks.md`. Each group's completion must re
 | `qml/components/layout/GestureActionRow.qml` | 22 | native + Wasm | presentation; `SettingsLayoutTab.qml` (22) |
 | `qml/components/layout/LayoutActions.qml` | 22 | native + Wasm | shared action/gesture dispatcher; Home and layout widgets (22.3/22.4) |
 | `qml/components/layout/LayoutBarZone.qml` | 22 | native + Wasm | presentation; `IdlePage.qml` (14) |
+| `qml/components/layout/DialInPanel.qml` | 22 | native + Wasm | presentation; Decendant dial-in boxes (`LabHome.qml`) |
 | `qml/components/layout/LabHome.qml` | 22 | native + Wasm | presentation; Decenza-Lab home (`IdlePage.qml`, `EspressoPage.qml`) |
 | `qml/components/layout/LabPrefs.qml` | 22 | native + Wasm | state; Decenza-Lab home-screen choice (`IdlePage.qml`, `EspressoPage.qml`, `SettingsLayoutTab.qml`) |
 | `qml/components/layout/LabAppControls.qml` | 22 | native + Wasm | view; Decendant connection dot, Sleep and Settings (`StatusBar.qml`, `LabHome.qml`) |

@@ -1164,6 +1164,21 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
         if (type == "caution") hasCaution = true;
     }
 
+    // --- Is it a reason to move the grind, or to pull it again? ---
+    const bool againstReference = d.grindCallBasis == QLatin1String("reference") && !judge.isReference;
+    if (!hasWarning && d.grindCallSteps == 1
+        && (againstReference || d.grindCallBasis == QLatin1String("target"))) {
+        const double ratio = againstReference ? d.pourResistance / judge.reference.resistance : 0.0;
+        const bool small = againstReference && ratio < REFERENCE_SMALL_FINE_RATIO
+            && ratio > REFERENCE_SMALL_COARSE_RATIO;
+        if (d.grindCall == QLatin1String("tooFine") && judge.firstShotOfDay && judge.firstShotOfDay())
+            d.grindHold = QStringLiteral("firstShot");
+        else if (small && (!judge.previousCall || judge.previousCall() != d.grindCall))
+            d.grindHold = QStringLiteral("smallDifference");
+    } else if (!hasWarning && againstReference && d.grindCall == QLatin1String("good")) {
+        d.dialledIn = judge.previousCall && judge.previousCall() == d.grindCall;
+    }
+
     QVariantMap verdict;
     if (pourTruncated) {
         // Names the unreliable detectors, or a user seeing no Channeling chip
@@ -1186,6 +1201,16 @@ ShotAnalysis::AnalysisResult ShotAnalysis::analyzeShot(
     } else if (judge.isReference) {
         d.verdictCategory = QStringLiteral("reference");
         verdict["text"] = QStringLiteral("This is your reference shot for this profile.");
+    } else if (d.grindHold == QLatin1String("firstShot")) {
+        d.verdictCategory = QStringLiteral("firstShotOfDay");
+        verdict["text"] = QStringLiteral("Verdict: A little slow, which is common for the first shot of the day. "
+                                         "Keep this grind if the next one follows soon.");
+    } else if (d.grindHold == QLatin1String("smallDifference")) {
+        d.verdictCategory = QStringLiteral("referenceSmallDifference");
+        verdict["text"] = QStringLiteral("Verdict: Normal variation. Pull it again at this grind.");
+    } else if (d.dialledIn) {
+        d.verdictCategory = QStringLiteral("dialledIn");
+        verdict["text"] = QStringLiteral("Verdict: Dialled in. Two matching shots. Keep this grind.");
     } else if (d.grindCallBasis == QLatin1String("reference") && d.grindCall != QLatin1String("good")) {
         const bool fine = d.grindCall == QLatin1String("tooFine");
         const bool far = d.grindCallSteps > 1;
