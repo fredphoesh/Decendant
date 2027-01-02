@@ -144,9 +144,14 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    Cause: `LabHome.dialPanelMatches` shows them only when the shot on screen is the newest one AND has the bean and
    profile now loaded, so choosing another recipe hides them. Data is there: in his 31 Dec backup Yunnan, Peru 16 and
    Planadas on Cremina 42g have 11, 24 and 7 shots. Second cause: a long text in the panel hides them too.
-   Fix: always show the boxes for the bean and profile now loaded, whatever shot is on screen; name that bean in the
-   caption; keep them over a long text, which scrolls; with no shots yet, show only the next grind, or say so.
-   Test with the loaded bean/profile different from the latest shot's (the 3721 pictures used made-up box content).
+   Fix, Mark's own design (2 Jan, replaces "follow what is loaded"): the boxes ALWAYS belong to the shot on the graph, as
+   the text above them does, never to what is merely selected at the top. Double tap on a recipe, profile or bean opens
+   its shots ("1 of 12"), and the boxes change with each graph. NEXT GRIND at the top keeps following what is loaded.
+   Proposed to him, not confirmed: left box = the shot before it (same bag and profile), middle = the shot on the graph,
+   outlined, right = the next grind (newest shot) or the shot that came after it (older shot). So an older shot never
+   shows today's advice under its own verdict. Keep the boxes over a long text, which scrolls.
+   Test with the loaded bean/profile different from the graph's shot, and by stepping through a browsed list on real
+   boxes (the 3721 pictures used made-up box content).
 
 ## How to merge an update
 
