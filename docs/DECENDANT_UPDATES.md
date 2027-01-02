@@ -147,11 +147,23 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
    Fix, Mark's own design (2 Jan, replaces "follow what is loaded"): the boxes ALWAYS belong to the shot on the graph, as
    the text above them does, never to what is merely selected at the top. Double tap on a recipe, profile or bean opens
    its shots ("1 of 12"), and the boxes change with each graph. NEXT GRIND at the top keeps following what is loaded.
-   Proposed to him, not confirmed: left box = the shot before it (same bag and profile), middle = the shot on the graph,
-   outlined, right = the next grind (newest shot) or the shot that came after it (older shot). So an older shot never
-   shows today's advice under its own verdict. Keep the boxes over a long text, which scrolls.
+   AGREED 2 Jan ("number 2"): the boxes never give advice. They show only shots really pulled: the last three of that bag
+   and profile up to and including the shot on the graph, which is the last box, outlined. NEXT GRIND at the top is the
+   only advice. Keep the boxes over a long text, which scrolls.
    Test with the loaded bean/profile different from the graph's shot, and by stepping through a browsed list on real
    boxes (the 3721 pictures used made-up box content).
+12. Zero the scale when steaming ends, asked for 2 Jan 2027, for 3722, NOT coded, waiting for his "build". He pours an
+   exact weight of milk into the cup already standing on the scale.
+   - On `MachineState::steamFlowStopped` (steam really off; the phase stays Steaming through the purge, so phase change
+     is too late and could land mid-pour), once, and only if something stands on the scale. A cup put on later is NOT
+     zeroed: it could be the dose cup.
+   - Big numbers only once the weight rises (about 3 g of milk), not for the tare itself: `LabHome.scaleBig` now shows
+     after any tare at idle, so this one must be told apart. Gone as now: 6 s after settling, or a touch.
+   - Cup lifted without a pour: the scale would read minus the cup. Zero it again when it settles there.
+   - Checked in code: a shot tares itself at its start (`onEspressoCycleStarted`), hot water too; dose and jug weighing
+     learn a new empty reading within 1 s. Milk must never count as a dose (5-45 g): hold bean capture until the cup is
+     lifted. A tare resets both detectors (`onTareCompleted`), and the jug is at the wand then, so nothing is lost.
+   - Proposed: a switch in Steam settings, "Zero the scale after steaming", on to begin with.
 
 ## How to merge an update
 
