@@ -264,6 +264,7 @@ Rectangle {
             _testDial = { dialledIn: true, dialledInAfter: 4,
                           trail: [{ setting: "20", call: "tooCoarse", hold: "smallDifference" },
                                   { setting: "19", call: "good", onReference: true }, { setting: "19", call: "good", onReference: true }] }
+        else if (step === "goBack") AppShell.backRequested()
         else if (step === "steamSettings") AppShell.steamRequested()
         else if (step === "milkShot") _testMilkShot = true
         else if (step === "openProfiles") toggleList("profiles")

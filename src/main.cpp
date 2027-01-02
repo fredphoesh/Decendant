@@ -3539,6 +3539,7 @@ int main(int argc, char *argv[])
             });
             // A cup stands on the scale while steaming: zeroed as the steam stops, then 100 g of
             // milk goes in with the big numbers up.
+            QTimer::singleShot(247500, shotWindow, [lab]() { lab(QStringLiteral("goBack")); });
             QTimer::singleShot(248000, &machineState, [onScale]() { onScale(250.0); });
             QTimer::singleShot(250500, &de1Device, [&de1Device]() { de1Device.startSteam(); });
             QTimer::singleShot(253000, &de1Device, [&de1Device]() { de1Device.requestIdle(); });
@@ -3548,6 +3549,7 @@ int main(int argc, char *argv[])
             });
             for (int i = 1; i <= 20; ++i)
                 QTimer::singleShot(256200 + 250 * i, &machineState, [onScale, i]() { onScale(250.0 + 5.0 * i); });
+            QTimer::singleShot(259000, shotWindow, [grab]() { grab(QStringLiteral("42-milk-pouring.png")); });
             QTimer::singleShot(262000, &machineState, [&machineState, grab]() {
                 DIAG_INFO(APP, "LabTest") << "scale after 100 g of milk:" << machineState.scaleWeight();
                 grab(QStringLiteral("41-milk-pour.png"));

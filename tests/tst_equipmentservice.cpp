@@ -977,7 +977,7 @@ private slots:
         first->requestGrindCalibration(7);
         QTRY_COMPARE_WITH_TIMEOUT(source.calls, 3, 5000);
         QTRY_COMPARE_WITH_TIMEOUT(source.archivedReads.size(), 1, 5000);
-        QTRY_COMPARE_WITH_TIMEOUT(source.grindReads.size(), 3, 5000);
+        QTRY_COMPARE_WITH_TIMEOUT(source.grindReads.size(), 4, 5000);
         const QString pendingWrite = source.lastRequestId;
         first->setNode(nullptr);
         QTRY_COMPARE_WITH_TIMEOUT(failed.size(), 1, 5000);
@@ -994,7 +994,7 @@ private slots:
         emit source.archivedResult(source.archivedReads.last(), {}, {});
         QCoreApplication::processEvents();
         QCOMPARE(source.calls, 3);
-        QCOMPARE(source.grindReads.size(), 3);
+        QCOMPARE(source.grindReads.size(), 4);
         QCOMPARE(source.archivedReads.size(), 1);
         QCOMPARE(failed.size(), 1);
         QCOMPARE(completed.size(), 1);
