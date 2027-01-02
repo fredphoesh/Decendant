@@ -140,6 +140,13 @@ hidden, and new shots get none), and the milk weigh button on Shot Review.
 10. Steam option, asked for 1 Jan 2027, RELEASED in 3721: Steam settings, lower down, "Open Steam after every shot"
    (`LabPrefs.steamAfterPlainShots`, off to begin with). A shot without a recipe then opens the steam row as a milk recipe
    does, with the preset steamed with last if Heater off was selected. A recipe without milk leaves it closed.
+11. Dial-in boxes hidden most of the time, reported by Mark 2 Jan 2027 on 3721. For 3722, NOT coded, waiting for his "build".
+   Cause: `LabHome.dialPanelMatches` shows them only when the shot on screen is the newest one AND has the bean and
+   profile now loaded, so choosing another recipe hides them. Data is there: in his 31 Dec backup Yunnan, Peru 16 and
+   Planadas on Cremina 42g have 11, 24 and 7 shots. Second cause: a long text in the panel hides them too.
+   Fix: always show the boxes for the bean and profile now loaded, whatever shot is on screen; name that bean in the
+   caption; keep them over a long text, which scrolls; with no shots yet, show only the next grind, or say so.
+   Test with the loaded bean/profile different from the latest shot's (the 3721 pictures used made-up box content).
 
 ## How to merge an update
 
