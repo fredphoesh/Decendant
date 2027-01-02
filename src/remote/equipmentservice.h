@@ -47,6 +47,9 @@ public:
     Q_INVOKABLE QString requestGrindSuggestion(qint64 packageId, const QString& beanBrand,
                                               const QString& beanType, const QString& roastDate,
                                               const QString& profileTitle);
+    // The bag's shots up to one shot (DialingBlocks::dialTrailForShot), with `shotId`; same
+    // request id rule.
+    Q_INVOKABLE QString requestGrindTrail(qint64 shotId);
     // `replacePair` clears the other side first (DialingBlocks::markGrindCalibrationAnchor).
     Q_INVOKABLE void requestSetGrindAnchor(qint64 shotId, const QString& side,
                                           qint64 expectedPackageId, bool replacePair = false);
@@ -68,6 +71,7 @@ signals:
     void archivedFailed(const QString& reason);
     void grindCalibrationReady(qint64 packageId, const QVariantMap& calibration);
     void grindSuggestionReady(const QVariantMap& suggestion);
+    void grindTrailReady(const QVariantMap& trail);
     // `replacePair` and `expectedPackageId` echo the request this result answers.
     void grindAnchorMarked(qint64 shotId, const QString& side, const QString& error,
                            bool replacePair, qint64 expectedPackageId);

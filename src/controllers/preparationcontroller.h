@@ -61,6 +61,10 @@ private:
     void onScaleWeightSampleReceived(double weight);
     void onShotTimeChanged();
     void onTareCompleted();
+    void onSteamFlowStopped();
+    void endMilkPour();
+    // Tares without ending the milk pour the tare belongs to.
+    void tareForMilkPour();
     void onPitcherChanged();
     void onPitcherPresetsChanged();
     void finishSteamSession();
@@ -155,4 +159,7 @@ private:
     double m_offerGrossG = 0.0;         // pitcher plus milk
     bool m_offerBaselineLost = false;   // detector reset with the pitcher on
     bool m_dropMilkCapture = false;
+    // While m_snapshot.milkPourReady: the settled reading with the cup on, once known.
+    std::optional<double> m_pourZero;
+    bool m_taringForPour = false;
 };

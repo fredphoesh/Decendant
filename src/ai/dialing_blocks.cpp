@@ -1881,14 +1881,17 @@ struct BagShot {
     int rpm = 0;
     double dose = 0.0, sec = 0.0, yield = 0.0;
 };
+// `upTo`: no later than this time, for the boxes of an older shot.
 QList<BagShot> bagShots(QSqlDatabase& db, qint64 packageId, const QString& beanBrand, const QString& beanType,
-                        const QString& roastDate, const QString& profileTitle)
+                        const QString& roastDate, const QString& profileTitle,
+                        qint64 upTo = std::numeric_limits<qint64>::max())
 {
     const bool dated = !roastDate.trimmed().isEmpty() && roastDate.trimmed() != QLatin1String("--");
     QSqlQuery q(db);
     q.prepare(QStringLiteral(
         "SELECT s.id, s.timestamp, s.grinder_setting, COALESCE(s.rpm, 0), s.dose_weight, s.duration_seconds, "
-        "s.final_weight FROM shots s %1 WHERE equipment_id = :pkg AND s.profile_name = :profile AND %2 ")
+        "s.final_weight FROM shots s %1 WHERE s.equipment_id IS :pkg AND s.profile_name = :profile "
+        "AND s.timestamp <= :upto AND %2 ")
             .arg(BagJoin::joins(),
                  BagJoin::identityMatchSql(QStringLiteral(":brand"), QStringLiteral(":type")))
         + QLatin1String(kEspressoShotSql)
@@ -1896,8 +1899,9 @@ QList<BagShot> bagShots(QSqlDatabase& db, qint64 packageId, const QString& beanB
                  : QStringLiteral("AND TRIM(COALESCE(%1, '')) IN ('', '--') "))
               .arg(BagJoin::col(BagJoin::Field::RoastDate))
         + QStringLiteral("ORDER BY timestamp DESC LIMIT %1").arg(kSuggestionReadShots));
-    q.bindValue(QStringLiteral(":pkg"), packageId);
+    q.bindValue(QStringLiteral(":pkg"), packageId > 0 ? QVariant(packageId) : QVariant());
     q.bindValue(QStringLiteral(":profile"), profileTitle);
+    q.bindValue(QStringLiteral(":upto"), upTo);
     q.bindValue(QStringLiteral(":brand"), beanBrand);
     q.bindValue(QStringLiteral(":type"), beanType);
     if (dated) q.bindValue(QStringLiteral(":roast"), roastDate);
@@ -2358,6 +2362,29 @@ QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString
         }
     }
     const QList<BagShot> shots = bagShots(db, packageId, beanBrand, beanType, roastDate, profileTitle);
+    addTrail(db, shots, out);
+    addAgeing(shots, out);
+    return out;
+}
+
+QVariantMap dialTrailForShot(QSqlDatabase& db, qint64 shotId)
+{
+    QVariantMap out;
+    QSqlQuery q(db);
+    q.prepare(QStringLiteral("SELECT COALESCE(s.equipment_id, 0), %1, %2, %3, s.profile_name, s.timestamp "
+                             "FROM shots s %4 WHERE s.id = ?")
+                  .arg(BagJoin::col(BagJoin::Field::Roaster), BagJoin::col(BagJoin::Field::Coffee),
+                       BagJoin::col(BagJoin::Field::RoastDate), BagJoin::joins()));
+    q.addBindValue(shotId);
+    if (!q.exec()) {
+        DIAG_WARN(AI, "dialing_blocks") << "dialTrailForShot: query failed:" << q.lastError().text();
+        return out;
+    }
+    if (!q.next()) return out;
+    const QList<BagShot> shots = bagShots(db, q.value(0).toLongLong(), q.value(1).toString(), q.value(2).toString(),
+                                          q.value(3).toString(), q.value(4).toString(), q.value(5).toLongLong());
+    // Not an espresso: no boxes.
+    if (shots.isEmpty() || shots.first().id != shotId) return out;
     addTrail(db, shots, out);
     addAgeing(shots, out);
     return out;

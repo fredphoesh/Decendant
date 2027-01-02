@@ -4,6 +4,7 @@
 #include <QRegularExpression>
 
 #include "ble/activescale.h"
+#include "core/appsettings.h"
 #include "ble/de1device.h"
 #include "ble/scaledeviceproxy.h"
 #include "ble/scales/integratedscale.h"
@@ -747,6 +748,95 @@ private slots:
         QTRY_VERIFY(f.machine.phase() != MachineState::Phase::Steaming);
         QVERIFY(!f.preparation.steamPourRecorded());
         QCOMPARE(f.settings.brew()->lastSteamPourMilkG(), 100.0);
+    }
+
+    // Decendant: a cup on the scale is zeroed as the steam stops, milk poured into it is no
+    // dose, and lifting it brings the scale back to zero.
+    void cupIsZeroedWhenSteamStops_data()
+    {
+        QTest::addColumn<double>("cup");
+        QTest::addColumn<bool>("enabled");
+        QTest::addColumn<bool>("zeroed");
+        QTest::newRow("cup on the scale") << 250.0 << true << true;
+        QTest::newRow("empty scale") << 0.0 << true << false;
+        QTest::newRow("switched off") << 250.0 << false << false;
+    }
+
+    void cupIsZeroedWhenSteamStops()
+    {
+        QFETCH(double, cup);
+        QFETCH(bool, enabled);
+        QFETCH(bool, zeroed);
+        const QString key = QStringLiteral("lab/zeroScaleAfterSteam");
+        AppSettings().setValue(key, enabled);
+        const auto cleanup = qScopeGuard([key] { AppSettings().remove(key); });
+        Fixture f;
+        ShotTimingController timing(&f.device);
+        timing.setScale(&f.scale);
+        f.machine.setTimingController(&timing);
+        f.settings.brew()->setDoseCupTareWeight(80.0);
+        f.settings.dye()->setDyeBeanWeight(18.0);
+        f.device.setSimulatedState(DE1::State::Steam, DE1::SubState::Steaming);
+        QTRY_COMPARE(f.machine.phase(), MachineState::Phase::Steaming);
+        f.setWeight(cup);
+        f.scale.resetTareCount();
+
+        // Flow ends while the phase is still Steaming: the purge has not run yet.
+        f.device.setSimulatedState(DE1::State::Steam, DE1::SubState::Puffing);
+        QTRY_COMPARE(f.preparation.milkPourReady(), zeroed);
+        QCOMPARE(f.machine.phase(), MachineState::Phase::Steaming);
+        QCOMPARE(f.scale.tareCount(), zeroed ? 1 : 0);
+        if (!zeroed) return;
+
+        f.device.setSimulatedState(DE1::State::Idle, DE1::SubState::Ready);
+        QTRY_VERIFY(f.machine.phase() != MachineState::Phase::Steaming);
+        QVERIFY(f.preparation.selectMode(QStringLiteral("espresso")));
+        f.setWeight(0.0);
+        f.advance(1000);
+        // 100 g of milk less an 80 g dosing cup would read as a 20 g dose.
+        f.setWeight(100.0);
+        f.advance(3000);
+        QCOMPARE(f.settings.dye()->dyeBeanWeight(), 18.0);
+        QVERIFY(f.preparation.milkPourReady());
+        QCOMPARE(f.scale.tareCount(), 1);
+
+        f.setWeight(-250.0);
+        f.advance(1000);
+        QVERIFY(!f.preparation.milkPourReady());
+        QCOMPARE(f.scale.tareCount(), 2);
+
+        // The next dose weighs as ever.
+        f.setWeight(0.0);
+        f.advance(1000);
+        f.setWeight(97.0);
+        f.advance(2500);
+        QCOMPARE(f.settings.dye()->dyeBeanWeight(), 17.0);
+    }
+
+    void aShotOrAHandTareEndsTheMilkPour_data()
+    {
+        QTest::addColumn<bool>("shot");
+        QTest::newRow("next shot") << true;
+        QTest::newRow("tare by hand") << false;
+    }
+
+    void aShotOrAHandTareEndsTheMilkPour()
+    {
+        QFETCH(bool, shot);
+        Fixture f;
+        ShotTimingController timing(&f.device);
+        timing.setScale(&f.scale);
+        f.machine.setTimingController(&timing);
+        f.device.setSimulatedState(DE1::State::Steam, DE1::SubState::Steaming);
+        QTRY_COMPARE(f.machine.phase(), MachineState::Phase::Steaming);
+        f.setWeight(250.0);
+        f.device.setSimulatedState(DE1::State::Idle, DE1::SubState::Ready);
+        QTRY_VERIFY(f.preparation.milkPourReady());
+        if (shot)
+            f.device.setSimulatedState(DE1::State::Espresso, DE1::SubState::Heating);
+        else
+            f.machine.tareScale();
+        QTRY_VERIFY(!f.preparation.milkPourReady());
     }
 
     void steamStartUsesCapturedMilkOnce()

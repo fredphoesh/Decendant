@@ -11,6 +11,8 @@ QC.Settings {
     property int lockedShotId: 0
     // After a shot pulled without a recipe, the steam presets open as after a milk recipe.
     property bool steamAfterPlainShots: false
+    // As steam stops, a cup on the scale is zeroed for the milk. Read by PreparationController.
+    property bool zeroScaleAfterSteam: true
     // Name of the steam preset last steamed with, for when Heater off is the one selected.
     property string lastSteamPreset: ""
     // Live graph zooms to full screen when a shot starts.
@@ -42,7 +44,7 @@ QC.Settings {
         sync()
         for (const key of ["homeCurves", "nextGrinds", "referenceShots", "aiExcludedRecipes", "lastSteamPreset"])
             root[key] = String(value(key, root[key]))
-        for (const key of ["newHome", "fullScreenDuringShots", "steamAfterPlainShots"])
+        for (const key of ["newHome", "fullScreenDuringShots", "steamAfterPlainShots", "zeroScaleAfterSteam"])
             root[key] = String(value(key, root[key])) === "true"
         root.lockedShotId = Number(value("lockedShotId", root.lockedShotId))
     }

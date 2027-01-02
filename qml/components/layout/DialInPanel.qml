@@ -4,14 +4,20 @@ import QtQuick
 import QtQuick.Layouts
 import Decenza
 
-// The home screen's dialling-in boxes (Decendant): the bag's last shots on this profile and
-// where the grind goes next, or, right after a shot, the one question that keeps them true.
+// The home screen's dialling-in boxes (Decendant): the last shots of the graph's bag and
+// profile, ending with the one on the graph, or, right after a shot, the one question that
+// keeps them true.
 ColumnLayout {
     id: root
 
     required property real u
     required property color valueColor
-    // GrindSuggestionRequest.suggestion for the bean and profile of the shot on screen.
+    // EquipmentService.requestGrindTrail's answer for the shot on the graph.
+    required property var trail
+    // Whether that shot is the newest, and has a bean.
+    property bool latest: true
+    property bool hasBean: true
+    // GrindSuggestionRequest.suggestion, for the ladder the question's number steps on.
     required property var suggestion
     // The grind that was advised before the shot, when it was not the one recorded; "" = no question.
     property string askSetting: ""
@@ -23,24 +29,12 @@ ColumnLayout {
     property string candidate: ""
     onAskSettingChanged: root.choosing = false
 
-    readonly property bool dialledIn: root.suggestion.dialledIn === true
-    readonly property var boxes: {
-        const trail = root.suggestion.trail || []
-        const shown = trail.slice(root.dialledIn ? -3 : -2).map(shot => root.boxFor(shot))
-        if (shown.length === 0) return []
-        const next = String(root.suggestion.setting || "")
-        if (!root.dialledIn && next !== "")
-            shown.push({ setting: next, tint: root.valueColor, framed: true,
-                         note: next === shown[shown.length - 1].setting
-                               ? TranslationManager.translate("lab.dial.again", "again")
-                               : TranslationManager.translate("lab.dial.next", "next") })
-        else if (root.dialledIn)
-            shown[shown.length - 1].framed = true
-        return shown
-    }
+    readonly property bool dialledIn: root.trail.dialledIn === true
+    // Only shots really pulled, never advice: NEXT GRIND is the one place for that.
+    readonly property var boxes: (root.trail.trail || []).map((shot, i, all) => root.boxFor(shot, i === all.length - 1))
 
-    function boxFor(shot: var): var {
-        const box = { setting: String(shot.setting || "") || "–", framed: false, note: "–", tint: Theme.textSecondaryColor }
+    function boxFor(shot: var, onGraph: bool): var {
+        const box = { setting: String(shot.setting || "") || "–", framed: onGraph, note: "–", tint: Theme.textSecondaryColor }
         if (shot.call === "good") {
             box.tint = Theme.successColor
             box.note = shot.onReference === true ? TranslationManager.translate("lab.dial.match", "match")
@@ -60,13 +54,16 @@ ColumnLayout {
     readonly property string caption: {
         if (root.choosing) return TranslationManager.translate("lab.dial.whatWasIt", "What did you grind at?")
         if (root.asking) return TranslationManager.translate("lab.dial.didYou", "Did you grind at %1?").arg(root.askSetting)
-        if (Number(root.suggestion.ageingDays || 0) > 0)
+        if (root.latest && Number(root.trail.ageingDays || 0) > 0)
             return TranslationManager.translate("lab.dial.ageing", "Beans ageing: %1% faster in %2 days")
-                .arg(root.suggestion.ageingPercent).arg(root.suggestion.ageingDays)
-        if (!root.dialledIn) return TranslationManager.translate("lab.dial.lastShots", "Your last shots of this bean")
-        return Number(root.suggestion.dialledInAfter || 0) > 0
-            ? TranslationManager.translate("lab.dial.dialledInAfter", "Dialled in after %1 shots").arg(root.suggestion.dialledInAfter)
-            : TranslationManager.translate("lab.dial.dialledIn", "Dialled in")
+                .arg(root.trail.ageingPercent).arg(root.trail.ageingDays)
+        if (root.dialledIn)
+            return Number(root.trail.dialledInAfter || 0) > 0
+                ? TranslationManager.translate("lab.dial.dialledInAfter", "Dialled in after %1 shots").arg(root.trail.dialledInAfter)
+                : TranslationManager.translate("lab.dial.dialledIn", "Dialled in")
+        if (!root.latest) return TranslationManager.translate("lab.dial.upToHere", "This shot and the ones before it")
+        return root.hasBean ? TranslationManager.translate("lab.dial.lastShots", "Your last shots of this bean")
+                            : TranslationManager.translate("lab.dial.lastProfileShots", "Your last shots of this profile")
     }
 
     // The user's answer: the grind the shot was really made at.

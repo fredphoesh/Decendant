@@ -142,6 +142,11 @@ QString EquipmentService::requestGrindSuggestion(qint64 packageId, const QString
         {QStringLiteral("profileTitle"), profileTitle}});
 }
 
+QString EquipmentService::requestGrindTrail(qint64 shotId)
+{
+    return requestGrindContext(QStringLiteral("trail"), {{QStringLiteral("shotId"), shotId}});
+}
+
 QString EquipmentService::requestGrindContext(const QString& kind, const QVariantMap& query)
 {
     const QString requestId = ServiceOperation::newId();
@@ -169,7 +174,10 @@ void EquipmentService::reportGrindContext(const QVariantMap& query, QVariantMap 
         QVariantMap echo = query;
         echo.remove(QStringLiteral("kind"));
         result.insert(echo);
-        emit grindSuggestionReady(result);
+        if (query.value(QStringLiteral("kind")).toString() == QLatin1String("trail"))
+            emit grindTrailReady(result);
+        else
+            emit grindSuggestionReady(result);
     }
 }
 

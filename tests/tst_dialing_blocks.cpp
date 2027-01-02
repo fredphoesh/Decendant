@@ -2924,6 +2924,19 @@ private slots:
             QCOMPARE(r.value(QStringLiteral("trail")).toList().size(), qsizetype(2));
             QCOMPARE(r.value(QStringLiteral("trail")).toList().last().toMap().value(QStringLiteral("shotId")).toLongLong(), second);
 
+            // The boxes of a shot on the graph stop at that shot, whatever came after it.
+            const auto boxes = [&](qint64 id) {
+                QList<qint64> ids;
+                const QVariantList trail = DialingBlocks::dialTrailForShot(db, id).value(QStringLiteral("trail")).toList();
+                for (const QVariant& shot : trail) ids.append(shot.toMap().value(QStringLiteral("shotId")).toLongLong());
+                return ids;
+            };
+            QCOMPARE(boxes(ref), (QList<qint64>{ref}));
+            QCOMPARE(boxes(second), (QList<qint64>{ref, second}));
+            QCOMPARE(DialingBlocks::dialTrailForShot(db, second).value(QStringLiteral("dialledInAfter")).toInt(), 2);
+            QVERIFY(!DialingBlocks::dialTrailForShot(db, ref).contains(QStringLiteral("dialledIn")));
+            QVERIFY(boxes(999999).isEmpty());
+
             // 1.25 times slower: normal variation, stay.
             reference(1.25);
             r = suggest();

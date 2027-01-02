@@ -71,6 +71,7 @@ QJsonObject PreparationSnapshot::toJson() const
             {QStringLiteral("sessionMeasuredMilkG"), sessionMeasuredMilkG},
             {QStringLiteral("steamTimeoutScaled"), steamTimeoutScaled},
             {QStringLiteral("steamPourRecorded"), steamPourRecorded},
+            {QStringLiteral("milkPourReady"), milkPourReady},
             {QStringLiteral("lastBeanGrams"), lastBeanGrams},
             {QStringLiteral("lastMilkGrams"), lastMilkGrams},
             {QStringLiteral("lastMilkSeconds"), lastMilkSeconds},
@@ -99,6 +100,7 @@ bool PreparationSnapshot::parse(const QJsonObject& object, PreparationSnapshot* 
     if (!readBool(object, QStringLiteral("milkAttemptOpen"), &state.milkAttemptOpen)) return bad("milkAttemptOpen");
     if (!readBool(object, QStringLiteral("steamTimeoutScaled"), &state.steamTimeoutScaled)) return bad("steamTimeoutScaled");
     if (!readBool(object, QStringLiteral("steamPourRecorded"), &state.steamPourRecorded)) return bad("steamPourRecorded");
+    if (!readBool(object, QStringLiteral("milkPourReady"), &state.milkPourReady)) return bad("milkPourReady");
     if (!grams("sessionMeasuredMilkG", &state.sessionMeasuredMilkG)) return bad("sessionMeasuredMilkG");
     if (!grams("lastBeanGrams", &state.lastBeanGrams)) return bad("lastBeanGrams");
     if (!grams("lastMilkGrams", &state.lastMilkGrams)) return bad("lastMilkGrams");

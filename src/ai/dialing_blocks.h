@@ -429,6 +429,7 @@ QVariantMap grindCalibrationForPackage(QSqlDatabase& db, qint64 packageId);
 // outsideRange)}; notCalibrated and outsideRange also carry the start* fields,
 // ugsDelta and ugsDirection. An empty map when the
 // history cannot be read or the shot has no grinder.
+// See dialTrailForShot for `trail` and what comes with it.
 // Decendant: the user's reference shot (source "reference") comes first when it is this
 // coffee, and a newer shot judged too fine or too coarse moves the number past its own
 // setting (source "tooFine" | "tooCoarse", start* naming that shot, startBasis = its grindCallBasis,
@@ -441,6 +442,7 @@ QVariantMap grindCalibrationForPackage(QSqlDatabase& db, qint64 packageId);
 // shotId, setting, call, hold, onReference), dialledIn, dialledInAfter, and
 // ageingPercent/ageingDays. `ladder` holds the
 // settings around the number in the grinder's notation, `step` their spacing.
+QVariantMap dialTrailForShot(QSqlDatabase& db, qint64 shotId);
 QVariantMap grindSuggestionFor(QSqlDatabase& db, qint64 packageId, const QString& beanBrand,
                                const QString& beanType, const QString& roastDate,
                                const QString& profileKbId, const QString& profileTitle = QString());

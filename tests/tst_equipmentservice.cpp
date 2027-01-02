@@ -937,6 +937,15 @@ private slots:
         QCOMPARE(result.value(QStringLiteral("requestId")).toString(), suggestionId);
         QVERIFY(otherCalibration.isEmpty());
 
+        QSignalSpy trail(first, &EquipmentService::grindTrailReady);
+        const QString trailId = first->requestGrindTrail(31);
+        QTRY_COMPARE_WITH_TIMEOUT(source.grindReads.size(), 3, 5000);
+        emit source.grindContextResult(trailId, {{QStringLiteral("dialledIn"), true}}, {});
+        QTRY_COMPARE_WITH_TIMEOUT(trail.size(), 1, 5000);
+        QCOMPARE(trail.first().at(0).toMap().value(QStringLiteral("requestId")).toString(), trailId);
+        QCOMPARE(trail.first().at(0).toMap().value(QStringLiteral("shotId")).toLongLong(), 31);
+        QCOMPARE(suggestion.size(), 1);
+
         QSignalSpy marked(first, &EquipmentService::grindAnchorMarked);
         QSignalSpy otherMarked(second, &EquipmentService::grindAnchorMarked);
         first->requestSetGrindAnchor(42, QStringLiteral("fine"), 7);

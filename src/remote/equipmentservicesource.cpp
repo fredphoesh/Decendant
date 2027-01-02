@@ -27,6 +27,8 @@ bool positiveSafeId(const QVariant& value, qint64* result)
 
 bool validGrindQuery(const QString& kind, const QVariantMap& query, qint64* packageId)
 {
+    if (kind == QLatin1String("trail"))   // its id comes back in packageId
+        return query.size() == 1 && positiveSafeId(query.value(QStringLiteral("shotId")), packageId);
     const bool suggestion = kind == QLatin1String("suggestion");
     if ((!suggestion && kind != QLatin1String("calibration"))
         || query.size() != (suggestion ? 5 : 1)
@@ -388,14 +390,16 @@ void NativeEquipmentServiceSource::requestGrindContext(
     const QString title = query.value(QStringLiteral("profileTitle")).toString();
     const QString profileKbId = !suggestion ? QString()
         : m_profileKbId ? m_profileKbId(title) : QString();
+    const qint64 trailShotId = kind == QLatin1String("trail") ? packageId : 0;
     const QPointer<NativeEquipmentServiceSource> self(this);
     QThread* thread = QThread::create([self, requestId, dbPath, query, packageId, suggestion,
-                                       profileKbId, title] {
+                                       profileKbId, title, trailShotId] {
         QVariantMap result;
         bool opened = false;
         withTempDb(dbPath, "equipment_grind_read", [&](QSqlDatabase& db) {
             opened = true;
-            result = suggestion
+            result = trailShotId > 0 ? DialingBlocks::dialTrailForShot(db, trailShotId)
+                : suggestion
                 ? DialingBlocks::grindSuggestionFor(db, packageId,
                     query.value(QStringLiteral("beanBrand")).toString(),
                     query.value(QStringLiteral("beanType")).toString(),

@@ -3537,13 +3537,28 @@ int main(int argc, char *argv[])
                                           << (page ? page->property("errorMessage").toString() : QString());
                 grab(QStringLiteral("33-recipe-saved.png"));
             });
-            QTimer::singleShot(247500, shotWindow, [lab]() { lab(QStringLiteral("steamSettings")); });
-            QTimer::singleShot(251000, shotWindow, [child]() {
+            // A cup stands on the scale while steaming: zeroed as the steam stops, then 100 g of
+            // milk goes in with the big numbers up.
+            QTimer::singleShot(248000, &machineState, [onScale]() { onScale(250.0); });
+            QTimer::singleShot(250500, &de1Device, [&de1Device]() { de1Device.startSteam(); });
+            QTimer::singleShot(253000, &de1Device, [&de1Device]() { de1Device.requestIdle(); });
+            QTimer::singleShot(256000, &machineState, [&machineState, grab]() {
+                DIAG_INFO(APP, "LabTest") << "scale after steaming with a cup:" << machineState.scaleWeight();
+                grab(QStringLiteral("40-after-steam.png"));
+            });
+            for (int i = 1; i <= 20; ++i)
+                QTimer::singleShot(256200 + 250 * i, &machineState, [onScale, i]() { onScale(250.0 + 5.0 * i); });
+            QTimer::singleShot(262000, &machineState, [&machineState, grab]() {
+                DIAG_INFO(APP, "LabTest") << "scale after 100 g of milk:" << machineState.scaleWeight();
+                grab(QStringLiteral("41-milk-pour.png"));
+            });
+            QTimer::singleShot(262500, shotWindow, [lab]() { lab(QStringLiteral("steamSettings")); });
+            QTimer::singleShot(266000, shotWindow, [child]() {
                 if (QObject* flick = child("steamEditorScroll"))
                     flick->setProperty("contentY", flick->property("contentHeight").toReal() - flick->property("height").toReal());
             });
-            QTimer::singleShot(252000, shotWindow, [grab]() { grab(QStringLiteral("39-steam-settings.png")); });
-            QTimer::singleShot(253000, shotWindow, []() { QCoreApplication::exit(0); });
+            QTimer::singleShot(267000, shotWindow, [grab]() { grab(QStringLiteral("39-steam-settings.png")); });
+            QTimer::singleShot(268000, shotWindow, []() { QCoreApplication::exit(0); });
         }
     }
 

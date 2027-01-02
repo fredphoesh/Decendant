@@ -258,10 +258,10 @@ Rectangle {
         else if (step === "answerNo") { dialPanel.candidate = String(shotData.grinderSetting || "20"); dialPanel.choosing = true }
         else if (step === "answerYes") { _testDial = null; answerGrind("19") }
         else if (step === "dialBoxes")
-            _testDial = { setting: "19", step: 1, ladder: ["17", "18", "19", "20"],
-                          trail: [{ setting: "17", call: "tooFine" }, { setting: "20", call: "tooCoarse" }] }
+            _testDial = { trail: [{ setting: "17", call: "tooFine" }, { setting: "20", call: "tooCoarse" },
+                                  { setting: "19", call: "tooFine", hold: "smallDifference" }] }
         else if (step === "dialDone")
-            _testDial = { setting: "19", dialledIn: true, dialledInAfter: 4,
+            _testDial = { dialledIn: true, dialledInAfter: 4,
                           trail: [{ setting: "20", call: "tooCoarse", hold: "smallDifference" },
                                   { setting: "19", call: "good", onReference: true }, { setting: "19", call: "good", onReference: true }] }
         else if (step === "steamSettings") AppShell.steamRequested()
@@ -551,10 +551,26 @@ Rectangle {
             RecipeContext.setPreference(RecipeContext.newRequestId(), "grindDialIn",
                                         { dyeGrinderSetting: setting }, RecipeContext.revision)
     }
-    // The boxes belong to the newest shot, on the bean and profile now loaded.
-    readonly property bool dialPanelMatches: isLatestShot && !liveMode
-        && LabPrefs.grindKey(String(shotData.beanBrand || ""), String(shotData.beanType || ""),
-                             String(shotData.profileName || "")) === geniusRequest.planKey
+    // The boxes belong to the shot on the graph, like the text above them, whatever is loaded.
+    property var dialTrail: ({})
+    property string _trailRequestId: ""
+    readonly property string _trailKey: liveMode ? "" : Number(shotData.id || 0) + "|" + HistoryService.historyRevision
+                                                        + "|" + LabPrefs.referenceShots
+    on_TrailKeyChanged: Qt.callLater(requestTrail)
+    function requestTrail(): void {
+        const id = liveMode ? 0 : Number(shotData.id || 0)
+        _trailRequestId = id > 0 && EquipmentService.ready ? EquipmentService.requestGrindTrail(id) : ""
+        if (id <= 0) dialTrail = ({})
+    }
+    Connections {
+        target: EquipmentService
+        function onGrindTrailReady(trail) {
+            if (trail.requestId !== root._trailRequestId) return
+            root._trailRequestId = ""
+            root.dialTrail = trail
+        }
+        function onReadyChanged() { root.requestTrail() }
+    }
     // The verdict says which way; this adds the number it comes to.
     readonly property string verdictNumber: {
         const s = geniusRequest.suggestion
@@ -1319,7 +1335,6 @@ Rectangle {
                     spacing: 6 * root.u
 
                     ColumnLayout {
-                        id: textColumn
                         Layout.preferredWidth: root.width * 0.21
                         Layout.minimumWidth: root.width * 0.21
                         Layout.maximumWidth: root.width * 0.21
@@ -1413,8 +1428,7 @@ Rectangle {
 
                         }
 
-                        // Only in space the text leaves free; the question always shows, over a text
-                        // that scrolls.
+                        // Always there: a long text scrolls above it.
                         DialInPanel {
                             id: dialPanel
                             Layout.fillWidth: true
@@ -1422,12 +1436,13 @@ Rectangle {
                             Layout.rightMargin: 4 * root.u
                             u: root.u
                             valueColor: root.valueColor
-                            suggestion: root._testDial || root.geniusRequest.suggestion
+                            trail: root._testDial || root.dialTrail
+                            suggestion: root.geniusRequest.suggestion
+                            latest: root.isLatestShot
+                            hasBean: !!(root.shotData.beanBrand || root.shotData.beanType)
                             askSetting: root.askGrind
                             recordedSetting: String(root.shotData.grinderSetting || "")
-                            visible: asking || (hasContent && (root.dialPanelMatches || root._testDial)
-                                     && summaryColumn.implicitHeight + 16 * root.u + 74 * root.u
-                                        + controlsRow.height + 2 * textColumn.spacing <= textColumn.height)
+                            visible: hasContent
                             onAnswered: (setting) => root.answerGrind(setting)
                         }
 
@@ -1871,19 +1886,34 @@ Rectangle {
         if (root.scaleBig) { scaleBigHide.stop(); root.scaleBig = false }
     }
     PointHandler {
-        onActiveChanged: if (active) root.hideBigReadouts()
+        onActiveChanged: {
+            if (!active) return
+            if (root.scaleBig) root.milkPour = false
+            root.hideBigReadouts()
+        }
     }
     onOpenListChanged: {
         hideBigReadouts()
     }
     Connections {
         target: MachineState
-        function onPhaseChanged() { root.hideBigReadouts() }
+        function onPhaseChanged() {
+            root.hideBigReadouts()
+            if (!MachineState.isFlowing) return
+            root.milkPour = false
+            root._pourTareSeen = false
+        }
     }
 
     // After a tare at idle: the scale weight big and half-transparent in the middle, like
     // the tank volume, kept up while the weight changes and gone 6 s after it settles.
     property bool scaleBig: false
+    // From the scale being zeroed as steam stops until the cup is lifted, a tare by hand, a
+    // touch while the number is up, or the next drink.
+    property bool milkPour: false
+    property bool _pourTareSeen: false
+    readonly property bool _milkPourReady: PreparationService.state.milkPourReady
+    on_MilkPourReadyChanged: if (_milkPourReady) milkPour = true
     property real _lastWeight: 0
     Connections {
         target: MachineState
@@ -1891,7 +1921,19 @@ Rectangle {
             const w = MachineState.scaleWeight
             const tared = Math.abs(w) < 0.3 && Math.abs(root._lastWeight) >= 1
             const idle = !MachineState.isFlowing
-            if (idle && tared) { root.scaleBig = true; scaleBigHide.restart() }
+            const rise = w - root._lastWeight
+            // The app's own zeroing as steam stops, and again when that cup is lifted, stays
+            // quiet; milk going in brings the number up. A jump is no pour.
+            const steamTare = tared && (MachineState.phase === MachineState.Phase.Steaming
+                                        || (root.milkPour && !root._pourTareSeen))
+            const quiet = steamTare || (tared && root.milkPour && root._lastWeight <= -10)
+            if (steamTare) root._pourTareSeen = true
+            else if (tared) root.milkPour = false
+            if (idle && root.milkPour && w >= 3 && rise >= 0.1 && rise < 15) {
+                root.scaleBig = true
+                scaleBigHide.restart()
+            } else if (quiet) root.scaleBig = false
+            else if (idle && tared) { root.scaleBig = true; scaleBigHide.restart() }
             else if (root.scaleBig && Math.abs(w - root._lastWeight) >= 0.1) scaleBigHide.restart()
             root._lastWeight = w
         }

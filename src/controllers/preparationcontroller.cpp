@@ -1,4 +1,5 @@
 #include "preparationcontroller.h"
+#include "core/appsettings.h"
 
 #include "core/diagnosticlogging.h"
 #include "core/settings.h"
@@ -20,6 +21,9 @@ QString formatGrams(double value)
 {
     return QString::number(value, 'f', 1);
 }
+
+// A cup weighs far more than this; drips and a wobbling scale far less.
+constexpr double kCupLiftG = 10.0;
 
 bool isPreparationPhase(MachineState::Phase phase)
 {
@@ -95,6 +99,8 @@ PreparationController::PreparationController(Settings* settings, MachineState* m
                 this, &PreparationController::onShotTimeChanged);
         connect(m_machineState, &MachineState::tareCompleted,
                 this, &PreparationController::onTareCompleted);
+        connect(m_machineState, &MachineState::steamFlowStopped,
+                this, &PreparationController::onSteamFlowStopped);
         connect(m_machineState, &MachineState::scaleWeightChanged,
                 this, &PreparationController::onScaleWeightChanged);
         connect(m_machineState, &QObject::destroyed, this, [this] {
@@ -338,7 +344,9 @@ void PreparationController::refreshPass(bool resetDetectors)
     const double rawWeight = validWeight ? scaleWeight : 0.0;
     const bool preparationPhase = canCaptureInPreparationPhase();
     const bool scaleUsable = stateAvailable && scaleAvailable && validWeight;
-    const bool beanActive = scaleUsable
+    if (!scaleUsable) endMilkPour();
+    // Milk poured into the cup standing there is not a dose.
+    const bool beanActive = scaleUsable && !m_snapshot.milkPourReady
         && preparationPhase && m_snapshot.mode == QLatin1String("espresso");
     const char* milkBlocker = stateAvailable ? milkSampleBlocker() : nullptr;
     bool milkActive = scaleUsable && preparationPhase && !milkBlocker;
@@ -458,6 +466,49 @@ void PreparationController::refreshPass(bool resetDetectors)
     m_snapshot.milk = milkSnapshot(milkResult, milkActive, rawWeight, milkCupWeight);
     applySnapshot(m_snapshot, stateAvailable, true);
     scheduleWake(beanResult.nextWakeMs, milkResult.nextWakeMs);
+
+    if (!m_snapshot.milkPourReady || !beanResult.baselineSettled) return;
+    // Settled well below the cup: it was lifted, and the scale now reads minus the cup.
+    const double settledAt = beanResult.virtualZero;
+    if (settledAt > -kCupLiftG && !(m_pourZero && settledAt < *m_pourZero - kCupLiftG)) {
+        if (!m_pourZero) m_pourZero = settledAt;
+        return;
+    }
+    DIAG_INFO(STEAM, "PreparationController")
+        << QStringLiteral("Cup lifted after steaming (scale %1 g), zeroing the scale").arg(formatGrams(settledAt));
+    endMilkPour();
+    m_machineState->tareScale();
+}
+
+// Mark pours an exact weight of milk into the cup that stands on the scale while he steams.
+// At the end of flow, not of the phase: the phase lasts through the purge, by when he may be
+// pouring. Only a load the detector saw arrive counts as a cup; one put down later could be
+// the dose cup and is left alone.
+void PreparationController::onSteamFlowStopped()
+{
+    endMilkPour();
+    if (!m_machineState || !m_snapshot.bean.loadPresent || !scaleCanCapture()
+        || !AppSettings().value(QStringLiteral("lab/zeroScaleAfterSteam"), true).toBool())
+        return;
+    DIAG_INFO(STEAM, "PreparationController")
+        << QStringLiteral("Steam stopped with a cup on the scale (%1 g), zeroing for the milk")
+               .arg(formatGrams(m_machineState->scaleWeight()));
+    m_snapshot.milkPourReady = true;
+    tareForMilkPour();
+    refresh();
+}
+
+void PreparationController::tareForMilkPour()
+{
+    m_taringForPour = true;
+    m_machineState->tareScale();
+    m_taringForPour = false;
+}
+
+void PreparationController::endMilkPour()
+{
+    m_snapshot.milkPourReady = false;
+    m_pourZero.reset();
 }
 
 void PreparationController::onPhaseChanged()
@@ -465,6 +516,9 @@ void PreparationController::onPhaseChanged()
     if (!m_machineState)
         return;
     const MachineState::Phase phase = m_machineState->phase();
+    if (phase == MachineState::Phase::EspressoPreheating || phase == MachineState::Phase::HotWater
+        || (phase == MachineState::Phase::Steaming && !m_wasSteaming))
+        endMilkPour();
     if (phase == MachineState::Phase::Steaming) {
         if (!m_wasSteaming) {
             m_steamElapsedTracker = 0.0;
@@ -517,6 +571,9 @@ void PreparationController::onTareCompleted()
 {
     DIAG_DEBUG(STEAM, "PreparationController") << "Tare reported — capture reset";
     ++m_tareSequence;
+    m_pourZero.reset();
+    // A tare by hand: the user is in charge of the scale again.
+    if (!m_taringForPour) endMilkPour();
     m_offerRefRaw = 0.0; // the captured load now reads zero
     m_scaleSamples.clear();
     m_lastScaleSample.reset();

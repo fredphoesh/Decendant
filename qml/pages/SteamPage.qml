@@ -2105,6 +2105,32 @@ T.Page {
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: Theme.scaled(4)
+                        StyledSwitch {
+                            SettingsSearch.route: "steam"
+                            SettingsSearch.title: TranslationManager.translate("lab.steam.zeroScale", "Zero the scale after steaming")
+                            SettingsSearch.keywords: ["steam", "milk", "scale", "tare", "pour"]
+                            Layout.fillWidth: true
+                            text: TranslationManager.translate("lab.steam.zeroScale", "Zero the scale after steaming")
+                            accessibleName: text
+                            checked: LabPrefs.zeroScaleAfterSteam
+                            onToggled: {
+                                LabPrefs.zeroScaleAfterSteam = checked
+                                LabPrefs.sync()
+                            }
+                        }
+                        Tr {
+                            Layout.fillWidth: true
+                            key: "lab.steam.zeroScaleHint"
+                            fallback: "If your cup is on the scale when the steam stops, the scale goes to zero, so you can pour an exact weight of milk. A cup you put down later is left alone."
+                            wrapMode: Text.WordWrap
+                            color: Theme.textSecondaryColor
+                            font.pixelSize: Theme.labelFont.pixelSize
+                        }
+                    }
+
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: Theme.scaled(4)
                         visible: !steamPage.currentPitcherDisabled
 
                         Tr {
